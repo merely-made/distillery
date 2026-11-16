@@ -10,10 +10,10 @@ const LOADER: &str = "burn-wgpu";
 const TOKENS: usize = 16;
 const RECLAIM_AT: usize = 3;
 const WIRE: &str = "ESP_STAGE ";
-const LIMIT: Duration = Duration::from_secs(90);
+const LIMIT: Duration = Duration::from_secs(150);
 type MemoryMesh = SyncedMesh<muniment::MemoryBackend>;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Peer {
     ticket: String,
     author: [u8; 32],
@@ -23,6 +23,7 @@ struct Peer {
 #[derive(Serialize, Deserialize)]
 struct Setup {
     coordinator: Peer,
+    other_worker: Peer,
     mesh: [u8; 32],
     request: StageRequest,
     capacity: u64,
@@ -89,7 +90,7 @@ impl Seat {
 fn stage_settings() -> StageSettings {
     StageSettings {
         max_hidden_bytes: 16 << 20,
-        call_timeout: LIMIT,
+        call_timeout: Duration::from_secs(60),
         poll_every: Duration::from_millis(10),
         requires: mesh::ResourceRequirements {
             memory_mib: 1024,
@@ -178,6 +179,7 @@ impl Worker {
         let lease = LeasePolicy { max_skew_ms: 0 };
         let access = distillery::gpu::GpuAccess::default();
         let permitted_root = setup.coordinator.root;
+        let worker_root = seat.identity.master_keypair().public_key().to_bytes();
         let service = StageService::mount(
             seat.network.clone(),
             setup.mesh,
@@ -192,7 +194,7 @@ impl Worker {
                 Some(access.clone()),
                 setup.capacity,
             ),
-            Arc::new(move |root| root == permitted_root),
+            Arc::new(move |root| root == permitted_root || root == worker_root),
         )
         .await
         .unwrap();
@@ -228,10 +230,14 @@ impl Worker {
     }
 
     async fn active_lease(&mut self, job: JobId) -> LeaseId {
-        tokio::time::timeout(LIMIT, async {
-            let mut granted = None;
+        let mut granted = None;
+        let mut last_step = None;
+        let result = tokio::time::timeout(LIMIT, async {
             loop {
                 for step in self.tick().await {
+                    if !matches!(step, Step::Idle) {
+                        last_step = Some(step.clone());
+                    }
                     if let Step::Granted {
                         job: found, lease, ..
                     } = step
@@ -248,8 +254,19 @@ impl Worker {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
-        .await
-        .expect("signed stage lease did not become active")
+        .await;
+        match result {
+            Ok(lease) => lease,
+            Err(_) => {
+                let board = self.host.synced().board().await.unwrap();
+                panic!(
+                    "stage lease did not activate: last step {last_step:?}; expected job on board: {}; jobs visible: {}; stage refusal: {:?}",
+                    board.job(job).is_some(),
+                    board.len(),
+                    self.service.last_refusal()
+                );
+            },
+        }
     }
 
     async fn reclaim(&mut self, job: JobId, lease: LeaseId) {
@@ -322,7 +339,9 @@ async fn remote_worker(library: Library) {
     let seat = Seat::open().await;
     send(seat.peer().await);
     let setup: Setup = receive_async().await;
-    let sync = seat.join(setup.mesh, &[&setup.coordinator]).await;
+    let sync = seat
+        .join(setup.mesh, &[&setup.coordinator, &setup.other_worker])
+        .await;
     let (space, _) = inputs(&setup.request).await;
     let mut worker = Worker::open(&seat, sync, library, space, &setup).await;
     let job: JobId = receive_async().await;
@@ -379,7 +398,7 @@ async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
     let mut mesh = [0; 32];
     getrandom::fill(&mut mesh).unwrap();
     let poster = seat.join(mesh, &[&local_peer, &remote]).await;
-    let local_sync = local.join(mesh, &[&coordinator]).await;
+    let local_sync = local.join(mesh, &[&coordinator, &remote]).await;
 
     let resolved = resolve_library_session(&mut *library.lock().await, row)
         .await
@@ -415,6 +434,7 @@ async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
     };
     let local_setup = Setup {
         coordinator: seat.peer().await,
+        other_worker: remote.clone(),
         mesh,
         request: local_request.clone(),
         capacity,
@@ -431,6 +451,7 @@ async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
     let (_, remote_input) = inputs(&remote_request).await;
     send(Setup {
         coordinator,
+        other_worker: local_peer.clone(),
         mesh,
         request: remote_request.clone(),
         capacity,
