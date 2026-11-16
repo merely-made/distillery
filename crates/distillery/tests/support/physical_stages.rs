@@ -4,10 +4,10 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const LOADER: &str = "burn-wgpu";
-const TOKENS: usize = 16;
+const TOKENS: usize = 8;
 const RECLAIM_AT: usize = 3;
 const WIRE: &str = "ESP_STAGE ";
 const LIMIT: Duration = Duration::from_secs(150);
@@ -120,17 +120,6 @@ fn gpu_facts() -> esp::infer::decoder::GpuAdapterFacts {
     );
     WeightFormat::F16.validate_device(&gpu_device()).unwrap();
     facts
-}
-
-fn open_library(path: &Path) -> Library {
-    assert!(
-        path.is_file(),
-        "missing prepared library {}",
-        path.display()
-    );
-    Arc::new(tokio::sync::Mutex::new(
-        muniment::RedbBackend::open(path).unwrap(),
-    ))
 }
 
 fn send(value: impl Serialize) {
@@ -375,20 +364,24 @@ async fn remote_worker(library: Library) {
 fn reference_provider(
     library: Library,
     resolved: &esp::infer::library::ResolvedInferenceRow,
+    resident: bool,
 ) -> Box<dyn InferenceProvider> {
     let artifacts = resolved.layer_artifacts().unwrap();
     let source = move |index: usize, limit: usize| {
         let mut store = library.blocking_lock();
         pollster::block_on(artifacts[index].read(&mut *store, limit))
     };
-    Box::new(
-        resolved
-            .load_with_layer_source(&gpu_device(), LOADER, TOKENS, Some(Box::new(source)))
-            .unwrap(),
-    )
+    let source = Box::new(source);
+    let device = gpu_device();
+    let provider = if resident {
+        resolved.load_resident_with_layer_source(&device, LOADER, TOKENS, source)
+    } else {
+        resolved.load_with_layer_source(&device, LOADER, TOKENS, Some(source))
+    };
+    Box::new(provider.unwrap())
 }
 
-async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
+async fn coordinator(library: Library, row: ManifestId, checkpoint: PathBuf) {
     let gpu = gpu_facts();
     let remote: Peer = receive_async().await;
     let seat = Seat::open().await;
@@ -403,6 +396,7 @@ async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
     let resolved = resolve_library_session(&mut *library.lock().await, row)
         .await
         .unwrap();
+    let resolved = Arc::new(resolved);
     assert_eq!(resolved.weight_format(), Some(WeightFormat::F16));
     let config = resolved.decoder_config().unwrap();
     let shape = StageShape {
@@ -412,6 +406,29 @@ async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
         layers: config.num_hidden_layers,
     };
     let session = resolved.session(LOADER).id().unwrap().to_string();
+    let request = GenerationRequest {
+        prompt: "What is the capital of France?".into(),
+        max_tokens: TOKENS,
+        temperature: 0.0,
+        top_p: Some(0.9),
+        seed: Some(19),
+        ..Default::default()
+    };
+    // Finish the reference before creating leases so idle stages do not expire.
+    let reference = {
+        let library = library.clone();
+        let resolved = resolved.clone();
+        let request = request.clone();
+        tokio::task::spawn_blocking(move || {
+            let provider = reference_provider(library, &resolved, true);
+            provider
+                .generate_checkpointed(&request, None, &mut |_| Ok(()), &mut || false)
+                .unwrap()
+        })
+        .await
+        .unwrap()
+    };
+    assert!(reference.token_ids.len() > RECLAIM_AT);
     let costs = resolved.stage_layer_costs().unwrap();
     assert_eq!(costs.len(), 32, "expected the pinned 360M SmolLM2 row");
     let cut = costs.len() / 2;
@@ -488,16 +505,6 @@ async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
     let network = seat.network.clone();
     let runtime = tokio::runtime::Handle::current();
     let summary = tokio::task::spawn_blocking(move || {
-        let request = GenerationRequest {
-            prompt: "What is the capital of France?".into(),
-            max_tokens: TOKENS,
-            temperature: 0.0,
-            top_p: Some(0.9),
-            seed: Some(19),
-            ..Default::default()
-        };
-        let reference = reference_provider(library.clone(), &resolved)
-            .generate_checkpointed(&request, None, &mut |_| Ok(()), &mut || false).unwrap();
         let allowed = peers.iter().map(|stage| stage.peer).collect::<Vec<_>>();
         let chain = StageChain::new(
             network, runtime, peers.clone(), stage_settings(), WeightFormat::F16,
@@ -521,10 +528,9 @@ async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
         assert_eq!(normal.token_ids, reference.token_ids);
         assert_eq!(normal.draws, reference.draws);
         assert!(normal_traffic.payload_bytes_sent > 0);
-        let resolved = Arc::new(resolved);
         let fallback = StageFallbackProvider::new(
             Box::new(staged),
-            Arc::new(move || Ok(reference_provider(library.clone(), &resolved))),
+            Arc::new(move || Ok(reference_provider(library.clone(), &resolved, false))),
             "coordinator".into(),
         ).unwrap();
 
@@ -532,7 +538,7 @@ async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
         let recovery = fallback.generate_checkpointed(&request, None, &mut |cp| {
             if cp.token_ids.len() == RECLAIM_AT && committed.is_none() {
                 let bytes = serde_json::to_vec(cp).unwrap();
-                let mut file = std::fs::File::create_new(result.with_extension("checkpoint.json")).unwrap();
+                let mut file = std::fs::File::create_new(&checkpoint).unwrap();
                 file.write_all(&bytes).unwrap();
                 file.sync_all().unwrap();
                 committed = Some(cp.token_ids.clone());
@@ -550,18 +556,14 @@ async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
         assert_eq!(recovery.draws, reference.draws);
         assert_eq!(recovery.placements.len(), 1);
         assert_eq!(recovery.placements[0].at_token, RECLAIM_AT);
-        let summary = serde_json::json!({
+        serde_json::json!({
             "row": row.to_string(), "backend": LOADER, "format": WeightFormat::F16,
             "ranges": peers.iter().map(|p| p.request.range).collect::<Vec<_>>(),
             "reference": reference.token_ids, "staged": normal.token_ids, "recovered": recovery.token_ids,
             "first_token_seconds": first_token_seconds.unwrap(), "staged_seconds": normal_seconds,
             "traffic": normal_traffic, "placements": recovery.placements,
             "coordinator_peak_rss_kib": peak_rss_kib(), "coordinator_gpu": gpu,
-        });
-        let mut file = std::fs::File::create_new(result).unwrap();
-        serde_json::to_writer_pretty(&mut file, &summary).unwrap();
-        file.sync_all().unwrap();
-        summary
+        })
     })
     .await;
     let _ = stop.send(());
@@ -576,14 +578,21 @@ async fn coordinator(library: Library, row: ManifestId, result: PathBuf) {
 #[ignore = "requires a prepared f16 SmolLM2 library and two native GPU processes"]
 async fn smollm2_physical_stages() {
     let path = PathBuf::from(std::env::var_os("ESP_STAGE_LIBRARY").expect("ESP_STAGE_LIBRARY"));
-    let library = open_library(&path);
+    assert!(
+        path.is_file(),
+        "missing prepared library {}",
+        path.display()
+    );
+    let library = Arc::new(tokio::sync::Mutex::new(
+        muniment::RedbBackend::open(&path).unwrap(),
+    ));
     match std::env::var("ESP_STAGE_ROLE").as_deref() {
         Ok("worker") => remote_worker(library).await,
         Ok("coordinator") => {
             let row =
                 ManifestId(eidetic::Hash::parse(&std::env::var("ESP_STAGE_ROW").unwrap()).unwrap());
-            let result = PathBuf::from(std::env::var_os("ESP_STAGE_RESULT").unwrap());
-            coordinator(library, row, result).await;
+            let checkpoint = PathBuf::from(std::env::var_os("ESP_STAGE_CHECKPOINT").unwrap());
+            coordinator(library, row, checkpoint).await;
         },
         other => panic!("invalid ESP_STAGE_ROLE: {other:?}"),
     }

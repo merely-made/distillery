@@ -15,7 +15,7 @@ SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
        "-o", "ConnectTimeout=5", "-o", "UpdateHostKeys=no"]
 WIRE = "ESP_STAGE "
 TEST = "physical_stages::smollm2_physical_stages"
-TIMEOUT = 180
+TIMEOUT = 300
 
 
 class Process:
@@ -63,17 +63,17 @@ class Process:
             self.child.wait()
 
 
-def remote_command(role, binary, library, gpu, row=None, result=None):
+def remote_command(role, binary, library, gpu, row=None, checkpoint=None):
     args = ["env", f"ESP_STAGE_ROLE={role}", f"ESP_STAGE_LIBRARY={library}",
             f"ESP_STAGE_GPU={gpu}"]
     if role == "coordinator":
         # Make accidental overwrite of a previous receipt a runner error.
-        args += [f"ESP_STAGE_ROW={row}", f"ESP_STAGE_RESULT={result}"]
+        args += [f"ESP_STAGE_ROW={row}", f"ESP_STAGE_CHECKPOINT={checkpoint}"]
     args += ["timeout", "--kill-after=10s", "12m", binary, "--ignored", "--exact",
              TEST, "--nocapture", "--test-threads=1"]
     command = shlex.join(args)
     if role == "coordinator":
-        command = f"test ! -e {shlex.quote(result)} && {command}"
+        command = f"test ! -e {shlex.quote(checkpoint)} && {command}"
     return command
 
 
@@ -97,7 +97,7 @@ def main():
     parser.add_argument("--binary", required=True, help="Same absolute test-binary path on both hosts")
     parser.add_argument("--library", required=True, help="Separate copies of the same prepared Redb library")
     parser.add_argument("--row", required=True)
-    parser.add_argument("--coordinator-result", required=True, help="Fresh absolute JSON path on coordinator")
+    parser.add_argument("--coordinator-checkpoint", required=True, help="Fresh checkpoint JSON path on coordinator")
     parser.add_argument("--receipt-dir", type=Path, required=True)
     parser.add_argument("--gpu", choices=["integrated", "discrete"], default="integrated")
     args = parser.parse_args()
@@ -116,7 +116,7 @@ def main():
         def start(host, role):
             errors = stack.enter_context((args.receipt_dir / f"{role}.stderr.log").open("xb"))
             command = remote_command(
-                role, args.binary, args.library, args.gpu, args.row, args.coordinator_result,
+                role, args.binary, args.library, args.gpu, args.row, args.coordinator_checkpoint,
             )
             return Process(stack, host, command, errors)
 

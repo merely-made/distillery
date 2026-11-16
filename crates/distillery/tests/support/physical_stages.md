@@ -8,7 +8,7 @@ two physical Burn/wgpu executors. Installed Djinn and the personal roster have
 their own gates.
 
 Build the test on Linux with
-`cargo test -p distillery --features inference-stages,inference-gpu --test inference_stages --no-run`.
+`cargo test --release -p distillery --features inference-stages,inference-gpu --test inference_stages --no-run`.
 Use the emitted executable and the same fresh copy of the prepared
 `model-formats.redb` on each machine. The copies should be on the same absolute
 path on both hosts and closed before copying. Use the `qualified_row` from
@@ -31,11 +31,12 @@ Run the controller with key-based SSH available for both Linux hosts:
 python crates/distillery/tests/support/run_physical_stages.py \
   --coordinator T-PC --worker S-PC --gpu integrated \
   --binary "$REMOTE_TEST" --library "$REMOTE_LIBRARY" --row "$QUALIFIED_ROW" \
-  --coordinator-result "$REMOTE_RESULT" --receipt-dir "$LOCAL_RECEIPT_DIR"
+  --coordinator-checkpoint "$REMOTE_CHECKPOINT" --receipt-dir "$LOCAL_RECEIPT_DIR"
 ```
 
 The controller requires different Linux boot identities and matching binary and
-library hashes. Success compares the baseline, staged and recovered token IDs,
+library hashes. The resident baseline runs before the workers take leases.
+Success compares the baseline, staged and recovered token IDs,
 and verifies the second worker's exact lease was reclaimed and drained after
 token three. The receipt reports stage traffic, time to the first staged token,
 and peak process RSS on each host. Process RSS includes the coordinator's
