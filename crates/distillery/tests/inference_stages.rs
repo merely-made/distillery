@@ -5,6 +5,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #![cfg(feature = "inference-stages")]
+#[cfg(feature = "inference-gpu")]
+#[path = "support/physical_stages.rs"]
+mod physical_stages;
+
 use esp_test_support::decoder as fixture;
 
 use distillery::inference_stage::*;
