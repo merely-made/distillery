@@ -192,6 +192,12 @@ decoder-autodiff = [
 persistence = [
     "dep:eidetic",
 ]
+# A GGUF file read and its tensors decoded to f32: an import format, no model
+# runtime (inkling-body D9, P1g).
+gguf = [
+    "dep:half",
+    "dep:serde_json",
+]
 # JSON Schema compiled into `OutputGrammar` (decision-driver D7). No model
 # runtime: the compiler and its validator only.
 output-schema = [
@@ -304,6 +310,25 @@ name = "smollm2_library"
 required-features = [
     "decoder",
     "model-session",
+]
+
+[[test]]
+name = "gguf_qwen3"
+required-features = [
+    "decoder",
+    "gguf",
+]
+
+[[example]]
+name = "gguf_convert"
+required-features = [
+    "gguf",
+]
+
+[[example]]
+name = "gguf_inspect"
+required-features = [
+    "gguf",
 ]
 
 [lints]

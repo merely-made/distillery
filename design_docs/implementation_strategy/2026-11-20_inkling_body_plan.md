@@ -1,6 +1,8 @@
 # Inkling body: Inkling 2 Mini as a second decoder body in esp
 
-**Status (2026-11-20):** plan. Nothing here is built. The gap below was read
+**Status (2026-11-29):** plan, with P1g (the GGUF reader) built for Qwen3 and
+its comparison against esp's own quantized conversion still owed. Nothing of
+the Inkling body is built. The gap below was read
 from the model's `config.json` and tensor names, not from the reference
 forward code; P0 closes that before anything is written.
 
@@ -74,6 +76,27 @@ your recommendations".
 
   Links: summary esp gains import readers for NVFP4/MXFP8 and for GGUF together; Burn's scheme stays the executed layout.
 
+D10 to D12 answer three questions put on 2026-11-29 before the GGUF reader
+(P1g) was written.
+
+- **D10. Our own GGUF parser (Mark, 2026-11-29):** "Our own, credited
+  (Recommended)", over the `gguf-rs-lib` crate. The evidence given: the
+  container is about 300 lines, and the block decoders would be ours either
+  way.
+
+  Links: refines D9 · summary esp parses GGUF itself, strictly, with no new dependency; the design is credited to eidola-ai/qwen3-burn.
+
+- **D11. Which tensor types first (Mark, 2026-11-29):** "Floats, Q8_0, Q4_0,
+  Q4_K, Q5_K, Q6_K (Recommended)", over floats and Q8_0 only and over every
+  type including the IQ family.
+
+  Links: refines D9 · summary The reader decodes F32, F16, BF16, Q8_0, Q4_0, Q4_K, Q5_K and Q6_K and refuses every other type by name.
+
+- **D12. The tokenizer is rebuilt from the GGUF (Mark, 2026-11-29):** "Rebuild
+  it from the GGUF (Recommended)", over requiring `tokenizer.json` beside it.
+
+  Links: refines D9 · summary One GGUF file is enough to import a model; a pre-tokenizer name outside the tested table is refused.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -115,6 +138,9 @@ one. Independent of the Inkling body; it shares P1's quantized-import seam.
   esp's own conversion, the difference recorded.
 - Needs: fork 1, since both readers land on the same question of what Burn
   executes.
+- State (2026-11-29, F8): built for the Qwen3 architecture and compared with
+  the original checkpoint. Not yet compared with esp's own Q8Block32 and
+  Q4Block32 conversions, and not yet run on the GPU.
 
 ### P2. Text decoder, CPU parity
 The looped text decoder on the CPU backend: relative-position attention with
@@ -226,6 +252,37 @@ The model run through Distillery's mesh host across two devices.
   pull request that reads NVFP4 packed (#6440) says it was run on Metal and
   not on plain wgpu.
 
+- **F8 (2026-11-29).** The GGUF reader as built (`crates/esp/src/infer/gguf/`,
+  feature `gguf`, no model runtime). `Gguf::open` reads versions 2 and 3,
+  bounds every count and length by the size of the file before allocating,
+  and refuses duplicate keys or tensors, misaligned or out-of-file data and
+  any tensor type outside D11 by name. `convert_to_directory` writes the
+  `config.json`, `tokenizer.json`, `tokenizer_config.json` and an f32
+  `model.safetensors` the existing importer reads, one tensor in memory at
+  a time, so the executed layout is still chosen at import (burn-shape
+  statement 3). An architecture key or tensor it does not place is refused
+  by name. Converted today: architecture `qwen3`, tokenizer model `gpt2`
+  with pre-tokenizer `qwen2`.
+  Measured on `Qwen/Qwen3-0.6B-GGUF` Q8_0 (310 tensors: Q8_0 and F32) and
+  `unsloth/Qwen3-0.6B-GGUF` Q4_K_M (168 Q4_K, 29 Q6_K, 113 F32), against the
+  original bf16 checkpoint:
+  - Weights, relative RMS difference per tensor: Q8_0 median 0.9%, worst
+    2.0%; Q4_K_M median 7.2%, worst 7.6%.
+  - Config: every field written equals the original.
+  - Tokenizer: 13 texts (306 tokens) covering whitespace, contractions,
+    digits, code, accents, CJK, emoji and the special tokens encode and
+    decode identically. An added token's `special` flag can differ, since a
+    GGUF records it by how the token looks; encoding is unaffected.
+  - Generation on the CPU backend, one chat prompt: both files choose the
+    same next token as the original; the largest score difference is 0.96
+    (Q8_0) and 4.58 (Q4_K_M). Twelve greedy tokens: "Paris" from the
+    original and Q8_0, "Paris." from Q4_K_M.
+  The unsloth file has no beginning-of-text token id, which is carried as
+  absent. Q4_0 and Q5_K are checked on hand-built blocks only; no real file
+  of either was fetched. The reference reader in qwen3-burn interleaves
+  Q4_0 nibbles pairwise, where llama.cpp puts the low nibbles in values 0
+  to 15 and the high in 16 to 31; this reader follows llama.cpp.
+
 ## Progress
 
 - **2026-11-20:** plan written from the model's config, tensor index and
@@ -233,3 +290,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-11-20:** D5–D8 recorded. D6 reopened as fork 1 by F6.
 - **2026-11-20:** D9 recorded; P1g added for the GGUF reader.
 - **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
+- **2026-11-29:** D10 to D12 recorded; the GGUF reader built and measured on two published Qwen3 files (F8).
