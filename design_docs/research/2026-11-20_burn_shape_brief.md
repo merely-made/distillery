@@ -186,6 +186,14 @@ attribution, is Mark's to rule.
   Nothing surveyed streams layers or experts to fit a model larger than
   VRAM. One reported measurement: Burn wgpu at about 26 tokens a second on
   Qwen3-0.6B where MLX reaches 222 (Burn issue #4512, Burn 0.20).
+- **F7 (2026-11-28).** F6's report that Burn `main` runs a fused NVFP4
+  matmul is true on Metal and partly true here. Measured on the RTX 4060
+  through wgpu: 0.23.0-pre.2 executes none of NVFP4, MXFP4 or MXFP8 on the
+  GPU and all of them on the CPU; `main` multiplies NVFP4 on the GPU only
+  when stored as `PackedU32`, and still reports it unsupported. Detail:
+  inkling-body F7. Statement 5's "decoded at the edge" therefore still
+  stands for this GPU, and a capability read from source is not one until
+  it has run on the hardware in question.
 
 ## Progress
 
@@ -197,3 +205,4 @@ attribution, is Mark's to rule.
   (decision-driver D10). Statement 2's body trait is not started.
 - **2026-11-28:** F4 and F5 added after checking the landscape at source.
 - **2026-11-28:** F6 added: the survey of Burn language-model projects.
+- **2026-11-28:** F7 added after running the formats on this machine.

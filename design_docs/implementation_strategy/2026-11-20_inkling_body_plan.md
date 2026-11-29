@@ -79,13 +79,15 @@ cases without a statement to file them under (DOC_POLICY §11).
 
 ## Open forks
 
-1. **What "directly" costs (reopens D6, from F6).** esp's 4-bit format is
-   Burn's own integer scheme, which Burn's kernels execute. NVFP4 is not that
-   scheme, so reading it without requantizing needs one of: decoding to half
-   floats at load (about 53 GB for the whole model, so only per expert as it
-   streams); a new quantized kernel in Burn's backend; or accepting a second
-   quantization into Burn's scheme after all. P0 settles the format's exact
-   layout before this is put back to Mark.
+1. **What "directly" means on the GPU (D6, from F6 and F7).** On the CPU
+   backend Burn executes NVFP4 and MXFP8 as stored, so D6 holds there with
+   no further work. On the laptop's GPU, on 0.23.0-pre.2, it executes
+   neither. The candidates for the GPU are: decode each expert to half
+   floats as it streams; requantize into Burn's Q4S after all; or wait for
+   a Burn release in which the GPU takes NVFP4 (on `main` it already
+   multiplies NVFP4 stored as `PackedU32`, though the device still reports
+   it unsupported, and MXFP8 still fails). Each is a measurement on this
+   hardware, not a reading of source.
 2. **The transformers licence.** Unconfirmed; to be stated before a lane is
    briefed to read it.
 
@@ -201,9 +203,33 @@ The model run through Distillery's mesh host across two devices.
   `convert_artifact`). No design document records why this was chosen over
   an outside format; the commit that added it (`68aebeb`) has no body.
 
+- **F7 (2026-11-28).** What Burn executes of the float-quantized formats,
+  measured on this machine with a scratch probe (a 64 by 128 weight quantized
+  on the CPU backend, moved, and multiplied by three rows; RTX 4060 Laptop
+  GPU through wgpu on Vulkan). On 0.23.0-pre.2:
+  - CPU (flex): Burn's Q4S in blocks of 32, NVFP4 (`E2M1` values, 16-wide
+    `UE4M3` block scales, an `f32` per-tensor scale), MXFP4 (`E2M1`, 32-wide
+    `UE8M0`) and MXFP8 (`E4M3`, 32-wide `UE8M0`) all quantize and multiply.
+    Largest absolute error against values up to 1.20: 0.24, 0.21, 0.13 and
+    0.03.
+  - GPU: Q4S works. For NVFP4, MXFP4 and MXFP8 `supports_dtype` answers
+    false, and each panics when forced, under `PackedNative`, `PackedU32` and
+    `Native` storage.
+  On Burn `main` at `f2d5ed45` (118 commits past pre.2, with CubeCL
+  `027e0455`): the CPU results are identical; on the GPU NVFP4 stored as
+  `PackedU32` multiplies correctly (error 0.21, as on the CPU) while
+  `supports_dtype` still answers false for it, and NVFP4 stored natively,
+  MXFP4 and MXFP8 still panic.
+  Reading the source had suggested otherwise: pre.2 defines these values and
+  two-level schemes, and its GPU matmul has a path that dequantizes a
+  two-level input first. That path is not reachable on plain wgpu here. The
+  pull request that reads NVFP4 packed (#6440) says it was run on Metal and
+  not on plain wgpu.
+
 ## Progress
 
 - **2026-11-20:** plan written from the model's config, tensor index and
   card, the tree at `0e2c7ff`, and Mark's answers. No code changed.
 - **2026-11-20:** D5–D8 recorded. D6 reopened as fork 1 by F6.
 - **2026-11-20:** D9 recorded; P1g added for the GGUF reader.
+- **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
