@@ -108,7 +108,10 @@ impl CheckpointReader {
             let shard = reader.shards.len();
             for (tensor, info) in infos {
                 let elements = info.shape.iter().try_fold(1usize, |n, &d| n.checked_mul(d));
-                let bytes = elements.and_then(|n| n.checked_mul(info.dtype.size()));
+                // Packed length: sub-byte dtypes round up to whole bytes.
+                let bytes = elements
+                    .and_then(|n| n.checked_mul(info.dtype.bitsize()))
+                    .map(|bits| bits.div_ceil(8));
                 if info.data_offsets.0 != next
                     || info.data_offsets.1 < next
                     || bytes != Some(info.data_offsets.1 - next)

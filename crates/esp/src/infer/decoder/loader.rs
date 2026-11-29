@@ -378,8 +378,10 @@ pub(crate) fn load_shared_shards(
             )));
         }
         let encoded_row = h
-            .checked_mul(tensor.dtype().size())
-            .ok_or_else(|| InferError::InvalidWeights("encoded row byte overflow".into()))?;
+            .checked_mul(tensor.dtype().bitsize())
+            .filter(|bits| bits % 8 == 0)
+            .map(|bits| bits / 8)
+            .ok_or_else(|| InferError::InvalidWeights("encoded row is not whole bytes".into()))?;
         (0..config.vocab_size)
             .step_by(rows)
             .map(|first| {

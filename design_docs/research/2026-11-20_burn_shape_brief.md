@@ -118,6 +118,74 @@ attribution, is Mark's to rule.
   module `tune/mod.rs` compiles only off wasm). Carried by the
   `mark-ik/cubecl` fork; with it the browser probe passes headed
   (2026-11-21). Detail is in the models plan's Findings of both dates.
+- **F4 (2026-11-28).** The landscape, checked at source on this date
+  (GitHub and crates.io directly unless marked):
+  - Burn's newest release is still 0.23.0-pre.2 (2026-11-09); stable is
+    0.22.1. Burn's source has no GGUF support; `burn-store` reads burnpack,
+    safetensors and PyTorch files. Pull requests #6465 (factored LoRA
+    forward) and #6503 (packed quantized matmul under autodiff) are open.
+  - `tracel-ai/burn-lm`, Tracel's LLM inference engine on Burn, was archived
+    on 2026-09-04, and `tracel-ai/models` no longer holds `llama-burn`, which
+    esp's decoder documentation names as its reference. No upstream project
+    supplies a GGUF reader, new architectures or an LLM runtime on Burn; esp
+    carries that itself, which raises the weight of statement 2.
+  - CubeCL's `main` has restructured `cubecl-runtime`'s tune module; the file
+    the `mark-ik/cubecl` fork patches no longer exists there. Whether `main`
+    compiles for wasm is untested.
+  - Open Responses (OpenAI, January 2026; given to the Linux Foundation's
+    Agentic AI Foundation) is an open specification of the Responses API
+    with Ollama, vLLM, LM Studio, Hugging Face and OpenRouter as partners;
+    Ollama serves only its stateless form (web sources). Chat Completions
+    remains the universally served API; llama.cpp's server documents it.
+  - MCP's current specification is `2026-07-28` (spec repository releases);
+    per secondary sources it removed the initialize handshake and the session
+    header. The Rust SDK `rmcp` is at 3.12.0.
+  - Foundations: wgpu 30.0.2, iroh 1.5.0 and minijinja 3.1.0 are the newest
+    releases. `tokenizers` is at 0.23.2 stable with 1.0.0-rc.5 published
+    2026-11-20. safetensors is at 0.8 across the repository since `30debc5`.
+  - Not checked: SentencePiece and tiktoken support, the quantization
+    formats in circulation, how close Gemma and Phi are to the llama body,
+    A2A beyond secondary sources, and p2panda upstream.
+- **F5 (2026-11-28).** What reaching most models needs, in the order
+  proposed to Mark: a provider for served models behind `InferenceProvider`
+  (Chat Completions first, shaped so Open Responses can sit beside it); our
+  own GGUF reader (inkling-body D9) and SentencePiece tokenizers; Gemma and
+  Phi variants of the llama body; MCP at the 2026-07-28 revision when the
+  agent needs tools outside the stack. Not ruled.
+- **F6 (2026-11-28).** A survey of other projects that run or train
+  language models on Burn, read through the GitHub API by a research lane.
+  Two entries were checked again at source (the first two below: files
+  present, dual licence files present); the rest is the lane's reading.
+  Projects to learn from, and to credit where we do:
+  - `eidola-ai/qwen3-burn` (MIT OR Apache-2.0, Burn 0.20): `src/gguf.rs`, a
+    GGUF reader that puts Q4_0 and Q8_0 straight into Burn's packed layout
+    and decodes the K-quants; `src/vision.rs`, Qwen3-VL's vision encoder and
+    projector.
+  - `zspacelabs/bunsen` (Apache-2.0 OR MIT, Burn 0.22.1): the `CachedLm` and
+    `StackedLm` traits that let architectures with different forward passes
+    share one generation driver, and Gemma 1 to 3 as one config of composable
+    blocks. No quantization and no GGUF. This is statement 2's split, already
+    designed.
+  - `RegaLabs/lorasmith` (Apache-2.0 OR MIT, Burn 0.23.0-pre.2): weights are
+    packed on the CPU and then moved, because a GPU that once held full
+    weights keeps the memory reserved; a SentencePiece vocabulary reader; a
+    GGUF writer. Its QLoRA savings depend on Burn #6465 and #6503, still open.
+  - `nicolaslara/burn-lm`, the fork continuing Tracel's archived engine: a
+    paged KV cache and a decode kernel with a counted "kernel ran" check. No
+    licence file in the fork or upstream, so read-only until confirmed.
+  - `inventwithdean/Qwen-3.5` (MIT, Burn 0.22.1): hand-written Q8F CubeCL
+    kernels.
+  Not to be reused: `AustinC/whisper-in-wasm` and `9prodhi/qwen3-burn-amp`
+  (no licence), `sehaxe/burn-msa` (AGPL-3.0).
+  What the lane reports of Burn itself, unverified here: `main` has merged a
+  fused NVFP4 matmul (#6440) and attention over a key/value cache (#6393),
+  neither in 0.23.0-pre.2; pre.2 ships `burn-shard`, a multi-device split;
+  GGUF import (#1187) is an open request with no implementation. If #6440
+  holds, inkling-body fork 1 may be settled by the next Burn release, and
+  statement 5's "decoded at the edge" would not be needed for NVFP4.
+  Nothing surveyed streams layers or experts to fit a model larger than
+  VRAM. One reported measurement: Burn wgpu at about 26 tokens a second on
+  Qwen3-0.6B where MLX reaches 222 (Burn issue #4512, Burn 0.20).
 
 ## Progress
 
@@ -127,3 +195,5 @@ attribution, is Mark's to rule.
   names Distillery in one file (`crates/athanor/src/decision_model.rs`) and
   names neither esp nor Burn; Distillery knows nothing of Athanor
   (decision-driver D10). Statement 2's body trait is not started.
+- **2026-11-28:** F4 and F5 added after checking the landscape at source.
+- **2026-11-28:** F6 added: the survey of Burn language-model projects.
