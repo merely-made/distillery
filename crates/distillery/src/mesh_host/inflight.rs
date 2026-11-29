@@ -8,7 +8,7 @@
 
 use mesh::{
     JobBoard, JobControlHandle, JobId, JobOutput, LeaseId, LeasePhase, LeasePolicy, NamespaceError,
-    ReclaimReason, ReleaseReason, RunError,
+    ReclaimReason, ReleaseReason, ResourceError, RunError,
 };
 use tokio::task::JoinHandle;
 
@@ -83,9 +83,13 @@ pub fn still_held(
 /// A blob this device never received is not unreliability — it is a lane the
 /// mesh does not yet provide (host lanes plan, gate H1). Saying so is the
 /// difference between "this worker is flaky" and "nobody delivered the bytes".
+/// A resource adapter reports it through `ResourceError`, so both forms count.
 pub fn release_reason(error: &RunError) -> ReleaseReason {
     match error {
-        RunError::Namespace(NamespaceError::MissingBlob(_)) => ReleaseReason::InputUnavailable,
+        RunError::Namespace(NamespaceError::MissingBlob(_))
+        | RunError::Resource(ResourceError::Namespace(NamespaceError::MissingBlob(_))) => {
+            ReleaseReason::InputUnavailable
+        },
         _ => ReleaseReason::Failed,
     }
 }
@@ -246,6 +250,19 @@ mod tests {
         assert_eq!(release_reason(&missing), ReleaseReason::InputUnavailable);
 
         let broken = RunError::Namespace(NamespaceError::DigestMismatch("texts".to_string()));
+        assert_eq!(release_reason(&broken), ReleaseReason::Failed);
+    }
+
+    #[test]
+    fn a_missing_blob_a_resource_reports_is_not_worker_unreliability() {
+        // A stage worker's adapter reads its inputs itself, so the absence
+        // arrives wrapped (long-runs L1).
+        let missing = RunError::Resource(ResourceError::Namespace(NamespaceError::MissingBlob(
+            "stage".to_string(),
+        )));
+        assert_eq!(release_reason(&missing), ReleaseReason::InputUnavailable);
+
+        let broken = RunError::Resource(ResourceError::Backend("stage".to_string()));
         assert_eq!(release_reason(&broken), ReleaseReason::Failed);
     }
 }
