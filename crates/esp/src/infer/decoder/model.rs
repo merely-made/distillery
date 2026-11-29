@@ -492,7 +492,7 @@ impl DecoderModel {
             "streamed models require the fallible cached forward"
         );
         self.lm_head.as_ref().expect("local output head").forward(
-            self.forward_cached_hidden(input_ids, cache)
+            self.forward_cached_hidden(self.embed.forward(input_ids), cache)
                 .expect("resident layers"),
         )
     }
@@ -504,10 +504,20 @@ impl DecoderModel {
         input_ids: Tensor<2, Int>,
         cache: &mut KvCache,
     ) -> Result<Tensor<3>, InferError> {
+        self.try_read_embedded_last(self.embed.forward(input_ids), cache)
+    }
+
+    /// [`Self::try_forward_cached_last`] over input vectors `[1, seq, hidden]`.
+    pub fn try_read_embedded_last(
+        &self,
+        input: Tensor<3>,
+        cache: &mut KvCache,
+    ) -> Result<Tensor<3>, InferError> {
         if let Some(stages) = &self.stages {
-            let [batch, seq] = input_ids.dims();
+            let [batch, seq, width] = input.dims();
             let start = cache.position;
             if batch != 1
+                || width != self.config.hidden_size
                 || seq == 0
                 || start
                     .checked_add(seq)
@@ -517,7 +527,7 @@ impl DecoderModel {
                     "staged input shape or context".into(),
                 ));
             }
-            let logits = stages.forward(self.embed.forward(input_ids), start)?;
+            let logits = stages.forward(input, start)?;
             if logits.dims() != [1, 1, self.config.vocab_size]
                 || logits.dtype() != burn::tensor::DType::F32
             {
@@ -528,7 +538,7 @@ impl DecoderModel {
             cache.position += seq;
             return Ok(logits);
         }
-        let hidden = self.forward_cached_hidden(input_ids, cache)?;
+        let hidden = self.forward_cached_hidden(input, cache)?;
         let [batch, seq, width] = hidden.dims();
         Ok(self
             .lm_head
@@ -540,11 +550,16 @@ impl DecoderModel {
 
     fn forward_cached_hidden(
         &self,
-        input_ids: Tensor<2, Int>,
+        input: Tensor<3>,
         cache: &mut KvCache,
     ) -> Result<Tensor<3>, InferError> {
-        let seq = input_ids.dims()[1];
+        let [batch, seq, width] = input.dims();
         let start = cache.position;
+        if batch != 1 || width != self.config.hidden_size {
+            return Err(InferError::InvalidRequest(
+                "cached input is not one row of this model's width".into(),
+            ));
+        }
         if seq == 0
             || start
                 .checked_add(seq)
@@ -554,7 +569,7 @@ impl DecoderModel {
                 "cached input is empty or exceeds the context window".into(),
             ));
         }
-        let mut h = self.embed.forward(input_ids);
+        let mut h = input;
         if let Some(streamed) = &self.streamed {
             let device = self.device();
             for (index, layer_cache) in cache.layers.iter_mut().enumerate() {
@@ -652,7 +667,7 @@ impl DecoderModel {
                 h = match self.resident_query_chunk {
                     Some(chunk) => {
                         layer.forward_cached_chunked(h, &self.rope, layer_cache, start, chunk)?
-                    }
+                    },
                     None => layer.forward_cached(h, &self.rope, layer_cache, start),
                 };
             }
@@ -677,6 +692,59 @@ impl KvCache {
     /// Absolute position of the next token (== tokens consumed so far).
     pub fn position(&self) -> usize {
         self.position
+    }
+
+    /// Keep the first `position` tokens; a no-op at or past the end.
+    fn truncate(&mut self, position: usize) {
+        if position < self.position {
+            for layer in &mut self.layers {
+                layer.truncate(position);
+            }
+            self.position = position;
+        }
+    }
+}
+
+impl super::body::Body for DecoderModel {
+    type State = KvCache;
+
+    fn device(&self) -> Device {
+        DecoderModel::device(self)
+    }
+    fn vocab_size(&self) -> usize {
+        self.config.vocab_size
+    }
+    fn context_window(&self) -> usize {
+        self.config.max_position_embeddings
+    }
+    fn eos_token_ids(&self) -> &[u32] {
+        &self.config.eos_token_id
+    }
+    fn new_state(&self) -> KvCache {
+        self.new_cache()
+    }
+    fn position(&self, state: &KvCache) -> usize {
+        state.position
+    }
+    fn embed(&self, ids: Tensor<2, Int>) -> Tensor<3> {
+        self.embed.forward(ids)
+    }
+    fn read_embedded(
+        &self,
+        input: Tensor<3>,
+        state: &mut KvCache,
+    ) -> Result<Tensor<3>, InferError> {
+        self.try_read_embedded_last(input, state)
+    }
+    /// Local layers rewind anywhere. A staged chain keeps its keys and values
+    /// with its hosts, which rebuild from position 0.
+    fn rewind(&self, state: &mut KvCache, position: usize) -> usize {
+        if self.stages.is_some() {
+            *state = self.new_cache();
+        } else {
+            state.truncate(position);
+        }
+        state.position
     }
 }
 

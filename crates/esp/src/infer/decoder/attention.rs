@@ -150,6 +150,20 @@ impl LayerKvCache {
     fn cached_len(&self) -> usize {
         self.k.as_ref().map(|k| k.dims()[2]).unwrap_or(0)
     }
+
+    /// Keep the first `len` cached positions.
+    pub(super) fn truncate(&mut self, len: usize) {
+        if len == 0 {
+            (self.k, self.v) = (None, None);
+        } else if len < self.cached_len() {
+            let keep = |t: Tensor<4>| {
+                let [b, h, _, d] = t.dims();
+                t.slice([0..b, 0..h, 0..len, 0..d])
+            };
+            self.k = self.k.take().map(keep);
+            self.v = self.v.take().map(keep);
+        }
+    }
 }
 
 /// Build a bias-free `Linear` from a pre-loaded `[in, out]` weight.
@@ -482,8 +496,7 @@ mod tests {
     fn forward_preserves_shape() {
         let config = tiny_config();
         let attn = attention(&config);
-        let x =
-            t2(5, config.hidden_size, 99, &Device::flex()).reshape([1, 5, config.hidden_size]);
+        let x = t2(5, config.hidden_size, 99, &Device::flex()).reshape([1, 5, config.hidden_size]);
         let out = attn.forward(x, &rope(&config), 0);
         assert_eq!(out.dims(), [1, 5, config.hidden_size]);
     }

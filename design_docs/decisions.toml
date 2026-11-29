@@ -271,3 +271,34 @@ summary = "The 8 GB fit is tried first by streaming experts from RAM, then by a 
 title = "NVFP4/MXFP8 and GGUF readers, both now (Mark, 2026-11-20)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "esp gains import readers for NVFP4/MXFP8 and for GGUF together; Burn's scheme stays the executed layout."
+
+[decisions."station-agent D1"]
+title = "Both drivers (Mark, 2026-11-29)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "The local model and outside agents both drive the station's operations from the first slice."
+draws_on = ["decision-driver D1"]
+
+[decisions."station-agent D2"]
+title = "Readings, signed commands and approvals over LoRa (Mark, 2026-11-29)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "The radio links carry readings, signed board commands, and a compact approval request with a signed reply; nothing heavier."
+
+[decisions."station-agent D3"]
+title = "Cloud behind an owned device (Mark, 2026-11-29)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "A cloud provider is reached by a resource adapter on a device Mark owns; the provider sees one job's granted inputs and never the mesh id or the operation log."
+
+[decisions."station-agent D4"]
+title = "Worker-side policy steers placement (Mark, 2026-11-29)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "Where a job runs is decided by each device's owner policy; the board's fold is unchanged."
+
+[decisions."station-agent D5"]
+title = "The station's operations live on a Graphshell route (Mark, 2026-11-29)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "Readings are projections and operations are advertised intents on a route the station serves; the MCP server reaches it as it reaches any route, and the local model reaches it through one new adapter from a route's intents to a decision turn."
+
+[decisions."station-agent D6"]
+title = "Cost class with staggered claiming (Mark, 2026-11-29)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "A device's policy gains an owner-set cost class per resource, and a device waits longer before claiming the costlier its class."

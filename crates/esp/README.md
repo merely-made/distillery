@@ -44,6 +44,14 @@ ESP provider an `eidetic_search::GoalEmbedder`, and `recommended_match_similarit
 (`tests/goal_model_minilm.rs`, ignored; needs `ESP_MINILM_DIR`) and the
 `eidetic-recall` example (`recall-example`) live here.
 
+`decoder` holds one body today, the llama family, behind
+`infer::decoder::Body`: a state the body makes, input vectors read into it
+(token ids are the embedded case), and a rewind to an earlier position. The
+generation loop and `DecoderProvider<M: Body = DecoderModel>` name only the
+trait, so a second architecture brings its own forward pass and state and
+reuses sampling, the output grammar, checkpoints and streaming. Layer
+streaming, stages and the checkpoint readers remain the llama body's own.
+
 `output-schema` adds `infer::schema`, with no model runtime.
 `grammar_from_schema` compiles a bounded JSON Schema subset into
 `OutputGrammar`: `const`, `enum`, `anyOf`, `boolean`, `null`, `string` with
@@ -236,3 +244,9 @@ Loaded BERT buffers and the deterministic lexical algorithm supply identities;
 unknown/manual component assemblies refuse guarded persistence. The core
 contract and resident acceptance are linked from
 `design_docs/archive_docs/2026-10-31/2026-10-20_embedding_compatibility_plan.md`.
+
+## Acknowledgements
+
+The shape of `infer::decoder::Body` follows the `CachedLm` and `StackedLm`
+traits of [bunsen](https://github.com/zspacelabs/bunsen) (Apache-2.0 OR MIT).
+The code is this crate's own.

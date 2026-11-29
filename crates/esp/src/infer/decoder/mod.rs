@@ -26,6 +26,7 @@
 #[cfg(test)]
 mod architecture_tests;
 pub mod attention;
+pub mod body;
 #[cfg(not(target_family = "wasm"))]
 pub mod checkpoint;
 pub mod config;
@@ -54,6 +55,7 @@ pub mod train_autodiff;
 pub mod train_autodiff_settings;
 
 pub use attention::{DecoderAttention, LayerKvCache, LlamaRotaryEncoding};
+pub use body::Body;
 pub use config::DecoderConfig;
 pub use generate::{
     AsyncGenerationOutcome, TokenPicker, generate_ids, generate_ids_with, generate_ids_with_async,

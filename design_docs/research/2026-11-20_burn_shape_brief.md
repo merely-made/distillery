@@ -19,6 +19,27 @@ and the [Inkling body plan](../implementation_strategy/2026-11-20_inkling_body_p
 
   Links: draws on mere:house-style D12 · plans decision-driver, inkling-body · summary Only esp touches Burn; bodies split from generation services; one executed weight layout with importers; Distillery places work and splits by stages; no custom Burn kernels.
 
+D2 to D4 answer three questions put on 2026-11-29 before the body trait of
+statement 2 was written. The evidence given: generation reaches the llama
+body through three calls and three facts.
+
+- **D2. Rewind is in the trait (Mark, 2026-11-29):** "Include rewind now
+  (Recommended)", over a trait that only steps. The saving for the
+  workshop's turns was stated as unmeasured.
+
+  Links: refines D1 · summary A body rewinds its state to an earlier position, starting over by default; the llama body rewinds anywhere unless staged.
+
+- **D3. Embedded input is reserved (Mark, 2026-11-29):** "Reserve it now
+  (Recommended)", over token ids only.
+
+  Links: refines D1 · plans inkling-body · summary A body reads input vectors, with token ids as the embedded case, so image frames need no second trait change.
+
+- **D4. The provider is generic over its body (Mark, 2026-11-29):** "Generic
+  with llama as default (Recommended)", over one provider holding a boxed
+  body.
+
+  Links: refines D1 · summary `DecoderProvider<M: Body = DecoderModel>`; choosing between bodies at run time stays at `InferenceProvider`.
+
 ## The five statements
 
 1. **Only esp touches Burn.** Outside esp, Burn is named in one file,
@@ -33,7 +54,9 @@ and the [Inkling body plan](../implementation_strategy/2026-11-20_inkling_body_p
    not name the llama body at all; `generate`, `provider`, `stage`,
    `checkpoint`, `lora` and `train` name its types 54 times between them
    (F1). A body trait goes in before the Inkling body is written, so a second
-   architecture does not copy the provider.
+   architecture does not copy the provider. Built 2026-11-29 (D2 to D4, F8):
+   `generate` and `provider` are generic over `Body`; `stage`, `checkpoint`,
+   `lora` and `train` are the llama body's own and still name it.
 
 3. **One weight layout is executed; outside formats are imported.** What
    runs is Burn's quantized tensor scheme (inkling-body F6). NVFP4, MXFP8 and
@@ -195,6 +218,23 @@ attribution, is Mark's to rule.
   stands for this GPU, and a capability read from source is not one until
   it has run on the hardware in question.
 
+- **F8 (2026-11-29).** The body trait as built
+  (`crates/esp/src/infer/decoder/body.rs`). `Body` has a state type, the
+  device, three facts (vocabulary size, context window, end ids), `embed`,
+  `read_embedded`, `read` as the two combined, and `rewind`. The generation
+  loop and `DecoderProvider<M: Body = DecoderModel>` name only the trait.
+  What stays on the llama body: layer streaming, the layer cache, stages and
+  the shared-matrix layout, with the constructors that read its checkpoint.
+  Checked by three tests: a body with no transformer in it runs through the
+  generation loop and through the provider's tokenizing, streaming and end
+  handling; the llama body rewound from five tokens to two and given two
+  more gives the scores of a fresh read of those four (largest difference
+  under 1e-5 on the CPU backend). A staged llama body rewinds only to zero,
+  since its hosts hold the keys and values. No caller rewinds yet, and the
+  saving for a multi-turn session is unmeasured. The shape follows bunsen's
+  `CachedLm` and `StackedLm` (zspacelabs/bunsen, Apache-2.0 OR MIT), credited
+  in the module header and the esp README; the code is esp's own.
+
 ## Progress
 
 - **2026-11-20:** written after Mark's endorsement. No code changed.
@@ -206,3 +246,4 @@ attribution, is Mark's to rule.
 - **2026-11-28:** F4 and F5 added after checking the landscape at source.
 - **2026-11-28:** F6 added: the survey of Burn language-model projects.
 - **2026-11-28:** F7 added after running the formats on this machine.
+- **2026-11-29:** D2 to D4 recorded; the body trait of statement 2 built (F8).

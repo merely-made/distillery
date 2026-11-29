@@ -15,6 +15,8 @@ use std::ops::ControlFlow;
 
 use burn::tensor::{Int, Tensor};
 
+use super::body::Body;
+#[cfg(test)]
 use super::model::DecoderModel;
 use super::sample::Sampler;
 
@@ -96,8 +98,8 @@ async fn argmax_last_async(logits: &Tensor<3>) -> Result<u32, String> {
 }
 
 /// Greedy [`generate_ids_with`].
-pub fn generate_ids(
-    model: &DecoderModel,
+pub fn generate_ids<M: Body>(
+    model: &M,
     prompt_ids: &[u32],
     max_new: usize,
     eos: &[u32],
@@ -118,8 +120,8 @@ pub fn generate_ids(
 /// `on_token` (return `Break` to stop after it); generation also stops
 /// on any id in `eos`. Returns the generated ids (prompt excluded, eos
 /// excluded).
-pub fn generate_ids_with(
-    model: &DecoderModel,
+pub fn generate_ids_with<M: Body>(
+    model: &M,
     prompt_ids: &[u32],
     max_new: usize,
     eos: &[u32],
@@ -131,8 +133,8 @@ pub fn generate_ids_with(
 }
 
 /// Fallible generation for a provider whose next layer may fail to read.
-pub fn try_generate_ids_with(
-    model: &DecoderModel,
+pub fn try_generate_ids_with<M: Body>(
+    model: &M,
     prompt_ids: &[u32],
     max_new: usize,
     eos: &[u32],
@@ -141,14 +143,14 @@ pub fn try_generate_ids_with(
 ) -> Result<Vec<u32>, crate::infer::InferError> {
     assert!(!prompt_ids.is_empty(), "prompt must not be empty");
     let device = model.device();
-    let mut cache = model.new_cache();
+    let mut cache = model.new_state();
 
     let prompt: Vec<i32> = prompt_ids.iter().map(|&t| t as i32).collect();
     let input: Tensor<2, Int> = Tensor::from_data(
         burn::tensor::TensorData::new(prompt, [1, prompt_ids.len()]),
         &device,
     );
-    let mut logits = model.try_forward_cached_last(input, &mut cache)?;
+    let mut logits = model.read(input, &mut cache)?;
 
     let mut out = Vec::new();
     for position in 0..max_new {
@@ -164,7 +166,7 @@ pub fn try_generate_ids_with(
             burn::tensor::TensorData::new(vec![token as i32], [1, 1]),
             &device,
         );
-        logits = model.try_forward_cached_last(step, &mut cache)?;
+        logits = model.read(step, &mut cache)?;
     }
     Ok(out)
 }
@@ -172,8 +174,8 @@ pub fn try_generate_ids_with(
 /// Async-readback counterpart to [`generate_ids_with`]. Model execution is
 /// identical, but token choice awaits device readback instead of trying to
 /// block the current thread. Browser WebGPU requires this path.
-pub async fn generate_ids_with_async(
-    model: &DecoderModel,
+pub async fn generate_ids_with_async<M: Body>(
+    model: &M,
     prompt_ids: &[u32],
     max_new: usize,
     eos: &[u32],
@@ -207,8 +209,8 @@ pub struct AsyncGenerationOutcome {
 /// Async generation with a cooperative host cancellation check at the token
 /// boundary. Browser workers can update the flag while token readback yields
 /// to the event loop.
-pub async fn generate_ids_with_async_controlled(
-    model: &DecoderModel,
+pub async fn generate_ids_with_async_controlled<M: Body>(
+    model: &M,
     prompt_ids: &[u32],
     max_new: usize,
     eos: &[u32],
@@ -220,7 +222,7 @@ pub async fn generate_ids_with_async_controlled(
         return Err("prompt must not be empty".to_string());
     }
     let device = model.device();
-    let mut cache = model.new_cache();
+    let mut cache = model.new_state();
 
     let prompt: Vec<i32> = prompt_ids.iter().map(|&t| t as i32).collect();
     let input: Tensor<2, Int> = Tensor::from_data(
@@ -228,7 +230,7 @@ pub async fn generate_ids_with_async_controlled(
         &device,
     );
     let mut logits = model
-        .try_forward_cached_last(input, &mut cache)
+        .read(input, &mut cache)
         .map_err(|error| error.to_string())?;
 
     let mut out = Vec::new();
@@ -252,7 +254,7 @@ pub async fn generate_ids_with_async_controlled(
             &device,
         );
         logits = model
-            .try_forward_cached_last(step, &mut cache)
+            .read(step, &mut cache)
             .map_err(|error| error.to_string())?;
     }
     Ok(AsyncGenerationOutcome {

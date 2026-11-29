@@ -23,6 +23,7 @@ use std::ops::ControlFlow;
 
 use tokenizers::Tokenizer;
 
+use super::body::Body;
 use super::config::DecoderConfig;
 use super::generate::{TokenPicker, generate_ids_with_async_controlled, try_generate_ids_with};
 use super::loader::load_decoder_from_bytes;
@@ -59,9 +60,10 @@ impl ScoreCounters {
     }
 }
 
-/// A llama-family decoder wired to the `InferenceProvider` seam.
-pub struct DecoderProvider {
-    model: DecoderModel,
+/// A decoder body wired to the `InferenceProvider` seam; the llama-family
+/// body unless another is named.
+pub struct DecoderProvider<M: Body = DecoderModel> {
+    model: M,
     tokenizer: Tokenizer,
     capability: ModelCapability,
     add_special_tokens: bool,
@@ -90,8 +92,8 @@ pub struct DecoderGeneration {
     pub cooperatively_cancelled: bool,
 }
 
-struct StreamObserver<'a> {
-    provider: &'a DecoderProvider,
+struct StreamObserver<'a, M: Body> {
+    provider: &'a DecoderProvider<M>,
     request: &'a GenerationRequest,
     on_fragment: &'a mut dyn FnMut(&str) -> ControlFlow<()>,
     on_generated_token: &'a mut dyn FnMut(u32),
@@ -103,7 +105,7 @@ struct StreamObserver<'a> {
     decode_error: Option<InferError>,
 }
 
-impl Drop for StreamObserver<'_> {
+impl<M: Body> Drop for StreamObserver<'_, M> {
     fn drop(&mut self) {
         use zeroize::Zeroize;
         self.generated_ids.zeroize();
@@ -111,9 +113,9 @@ impl Drop for StreamObserver<'_> {
     }
 }
 
-impl<'a> StreamObserver<'a> {
+impl<'a, M: Body> StreamObserver<'a, M> {
     fn new(
-        provider: &'a DecoderProvider,
+        provider: &'a DecoderProvider<M>,
         request: &'a GenerationRequest,
         on_fragment: &'a mut dyn FnMut(&str) -> ControlFlow<()>,
         on_generated_token: &'a mut dyn FnMut(u32),
@@ -140,7 +142,7 @@ impl<'a> StreamObserver<'a> {
             Err(error) => {
                 self.decode_error = Some(error);
                 return ControlFlow::Break(());
-            }
+            },
         };
         // Hold back non-prefix decodes (mid-byte BPE boundary); the text
         // arrives with a later token.
@@ -259,21 +261,24 @@ impl DecoderProvider {
         self.model = self.model.with_stages(stages)?;
         Ok(self)
     }
+}
+
+impl<M: Body> DecoderProvider<M> {
     /// Assemble from already-built parts (tests; pre-loaded models).
     pub fn from_parts(
-        model: DecoderModel,
+        model: M,
         tokenizer: Tokenizer,
         model_id: impl Into<String>,
         loader: impl Into<String>,
     ) -> Self {
         let capability = ModelCapability {
             model_id: model_id.into(),
-            context_window: model.config().max_position_embeddings,
+            context_window: model.context_window(),
             quantization: None,
             loader: loader.into(),
             streaming: true,
         };
-        let eos_token_ids = model.config().eos_token_id.clone();
+        let eos_token_ids = model.eos_token_ids().to_vec();
         Self {
             model,
             tokenizer,
@@ -315,7 +320,9 @@ impl DecoderProvider {
             failed_recoveries: self.score_counters.failed_recoveries.load(Relaxed),
         }
     }
+}
 
+impl DecoderProvider {
     pub fn streaming_stats(&self) -> Option<super::streaming::StreamingReadStats> {
         self.model.streaming_stats()
     }
@@ -428,7 +435,9 @@ impl DecoderProvider {
             (format != super::WeightFormat::F32).then(|| format.id().into());
         Ok(provider)
     }
+}
 
+impl<M: Body> DecoderProvider<M> {
     /// Full vocabulary logits for the token immediately following a rendered
     /// prompt. This decoder-specific diagnostic supports numerical adapter and
     /// backend receipts without widening the portable provider trait.
@@ -448,12 +457,12 @@ impl DecoderProvider {
             });
         }
         let input: Vec<i32> = prompt_ids.iter().map(|&token| token as i32).collect();
-        let logits = self.model.try_forward_cached_last(
+        let logits = self.model.read(
             Tensor::<2, Int>::from_data(
                 TensorData::new(input, [1, prompt_ids.len()]),
                 &self.model.device(),
             ),
-            &mut self.model.new_cache(),
+            &mut self.model.new_state(),
         )?;
         let [_, sequence, vocabulary] = logits.dims();
         logits
@@ -608,7 +617,7 @@ impl DecoderProvider {
     }
 }
 
-impl InferenceProvider for DecoderProvider {
+impl<M: Body> InferenceProvider for DecoderProvider<M> {
     fn generate_checkpointed(
         &self,
         request: &GenerationRequest,
@@ -653,7 +662,7 @@ impl InferenceProvider for DecoderProvider {
             || cp
                 .token_ids
                 .iter()
-                .any(|&id| id as usize >= self.model.config().vocab_size)
+                .any(|&id| id as usize >= self.model.vocab_size())
             || (!cp.complete
                 && cp.draws
                     != if sampled {
@@ -678,7 +687,7 @@ impl InferenceProvider for DecoderProvider {
                 super::constraint::Constraint::new(
                     grammar,
                     &self.tokenizer,
-                    self.model.config().vocab_size,
+                    self.model.vocab_size(),
                 )
             })
             .transpose()?;
@@ -722,7 +731,7 @@ impl InferenceProvider for DecoderProvider {
             });
         }
         let device = self.model.device();
-        let mut cache = self.model.new_cache();
+        let mut cache = self.model.new_state();
         let input: Tensor<2, Int> = Tensor::from_data(
             TensorData::new(
                 prefix.iter().map(|&token| token as i32).collect::<Vec<_>>(),
@@ -730,7 +739,7 @@ impl InferenceProvider for DecoderProvider {
             ),
             &device,
         );
-        let mut logits = self.model.try_forward_cached_last(input, &mut cache)?;
+        let mut logits = self.model.read(input, &mut cache)?;
         let mut score_recovery_used = false;
         while cp.token_ids.len() < max_new {
             // No draw is spent on a paused, cancelled or stopped device.
@@ -776,7 +785,7 @@ impl InferenceProvider for DecoderProvider {
                             output_tokens = cp.token_ids.len(),
                             "non-finite decoder scores; recomputing committed prefix once"
                         );
-                        cache = self.model.new_cache();
+                        cache = self.model.new_state();
                         let input = Tensor::<2, Int>::from_data(
                             TensorData::new(
                                 ids.iter().map(|&id| id as i32).collect::<Vec<_>>(),
@@ -786,7 +795,7 @@ impl InferenceProvider for DecoderProvider {
                         );
                         let fresh = self
                             .model
-                            .try_forward_cached_last(input, &mut cache)?
+                            .read(input, &mut cache)?
                             .into_data()
                             .try_to_vec::<f32>()
                             .map_err(|error| {
@@ -812,7 +821,7 @@ impl InferenceProvider for DecoderProvider {
                                 .max_by(|a, b| a.1.total_cmp(b.1).then_with(|| b.0.cmp(&a.0)))
                                 .unwrap()
                                 .0 as u32
-                        }
+                        },
                         TokenPicker::Sampled(sampler) => sampler.sample(&row),
                     }
                 } else {
@@ -869,7 +878,7 @@ impl InferenceProvider for DecoderProvider {
                 ),
                 &device,
             );
-            logits = self.model.try_forward_cached_last(step, &mut cache)?;
+            logits = self.model.read(step, &mut cache)?;
         }
         if constraint.is_some() {
             return Err(InferError::InvalidRequest(
@@ -930,6 +939,30 @@ mod tests {
         let dev = Device::flex();
         let model = DecoderModel::from_loaded(config.clone(), det_loaded(&config, &dev), &dev);
         DecoderProvider::from_parts(model, word_level_tokenizer(), "test/tiny", "burn-ndarray")
+    }
+
+    /// The provider's tokenizing, streaming and stop handling run over a
+    /// body that is not the llama one.
+    #[test]
+    fn the_provider_runs_another_body() {
+        let body = super::super::body::tests::Counting {
+            vocab: 32,
+            eos: vec![9],
+        };
+        let provider =
+            DecoderProvider::from_parts(body, word_level_tokenizer(), "test/count", "none");
+        assert_eq!(provider.capability().context_window, 64);
+        let mut seen = Vec::new();
+        let out = provider
+            .generate_streaming_observed(
+                &request("t3 t5", 6),
+                &mut |_| ControlFlow::Continue(()),
+                &mut |id| seen.push(id),
+            )
+            .unwrap();
+        assert_eq!(out.token_ids, vec![6, 7, 8], "stops at the body's eos");
+        assert_eq!(seen, out.token_ids);
+        assert_eq!(out.text, "t6 t7 t8");
     }
 
     fn request(prompt: &str, max_tokens: usize) -> GenerationRequest {
