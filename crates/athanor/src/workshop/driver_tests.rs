@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+mod deadline;
 mod profile;
 
 const ID: [u8; 16] = [5; 16];
@@ -106,6 +107,7 @@ impl DecisionDriver for Counted {
 struct Blocking {
     entered: Mutex<mpsc::Sender<()>>,
     saw_cancel: AtomicBool,
+    release: Option<Mutex<Receiver<()>>>,
 }
 impl DecisionDriver for Blocking {
     fn decide(&self, turn: &Turn<'_>) -> Result<Decision, DecisionError> {
@@ -114,6 +116,9 @@ impl DecisionDriver for Blocking {
         while start.elapsed() < WAIT {
             if (turn.cancelled)() {
                 self.saw_cancel.store(true, Ordering::SeqCst);
+                if let Some(release) = &self.release {
+                    release.lock().unwrap().recv_timeout(WAIT).unwrap();
+                }
                 return Err(DecisionError::Failed("stopped at a token boundary".into()));
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -473,6 +478,7 @@ fn cancelling_the_run_stops_an_in_flight_turn() {
         let blocking = Arc::new(Blocking {
             entered: Mutex::new(entered),
             saw_cancel: AtomicBool::new(false),
+            release: None,
         });
         let (mut host, wake) = rig(&store, blocking.clone(), 64);
         host.open(SUBJECT).await.unwrap();

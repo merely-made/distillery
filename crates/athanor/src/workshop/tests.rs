@@ -929,15 +929,8 @@ fn decisions_outside_the_offered_choice_and_unfit_dispatches_are_refused() {
     });
 }
 
-/// A real model at the proposing step (decision-driver P1, D10). Ignored: it
-/// needs the pinned Qwen3-0.6B checkpoint and a discrete GPU.
-///
-/// `ESP_QWEN3_DIR=/path/to/Qwen3-0.6B cargo test --features workshop-model-gpu --lib a_model_proposes -- --ignored --nocapture`
 #[cfg(feature = "workshop-model-gpu")]
-#[test]
-#[ignore = "needs the pinned Qwen3-0.6B checkpoint (ESP_QWEN3_DIR) and a discrete GPU"]
-fn a_model_proposes_and_the_workshop_holds_it_to_the_owners_selection() {
-    use crate::decision::DecisionError;
+pub(super) fn pinned_model() -> distillery::decision::ModelDecider {
     use sha2::{Digest as _, Sha256};
     let dir = std::path::PathBuf::from(std::env::var_os("ESP_QWEN3_DIR").expect("ESP_QWEN3_DIR"));
     let pinned = |name: &str, expected: &str| {
@@ -949,7 +942,7 @@ fn a_model_proposes_and_the_workshop_holds_it_to_the_owners_selection() {
         assert_eq!(actual, expected, "{name} is not the pinned artifact");
         bytes
     };
-    let model = distillery::decision::discrete_gpu_decider(
+    distillery::decision::discrete_gpu_decider(
         &pinned(
             "config.json",
             "660db3b73d788119c04535e48cf9be5f55bc3100841a718637ae695b442f27dd",
@@ -978,7 +971,19 @@ fn a_model_proposes_and_the_workshop_holds_it_to_the_owners_selection() {
         )
         .unwrap(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// A real model at the proposing step (decision-driver P1, D10). Ignored: it
+/// needs the pinned Qwen3-0.6B checkpoint and a discrete GPU.
+///
+/// `ESP_QWEN3_DIR=/path/to/Qwen3-0.6B cargo test --features workshop-model-gpu --lib a_model_proposes -- --ignored --nocapture`
+#[cfg(feature = "workshop-model-gpu")]
+#[test]
+#[ignore = "needs the pinned Qwen3-0.6B checkpoint (ESP_QWEN3_DIR) and a discrete GPU"]
+fn a_model_proposes_and_the_workshop_holds_it_to_the_owners_selection() {
+    use crate::decision::DecisionError;
+    let model = pinned_model();
 
     pollster::block_on(async {
         let (shop, backend, auth, inputs) = fixture();

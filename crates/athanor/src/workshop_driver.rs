@@ -13,12 +13,15 @@ use crate::workshop::{
 use crate::alembic::workshop::{Control, Owner, Passage, RunStatus, WorkshopView};
 use servitor::AuthorityProvider;
 use std::sync::mpsc::TryRecvError;
+use std::time::Duration;
 
 pub struct Driver<B> {
     pub workshop: Workshop<B>,
     wake: armillary::Wake,
     worker: Option<Worker>,
     active: Option<u64>,
+    deadline_ms: Option<u64>,
+    draining: bool,
     inputs: Vec<Passage>,
     decider: Option<Decider>,
 }
@@ -61,6 +64,8 @@ impl<B: WorkshopBackend> Driver<B> {
             wake,
             worker: None,
             active: None,
+            deadline_ms: None,
+            draining: false,
             inputs: vec![],
             decider: None,
         }
@@ -99,8 +104,8 @@ impl<B: WorkshopBackend> Driver<B> {
         self.workshop.view(None).await
     }
 
-    /// The owner calls this only after it has exclusive ownership and knows the
-    /// old worker is gone. It records interruption and pause; it never dispatches.
+    /// Recover with exclusive ownership after the old worker exits. An expired
+    /// run becomes budget exhausted. An interrupted run with time left pauses.
     pub async fn recover(
         &mut self,
         authority: &impl AuthorityProvider,
@@ -111,9 +116,10 @@ impl<B: WorkshopBackend> Driver<B> {
         }
         let view = self.refresh().await?;
         if matches!(view.phase, RunStatus::Awaiting(_) | RunStatus::Ready(_)) {
-            self.workshop
-                .lifecycle(Control::Pause, authority, clock())
-                .await?;
+            let now = clock();
+            if !self.workshop.expire(view.run.ok_or(Error::Missing)?, now).await? {
+                self.workshop.lifecycle(Control::Pause, authority, now).await?;
+            }
         }
         self.refresh().await
     }
@@ -125,6 +131,12 @@ impl<B: WorkshopBackend> Driver<B> {
         authority: &impl AuthorityProvider,
         clock: &impl Fn() -> u64,
     ) -> Result<(), Error> {
+        if let Some(now) = self.expired_at(clock()) {
+            let persisted = self.record_expiry(now).await;
+            let joined = self.stop();
+            persisted?;
+            return joined;
+        }
         let persisted = match self.refresh().await {
             Ok(view) if matches!(view.phase, RunStatus::Ready(_) | RunStatus::Awaiting(_)) => {
                 self.workshop
@@ -230,13 +242,48 @@ impl<B: WorkshopBackend> Driver<B> {
         if now < dispatch.issued_at_ms() {
             return Err(Error::Stale);
         }
-        if now >= dispatch.deadline_at_ms() {
+        let deadline = dispatch.deadline_at_ms();
+        self.deadline_ms = Some(deadline);
+        if now >= deadline || self.worker.as_ref().is_some_and(Worker::deadline_elapsed) {
             return Err(Error::Budget);
         }
-        if !self.worker.as_ref().is_some_and(|w| w.dispatch(dispatch)) {
+        let worker = self.worker.as_mut().ok_or(Error::Invalid("worker stopped"))?;
+        worker.arm_deadline(Duration::from_millis(deadline - now), self.wake.clone())?;
+        if !worker.dispatch(dispatch) {
             return Err(Error::Invalid("worker stopped"));
         }
         Ok(())
+    }
+
+    fn expired_at(&self, now: u64) -> Option<u64> {
+        let deadline = self.deadline_ms?;
+        if now >= deadline || self.worker.as_ref().is_some_and(Worker::deadline_elapsed) {
+            Some(now.max(deadline))
+        } else {
+            None
+        }
+    }
+
+    async fn record_expiry(&self, now: u64) -> Result<(), Error> {
+        let id = self.active.ok_or(Error::Missing)?;
+        if let Some(worker) = &self.worker {
+            worker.cancel();
+        }
+        self.workshop.expire(id, now).await.map(|_| ())
+    }
+
+    async fn expire_while_polling(&mut self, now: u64) -> Result<Option<WorkshopView>, Error> {
+        if let Some(worker) = &self.worker {
+            worker.wake_on_exit();
+        }
+        self.record_expiry(now).await?;
+        // The owner sees the terminal journal immediately. Its worker lease
+        // remains busy through the stop boundary and the subsequent join.
+        self.draining = true;
+        if self.worker.as_ref().is_some_and(Worker::exited) {
+            self.stop()?;
+        }
+        self.refresh().await.map(Some)
     }
 
     pub async fn poll(
@@ -248,6 +295,16 @@ impl<B: WorkshopBackend> Driver<B> {
         let Some(worker) = &self.worker else {
             return Ok(None);
         };
+        if self.draining {
+            if !worker.exited() {
+                return Ok(None);
+            }
+            self.stop()?;
+            return self.refresh().await.map(Some);
+        }
+        if let Some(now) = self.expired_at(clock()) {
+            return self.expire_while_polling(now).await;
+        }
         let received = match worker.observations.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return Ok(None),
@@ -258,8 +315,12 @@ impl<B: WorkshopBackend> Driver<B> {
             if !self.inputs.iter().all(source_gate) {
                 return Err(Error::Unauthorized);
             }
+            let guarded_clock = || {
+                let now = clock();
+                self.expired_at(now).unwrap_or(now)
+            };
             self.workshop
-                .observe_guarded(observation, authority, clock, source_gate)
+                .observe_guarded(observation, authority, &guarded_clock, source_gate)
                 .await?;
             let view = self.refresh().await?;
             if matches!(view.phase, RunStatus::Ready(_)) {
@@ -273,8 +334,16 @@ impl<B: WorkshopBackend> Driver<B> {
         match result {
             Ok(view) => Ok(Some(view)),
             Err(error) => {
+                if let Some(now) = self.expired_at(clock()) {
+                    return self.expire_while_polling(now).await;
+                }
                 self.quiesce(authority, clock).await?;
-                Err(error)
+                let view = self.refresh().await?;
+                if view.phase == RunStatus::BudgetExhausted {
+                    Ok(Some(view))
+                } else {
+                    Err(error)
+                }
             },
         }
     }
@@ -345,6 +414,8 @@ impl<B: WorkshopBackend> Driver<B> {
     /// itself record a pause; use `shutdown` when abandoning an active run.
     pub fn stop(&mut self) -> Result<(), Error> {
         self.active = None;
+        self.deadline_ms = None;
+        self.draining = false;
         self.inputs.clear();
         if let Some(worker) = self.worker.take() {
             worker.cancel();
@@ -759,7 +830,7 @@ mod tests {
             );
             assert!(!driver.busy());
             let view = driver.refresh().await.unwrap();
-            assert!(matches!(view.phase, RunStatus::Paused(_)));
+            assert_eq!(view.phase, RunStatus::BudgetExhausted);
             assert!(view.proposal.is_none());
         });
     }
