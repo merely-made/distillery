@@ -1,7 +1,7 @@
 # Inkling body: Inkling 2 Mini as a second decoder body in esp
 
-**Status (2026-11-29):** plan, with P1g (the GGUF reader) built for Qwen3 and
-its comparison against esp's own quantized conversion still owed. Nothing of
+**Status (2026-11-30):** plan, with P1g (the GGUF reader) built for Qwen3 and
+compared with esp's own 4-bit conversion on the GPU (F9). Nothing of
 the Inkling body is built. The gap below was read
 from the model's `config.json` and tensor names, not from the reference
 forward code; P0 closes that before anything is written.
@@ -138,9 +138,10 @@ one. Independent of the Inkling body; it shares P1's quantized-import seam.
   esp's own conversion, the difference recorded.
 - Needs: fork 1, since both readers land on the same question of what Burn
   executes.
-- State (2026-11-29, F8): built for the Qwen3 architecture and compared with
-  the original checkpoint. Not yet compared with esp's own Q8Block32 and
-  Q4Block32 conversions, and not yet run on the GPU.
+- State (2026-11-30, F8, F9): done for the Qwen3 architecture. Compared with
+  the original checkpoint on the CPU (F8) and, imported as Q4Block32 beside
+  the original's own Q4Block32 import, on the GPU (F9). Q8Block32 was not
+  run: this GPU executes only the 4-bit layout (F7).
 
 ### P2. Text decoder, CPU parity
 The looped text decoder on the CPU backend: relative-position attention with
@@ -283,6 +284,29 @@ The model run through Distillery's mesh host across two devices.
   Q4_0 nibbles pairwise, where llama.cpp puts the low nibbles in values 0
   to 15 and the high in 16 to 31; this reader follows llama.cpp.
 
+- **F9 (2026-11-30).** The converted files in esp's executed 4-bit layout
+  (Q4Block32) on the laptop GPU, beside the original checkpoint imported
+  the same way (`crates/esp/tests/gguf_qwen3_formats.rs`, 423 s). Four
+  chat questions, next-token scores over the whole vocabulary:
+
+  | Compared | Same first token | Score RMS | Largest |
+  | --- | --- | --- | --- |
+  | original Q4Block32 vs original at full precision (CPU) | 4/4 | 1.47 | 8.25 |
+  | Q8_0 file as Q4Block32 vs original Q4Block32 | 4/4 | 1.05 | 6.58 |
+  | Q8_0 file as Q4Block32 vs full precision | 4/4 | 1.54 | 7.77 |
+  | Q4_K_M file as Q4Block32 vs original Q4Block32 | 4/4 | 2.28 | 11.51 |
+  | Q4_K_M file as Q4Block32 vs full precision | 4/4 | 2.15 | 11.74 |
+
+  The Q8_0 file lands as near the original's own 4-bit import as that
+  import is to full precision: esp's 4-bit step is the larger error, the
+  GGUF's 8-bit one adds little. The Q4_K_M file is quantized twice (its
+  own 4 bits, then ours) and moves about half as far again. Sixteen greedy
+  tokens: every run answers "Paris." and 42; the Q8_0 file's text matches
+  the original's 4-bit import on three questions of four word for word;
+  the Q4_K_M file names Saturn as the largest planet where the others say
+  Jupiter. A 4-bit GGUF is better taken from an 8-bit or float file of the
+  same model when one is published.
+
 ## Progress
 
 - **2026-11-20:** plan written from the model's config, tensor index and
@@ -291,3 +315,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-11-20:** D9 recorded; P1g added for the GGUF reader.
 - **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
 - **2026-11-29:** D10 to D12 recorded; the GGUF reader built and measured on two published Qwen3 files (F8).
+- **2026-11-30:** F9 added: both files run as Q4Block32 on the GPU beside the original's own import; P1g's done-condition met for Qwen3.

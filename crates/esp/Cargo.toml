@@ -319,6 +319,15 @@ required-features = [
     "gguf",
 ]
 
+[[test]]
+name = "gguf_qwen3_formats"
+required-features = [
+    "decoder-flex",
+    "decoder-wgpu",
+    "model-session",
+    "gguf",
+]
+
 [[example]]
 name = "gguf_convert"
 required-features = [
