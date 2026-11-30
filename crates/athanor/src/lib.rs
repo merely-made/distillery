@@ -22,6 +22,8 @@ pub mod alembic;
 pub mod decision;
 #[cfg(feature = "workshop-model")]
 mod decision_model;
+#[cfg(feature = "route")]
+pub mod route;
 #[cfg(feature = "workshop")]
 pub mod workshop;
 #[cfg(feature = "workshop")]

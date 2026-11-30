@@ -1,6 +1,7 @@
 # Station agent: sensors on the radio mesh, driven by local and outside agents
 
-**Status (2026-11-29):** plan. Rulings D1–D6. Nothing built. Every phase that
+**Status (2026-11-30):** in progress. Rulings D1–D11. P1 is done (F14 to
+F16). Nothing else is built. Every phase that
 lands in another repository still needs Mark's word to open work there (see
 Open forks).
 
@@ -91,13 +92,51 @@ the corrected evidence.
   over a second Athanor workshop workflow and over deriving both from one
   descriptor set.
 
-  Links: refines station-agent D1 · summary Readings are projections and operations are advertised intents on a route the station serves; the MCP server reaches it as it reaches any route, and the local model reaches it through one new adapter from a route's intents to a decision turn.
+  Links: amends station-agent D1 · summary Readings are projections and operations are advertised intents on a route the station serves; the MCP server reaches it as it reaches any route, and the local model reaches it through one new adapter from a route's intents to a decision turn.
 
 - **D6. Cost class with staggered claiming (Mark, 2026-11-29):** shown F3 and
   F4: "Cost class with staggered claiming", over the existing policy alone
   and over the poster naming a class.
 
-  Links: refines station-agent D4 · summary A device's policy gains an owner-set cost class per resource, and a device waits longer before claiming the costlier its class.
+  Links: amends station-agent D4 · summary A device's policy gains an owner-set cost class per resource, and a device waits longer before claiming the costlier its class.
+
+- **D7. The first readings are the radio's own (Mark, 2026-11-30):** told
+  "No sensors on hand, still have my heltec v4s and one t114" and shown F10:
+  "Radio readings the boards already make", over buying a weather sensor
+  first and over fixture readings only.
+
+  Links: summary The first slice reads noise floor, RSSI, channel load and airtime from each board; a weather sensor is a later reading kind on the same path.
+
+D8–D10 answer three questions put on 2026-11-30 after the route contract was
+read for P1 (F11, F12).
+
+- **D8. The adapter's home (Mark, 2026-11-30):** asked whether P1's adapter
+  lives in Athanor, in Distillery, or split with its pure parts in
+  Graphshell's chirograph: "I thought athanor was intended for dataset
+  generation… like session memory to long term mem? I always thought of it
+  as eidetic-related for that reason, like servitor. Oh well! 3 and 1 seem
+  reasonable". Answered with F13 and put back as D11.
+
+  Links: draws on decision-driver D5, decision-driver D10 · summary Athanor or the split are both acceptable homes; Distillery's own crate is not chosen.
+
+- **D9. A model is offered only actions with a form (Mark, 2026-11-30):**
+  shown F11: "Only actions with a form", over also offering form-less
+  actions with no payload.
+
+  Links: amends station-agent D5 · summary The operations of a route turn are exactly the advertised actions that carry an input form; an action without one is invisible to the model.
+
+- **D10. The caller sets declining per turn (Mark, 2026-11-30):** "Caller
+  sets it per turn", over always offering a `none` operation and over never
+  offering one.
+
+  Links: summary Each route turn says whether the model may decline; nothing is assumed.
+
+- **D11. Chirograph first, then Athanor (Mark, 2026-11-30):** shown that
+  Athanor takes chirograph by `branch = "main"`: "Chirograph first, then
+  Athanor", over all in Athanor with the pure parts lifted later and over
+  all in Athanor for good.
+
+  Links: amends station-agent D8 · summary Form-to-schema and decision-to-payload are functions in Graphshell's chirograph; the turn is a module in Athanor behind a `route` feature; nothing reaches Graphshell's main without Mark's word.
 
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
@@ -108,18 +147,28 @@ Order follows what each needs. P1 and P6 are Distillery's and can start
 without another repository.
 
 ### P1. A model drives a route
-An adapter that turns a route's advertised intents, each with its payload
-schema, into the operations of one decision turn, and turns the decision into
-an invocation on that route.
-- Done when, against a fixture route with a scripted carrier: a scripted
-  driver and a real model each choose one advertised intent; the invocation
-  passes through the route's own admission; a refusal on the route is
-  recorded as a failed turn and is not retried as a success; the turn replays
-  from its recorded tokens; and an intent the route does not advertise cannot
-  be produced.
-- Needs: the decision driver as built (F1). Risk: the schema subset has no
-  floats, no `$ref` and a nesting cap (decision-driver F6), so a route's
-  payload schemas may not all compile; each refusal is a finding.
+An adapter that turns a route's advertised actions into the operations of one
+decision turn, and turns the decision into an invocation on that route. The
+operations are the actions that carry an input form (D9), each form read as a
+closed JSON Schema of the endpoint's exact choices; the turn says whether the
+model may decline (D10).
+- First slice (D11), in Graphshell's chirograph: `ActionFormV1::values_schema`
+  and `ActionFormV1::compose_payload_json`. Done when every value the schema
+  admits composes to the payload the string form composes, values outside it
+  are refused by name, and chirograph stays wasm-clean. Done (F14).
+- Second slice, in Athanor behind a `route` feature. Done when, against a
+  fixture route with a scripted carrier: a scripted driver and a real model
+  each choose one advertised action; the invocation passes through the
+  route's own admission; a refusal on the route is recorded as a failed turn
+  and is not retried as a success; a stale reply is reported with the
+  revision now current; the turn replays from its recorded tokens; an action
+  the route does not advertise, or one without a form, cannot be produced;
+  and a turn that may not decline offers no `none`.
+  Built as `athanor::route` (F15). Recording the turn is the caller's: the
+  module returns the decision and an `Outcome`, and keeps no journal.
+  Done (F15, F16).
+- Needs: the decision driver as built (F1), and the first slice on
+  Graphshell's pushed main.
 
 ### P2. The station route
 Signalman's station serves a route through Djinn's door: readings as a
@@ -133,11 +182,16 @@ advertised intent that waits for a person.
 - Owner: Retinue. Needs P3 for a real reading; a fixture reading suffices to
   build it.
 
-### P3. A sensor on a board
-One board, one sensor, readings on air to the station.
-- Done when: an on-air receipt shows readings from one board arriving at the
-  station at the configured cadence, within the board's bounded state.
-- Owner: Retinue. Needs: the two facts under Open forks.
+### P3. Readings from the boards
+The Heltec V4s and the T114 report the radio readings they already make (D7):
+noise floor, RSSI, channel load and airtime.
+- Done when: an on-air receipt shows those readings from one board arriving
+  at the station at the configured cadence, within the board's bounded
+  state, and a second reading kind can be added without changing the
+  station's projection or the route's intents.
+- Owner: Retinue. Needs: whether these readings leave a board over the air
+  today or only over serial (F10).
+- Later: a weather sensor as one more reading kind, once one is bought.
 
 ### P4. An outside agent on the same route
 `graphshell-mcp` pointed at the station route under its own app id.
@@ -145,8 +199,9 @@ One board, one sensor, readings on air to the station.
   intent, which waits for the same approval as P2; with `--read-only` no
   write tool is offered; and withdrawing the app's route at Djinn ends its
   reach.
-- Owner: Turnstone. Unverified: whether a new intent family needs an entry in
-  the server's payload typing (F2).
+- Owner: Turnstone. The server refuses an intent it has no typed payload for
+  (F12), so the station's intents need either entries there or the server
+  composing form-bearing actions through chirograph's new functions.
 
 ### P5. Approval over LXMF
 A pending intent is summarized in one LXMF message to a handheld, and a
@@ -201,13 +256,15 @@ highest cost class (D6).
 
 Each is Mark's to answer before the phase it gates.
 
-- **Which board and which sensor** are on the desk (P3), and **which local
-  model** the first query runs on. Decision-driver D3 named Qwen3; resident
-  4B Q8 qualified on one fixture.
+- **Which local model** the first query runs on. Decision-driver D3 named
+  Qwen3; resident 4B Q8 qualified on one fixture.
+- **Which weather sensor** to buy, when one is wanted (P3, later).
 - **Work in Retinue and Turnstone.** P2, P3, P5 and P4 land there. Each needs
   a plan in its own repository, or this plan's phases adopted there.
-- **Where P1's adapter lives.** Distillery's main root names no host crate;
-  Athanor's own root already takes Graphshell's toolkit.
+- **Athanor's README** still describes the furnace that moved to Pandect
+  (F13).
+- **How P4 reaches form-bearing actions** (F12): typed entries in
+  `graphshell-mcp`, or composing through the form.
 - **Readings on air:** LXMF's telemetry field or a plain Reticulum packet
   (F6).
 - **Quantities:** the approval summary's byte bound (P5), and the claim delay
@@ -257,9 +314,91 @@ Each is Mark's to answer before the phase it gates.
 - **F9 (2026-11-29).** Not measured: LoRa throughput at the profiles in use.
   The questions put to Mark used "hundreds of bits per second to a few
   kilobits", from general knowledge of Reticulum over LoRa.
+- **F10 (2026-11-30).** Hardware on hand (Mark): Heltec V4 boards and one
+  T114; no sensors. The boards already make readings: `radio-hand` records
+  bounded radio observations, at most 64 bytes each, with boot id, sequence
+  and uptime (`retinue/crates/radio-hand/src/observation.rs`), and the host
+  parses RNode reports for current RSSI, noise floor, airtime, channel load
+  and battery (`retinue/crates/tulle/src/rnode/stats.rs`). Neither firmware
+  reads a temperature or battery ADC; the V4 holds `ADC1` as an entropy
+  source (`retinue/firmware/heltec-v4-phy/src/main.rs:151`). Not checked:
+  whether observations or reports cross the air today or only serial.
+- **F11 (2026-11-30).** An advertised action's `payload_schema` is a schema
+  name, a string such as `knot.block.run/v1`, not a JSON Schema
+  (`graphshell/crates/chirograph/src/lib.rs`, `AdvertisedAction`). What
+  describes a payload is the optional `input_form`: `ActionFormV1`, named
+  fields each with exact endpoint-supplied choices
+  (`graphshell/crates/chirograph/src/titulus.rs:277`), composed into
+  canonical CBOR by `compose_payload`
+  (`graphshell/crates/chirograph/src/titulus/forms.rs`). Forms have no free
+  text and no numbers. D5 was answered on a description that said routes
+  advertise payload schemas a model could be held to; D9 narrows it.
+- **F12 (2026-11-30).** Settles F2's open item. `graphshell-mcp` types an
+  agent's JSON into canonical CBOR per known intent and refuses any other:
+  "this server does not know the payload of ..."
+  (`turnstone/crates/graphshell/graphshell-mcp/src/payloads.rs`, `encode`).
+  It does not use input forms.
+- **F13 (2026-11-30).** Athanor began as the distillation daemon for
+  short-term to long-term memory
+  ([alembic memory and engrams](../technical_architecture/2026-06-09_alembic_memory_and_engrams.md)).
+  Its furnace passes moved to `pandect::furnace` on 2026-10-31
+  (`crates/athanor/src/lib.rs`, module doc), and its code is now the Alembic
+  workshop's authority half and the decision-turn trait. Its README still
+  describes the furnace as the default feature.
+- **F14 (2026-11-30).** P1's first slice: `ActionFormV1::values_schema`,
+  `ActionFormV1::compose_payload_json` and the error `ValuesNotAnObject` in
+  `graphshell/crates/chirograph/src/titulus/forms.rs`, with three tests.
+  `cargo test -p chirograph` passes (99 and 5), and
+  `cargo check -p chirograph --target wasm32-unknown-unknown` passes. The two
+  new functions carry the same clippy warning as the two beside them.
+- **F15 (2026-11-30).** P1's second slice: `athanor::route` behind the
+  `route` feature (`crates/athanor/src/route.rs`): `offered`, `operations`,
+  `describe`, `choose` and `turn`. Eight scripted tests pass
+  (`crates/athanor/src/route/tests.rs`): only valid forms naming their own
+  schema are offered; nothing unoffered, no form-less action, no value
+  outside the choices and no undeclared decline reaches the carrier; the
+  payload equals the form's own composition at the snapshot's epoch and
+  revision; refusals and stale replies are outcomes, a lost session an
+  error. Choices made in building it, open to Mark: an intent advertised
+  twice on one instance is not offered; an endpoint's `Rejected` reply and a
+  carrier refusal are one `Outcome::Refused`; a form with no fields takes no
+  `values`; the offered actions are described in words after the caller's
+  context, since the schema carries only values. The operations use only
+  `const`, `enum` with `null`, `anyOf` and closed objects, and esp compiles
+  them (F16).
+- **F16 (2026-11-30).** The real-model condition, on the RTX 4060 with the
+  pinned Qwen3-0.6B in `models/qwen3-0.6b`
+  (`a_model_chooses_an_offered_action_and_its_decision_replays`, ignored
+  without `ESP_QWEN3_DIR`), built against chirograph at Graphshell
+  `20841f9c`. Told the owner wants board 0 to report less often: with
+  declining not offered it decided
+  `{"instance":0,"intent":"station.cadence.set","values":{"every":"300s"}}`
+  in 22 tokens, accepted by the fixture route with the form's own payload;
+  with declining offered it decided `{"decline":true}` in 6 tokens, twice.
+  The declinable decision repeated under greedy decoding and replayed from
+  its checkpoint. One prompt is not a measure of the model's judgement; that
+  it declined a stated wish when allowed is worth watching in P9. All nine
+  route tests pass. Getting there needed two fixes outside this plan's
+  code: Graphshell's bans hook refused every commit after a fresh resolve
+  took `windows-sys 0.101.0` through `dirs-sys 0.5.0`, answered with two
+  stopgap skips (Graphshell `5de10a4e`); and a fresh resolve took
+  `cubecl-macros 0.12.0-pre.3` against the `cubecl-ir 0.12.0-pre.2` Burn
+  holds, so the IR no longer compiled, answered by patch rows holding the
+  two macro crates at CubeCL's `v0.12.0-pre.2` tag in both of this
+  repository's roots, to be removed when Burn takes pre.3. Graphshell's host
+  lock shows the same CubeCL skew; nothing there failed, and it is not
+  patched.
 
 ## Progress
 
 - **2026-11-29:** plan written from Mark's description, two rounds of
   answers, and the tree as read that day. The first round's premises for D1
   and D4 were wrong and were put back as D5 and D6. No code changed.
+- **2026-11-30:** hardware on hand recorded (F10) and D7 answered; P3
+  restated around the boards' own radio readings. No code changed.
+- **2026-11-30:** the route contract read for P1; D8–D11 answered; P1 split
+  into a chirograph slice and an Athanor slice. The chirograph slice is
+  written and tested in its own worktree (F14), stopped before commit.
+- **2026-11-30:** on Mark's word the chirograph slice was committed to
+  Graphshell's main and pushed (`20841f9c`). The Athanor slice is built and
+  the real model chose on the fixture route (F15, F16). P1 is done.

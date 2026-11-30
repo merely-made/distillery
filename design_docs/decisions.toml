@@ -312,8 +312,38 @@ summary = "Where a job runs is decided by each device's owner policy; the board'
 title = "The station's operations live on a Graphshell route (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
 summary = "Readings are projections and operations are advertised intents on a route the station serves; the MCP server reaches it as it reaches any route, and the local model reaches it through one new adapter from a route's intents to a decision turn."
+amends = ["station-agent D1"]
 
 [decisions."station-agent D6"]
 title = "Cost class with staggered claiming (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
 summary = "A device's policy gains an owner-set cost class per resource, and a device waits longer before claiming the costlier its class."
+amends = ["station-agent D4"]
+
+[decisions."station-agent D7"]
+title = "The first readings are the radio's own (Mark, 2026-11-30)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "The first slice reads noise floor, RSSI, channel load and airtime from each board; a weather sensor is a later reading kind on the same path."
+
+[decisions."station-agent D8"]
+title = "The adapter's home (Mark, 2026-11-30)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "Athanor or the split are both acceptable homes; Distillery's own crate is not chosen."
+draws_on = ["decision-driver D5", "decision-driver D10"]
+
+[decisions."station-agent D9"]
+title = "A model is offered only actions with a form (Mark, 2026-11-30)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "The operations of a route turn are exactly the advertised actions that carry an input form; an action without one is invisible to the model."
+amends = ["station-agent D5"]
+
+[decisions."station-agent D10"]
+title = "The caller sets declining per turn (Mark, 2026-11-30)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "Each route turn says whether the model may decline; nothing is assumed."
+
+[decisions."station-agent D11"]
+title = "Chirograph first, then Athanor (Mark, 2026-11-30)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "Form-to-schema and decision-to-payload are functions in Graphshell's chirograph; the turn is a module in Athanor behind a `route` feature; nothing reaches Graphshell's main without Mark's word."
+amends = ["station-agent D8"]
