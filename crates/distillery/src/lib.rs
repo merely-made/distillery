@@ -97,6 +97,9 @@ pub use remote::{
 pub use resident::{
     ResidentAuthority, ResidentError, ResidentReceipt, ResidentSettings, ResidentStorage,
 };
+// The type of `ResidentSettings::bind`, so a consumer can state it without a
+// transport dependency of its own.
+pub use transport::BindIps;
 pub use surface::{
     DISTILLERY_INSTALLED_CSS, DistilleryInstalledSnapshotV1, DistilleryInstalledSurfaceState,
     DistilleryResidentSnapshotV1, distillery_installed_descriptor, distillery_installed_surface,

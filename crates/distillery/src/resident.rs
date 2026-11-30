@@ -37,6 +37,12 @@ pub struct ResidentSettings {
     pub blob_gc_every: Duration,
     /// What an accepted maintenance checkpoint may release.
     pub retention: RetentionSettings,
+    /// Where the resident's endpoint binds: [`BindIps::WILDCARD`] for a real
+    /// run, [`BindIps::LOOPBACK`] for a single-host test (long-runs D1).
+    ///
+    /// [`BindIps::WILDCARD`]: transport::BindIps::WILDCARD
+    /// [`BindIps::LOOPBACK`]: transport::BindIps::LOOPBACK
+    pub bind: transport::BindIps,
 }
 
 impl ResidentSettings {

@@ -45,6 +45,7 @@ async fn resident_ingress_preserves_owner_expiry_and_shutdown() -> Result<()> {
         maintenance_every: None,
         blob_gc_every: Duration::from_secs(1),
         retention: distillery::RetentionSettings::default(),
+        bind: transport::BindIps::LOOPBACK,
     };
     let storage =
         ResidentStorage::open(dir.path().join("blobs"), MESH, settings.blob_gc_every).await?;

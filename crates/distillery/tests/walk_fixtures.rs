@@ -663,6 +663,7 @@ fn installed_surface_drives_headless_through_its_runner() {
                 retention: RetentionSettings {
                     collect_after_checkpoint: true,
                 },
+                bind: transport::BindIps::LOOPBACK,
             },
         }),
     };

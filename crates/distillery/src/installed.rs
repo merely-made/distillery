@@ -331,6 +331,7 @@ impl InstalledAuthority {
             P2pandaTransport::builder_for(&self.transport_identity()?)
                 .gossip()
                 .blobs(&blobs)
+                .bind_ips(settings.bind)
                 .bind()
                 .await?,
         );
@@ -524,12 +525,19 @@ mod tests {
             maintenance_every: None,
             blob_gc_every: Duration::from_secs(1),
             retention: RetentionSettings::default(),
+            bind: transport::BindIps::LOOPBACK,
         };
 
         let resident = authority
             .bind_resident(MESH, store, settings, |space| HostConfig::supervised(space))
             .await
             .unwrap();
+        // The settings' loopback bind reaches the endpoint (long-runs L2).
+        let sockets = resident.transport().bound_sockets();
+        assert!(
+            !sockets.is_empty() && sockets.iter().all(|s| s.ip().is_loopback()),
+            "a loopback resident holds {sockets:?}"
+        );
         assert_eq!(
             resident.authority().host().me(),
             author.public_key().to_bytes()

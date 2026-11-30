@@ -99,6 +99,7 @@ async fn bind(
         maintenance_every: None,
         blob_gc_every: Duration::from_secs(1),
         retention: RetentionSettings::default(),
+        bind: transport::BindIps::LOOPBACK,
     };
     authority
         .bind_resident(MESH, store, settings, |space| HostConfig::supervised(space))
