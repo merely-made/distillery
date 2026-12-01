@@ -131,3 +131,11 @@ muniment = { git = "https://github.com/merely-made/eidetic.git", branch = "main"
 # takes CubeCL 0.12.0-pre.3 or later.
 cubecl-macros = { git = "https://github.com/tracel-ai/cubecl", tag = "v0.12.0-pre.2" }
 cubecl-macros-internal = { git = "https://github.com/tracel-ai/cubecl", tag = "v0.12.0-pre.2" }
+# house patches --from https://github.com/merely-made/mere.git
+# Written by `house patches` (eidetic, crates/house) from the upstream's [patch.crates-io]; `house patches --check` fails when they drift.
+oxjsonld = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
+oxrdf = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
+oxrdfio = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
+oxrdfxml = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
+oxttl = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
+# end house patches
