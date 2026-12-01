@@ -347,3 +347,23 @@ title = "Chirograph first, then Athanor (Mark, 2026-11-30)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
 summary = "Form-to-schema and decision-to-payload are functions in Graphshell's chirograph; the turn is a module in Athanor behind a `route` feature; nothing reaches Graphshell's main without Mark's word."
 amends = ["station-agent D8"]
+
+[decisions."station-agent D12"]
+title = "The station signs readings for now (Mark, 2026-11-30)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "The station signs each reading it records with its station key and names the attached board it came from; signing on the board is later firmware work."
+
+[decisions."station-agent D13"]
+title = "The first operation is the station's collection cadence (Mark, 2026-11-30)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "The approved intent changes how often the station samples and records a board; a signed board command waits for a board setting worth changing."
+
+[decisions."station-agent D14"]
+title = "The station route is its own Retinue crate (Mark, 2026-11-30)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "The endpoint (projection, form-bearing intent, pending approvals) is a crate testable alone against a fixture; Signalman's desktop mounts it beside its station actor."
+
+[decisions."station-agent D15"]
+title = "Retinue keeps a plan for its phases (Mark, 2026-11-30)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "Retinue's station route plan adopts P2, P3 and P5; this plan keeps P1, P6, P7, P8 and P9 and points there."

@@ -1,9 +1,8 @@
 # Station agent: sensors on the radio mesh, driven by local and outside agents
 
-**Status (2026-11-30):** in progress. Rulings D1–D11. P1 is done (F14 to
-F16). Nothing else is built. Every phase that
-lands in another repository still needs Mark's word to open work there (see
-Open forks).
+**Status (2026-11-30):** in progress. Rulings D1–D15. P1 is done (F14 to
+F16). P2 is started in Retinue under its own plan (D15); nothing else is
+built. Turnstone's phase still needs Mark's word (see Open forks).
 
 **For:** a household station whose LoRa boards carry weather and atmosphere
 sensors, with an agent that reads the station's data, runs scheduled
@@ -138,6 +137,33 @@ read for P1 (F11, F12).
 
   Links: amends station-agent D8 · summary Form-to-schema and decision-to-payload are functions in Graphshell's chirograph; the turn is a module in Athanor behind a `route` feature; nothing reaches Graphshell's main without Mark's word.
 
+D12–D15 answer four questions put on 2026-11-30 when P2 was started and
+Retinue was read for it (F17–F20).
+
+- **D12. The station signs readings for now (Mark, 2026-11-30):** shown F19:
+  "Station signs now, board later", over boards signing on the device and
+  over unsigned readings for P2.
+
+  Links: summary The station signs each reading it records with its station key and names the attached board it came from; signing on the board is later firmware work.
+
+- **D13. The first operation is the station's collection cadence (Mark,
+  2026-11-30):** shown F20: "Station collection cadence", over a reporting
+  interval added to board configuration and over an operation boards
+  already commit.
+
+  Links: summary The approved intent changes how often the station samples and records a board; a signed board command waits for a board setting worth changing.
+
+- **D14. The station route is its own Retinue crate (Mark, 2026-11-30):**
+  shown F17: "New Retinue crate", over a module in `signalman-desktop` and
+  over the `signalman` library.
+
+  Links: summary The endpoint (projection, form-bearing intent, pending approvals) is a crate testable alone against a fixture; Signalman's desktop mounts it beside its station actor.
+
+- **D15. Retinue keeps a plan for its phases (Mark, 2026-11-30):** "A
+  Retinue plan", over tracking Retinue's code from this plan.
+
+  Links: summary Retinue's station route plan adopts P2, P3 and P5; this plan keeps P1, P6, P7, P8 and P9 and points there.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -172,26 +198,16 @@ model may decline (D10).
 
 ### P2. The station route
 Signalman's station serves a route through Djinn's door: readings as a
-projection, and one operation, changing a board's reporting cadence, as an
-advertised intent that waits for a person.
-- Done when: a reading taken by a board appears in the projection with the
-  signature of the device that took it; the cadence intent waits for
-  approval; an approved intent becomes a signed control request the board
-  commits (F6); a refused one changes nothing; and no intent on the route can
-  write into the readings.
-- Owner: Retinue. Needs P3 for a real reading; a fixture reading suffices to
-  build it.
+projection, and one operation, changing how often the station samples and
+records a board (D13), as an advertised intent that waits for a person.
+Readings are signed by the station (D12) and the operation is a station
+setting (D13).
+- Owner: Retinue, in its own crate (D14). Its done-conditions live in
+  Retinue's `design_docs/2026-11-30_station_route_plan.md`, SR1–SR3 (D15).
 
 ### P3. Readings from the boards
-The Heltec V4s and the T114 report the radio readings they already make (D7):
-noise floor, RSSI, channel load and airtime.
-- Done when: an on-air receipt shows those readings from one board arriving
-  at the station at the configured cadence, within the board's bounded
-  state, and a second reading kind can be added without changing the
-  station's projection or the route's intents.
-- Owner: Retinue. Needs: whether these readings leave a board over the air
-  today or only over serial (F10).
-- Later: a weather sensor as one more reading kind, once one is bought.
+The Heltec V4s and the T114 report the radio readings they already make (D7).
+- Owner: Retinue; its done-conditions are the station route plan's SR4.
 
 ### P4. An outside agent on the same route
 `graphshell-mcp` pointed at the station route under its own app id.
@@ -206,12 +222,8 @@ noise floor, RSSI, channel load and airtime.
 ### P5. Approval over LXMF
 A pending intent is summarized in one LXMF message to a handheld, and a
 signed reply resolves it.
-- Done when: the summary fits one message under a byte bound chosen under
-  Open forks; a reply signed by the owner approves or refuses exactly the
-  intent and revision it names; a replayed reply, a reply to a superseded
-  revision and a reply from another key are refused; and the desktop shows
-  the same outcome.
-- Owner: Retinue, with the route's owner. Needs P2.
+- Owner: Retinue; its done-conditions are the station route plan's SR5.
+  Needs P2.
 
 ### P6. Cost class with staggered claiming
 `DevicePolicy` gains a cost class per resource, set by the owner, and the
@@ -259,16 +271,16 @@ Each is Mark's to answer before the phase it gates.
 - **Which local model** the first query runs on. Decision-driver D3 named
   Qwen3; resident 4B Q8 qualified on one fixture.
 - **Which weather sensor** to buy, when one is wanted (P3, later).
-- **Work in Retinue and Turnstone.** P2, P3, P5 and P4 land there. Each needs
-  a plan in its own repository, or this plan's phases adopted there.
+- **Work in Turnstone.** P4 lands there and needs a plan there or this
+  plan's phase adopted. Retinue's phases are answered (D15).
 - **Athanor's README** still describes the furnace that moved to Pandect
   (F13).
 - **How P4 reaches form-bearing actions** (F12): typed entries in
   `graphshell-mcp`, or composing through the form.
-- **Readings on air:** LXMF's telemetry field or a plain Reticulum packet
-  (F6).
-- **Quantities:** the approval summary's byte bound (P5), and the claim delay
-  per cost class (P6).
+- **The claim delay per cost class** (P6).
+- Retinue's forks (readings on air, the approval byte bound, how the owner
+  approves, cadence choices, which key signs) moved to its station route
+  plan.
 - **Which provider first** for P8.
 
 ## Findings
@@ -388,6 +400,34 @@ Each is Mark's to answer before the phase it gates.
   repository's roots, to be removed when Burn takes pre.3. Graphshell's host
   lock shows the same CubeCL skew; nothing there failed, and it is not
   patched.
+- **F17 (2026-11-30).** Retinue serves no Graphshell route. Signalman's
+  desktop owns the station actor, a `station_custody::SitedStation` polling
+  Postilion management snapshots (`retinue/apps/signalman-desktop/src/station.rs`),
+  and already takes `sceno`, `tabard`, `tabard-workshop` and `ostiary`
+  (its `Cargo.toml`). Knot serves its route through `graphshell-door`'s
+  `projection-provider` feature
+  (`graphshell/host/crates/graphshell/graphshell-door/src/projection_provider.rs`),
+  as does `mere-resident`.
+- **F18 (2026-11-30).** A route has no pending result: `IntentResult` is
+  `Accepted`, `Rejected` or `Stale` (`graphshell/crates/chirograph/src/lib.rs:467`),
+  and `Accepted` is documented as "Validation/dispatch acceptance is pending,
+  never terminal completion" (`chirograph/src/command_invocation.rs:70`). An
+  intent that waits for a person is accepted, its request shown in a
+  projection until the owner resolves it.
+- **F19 (2026-11-30).** Nothing signs a board's reading. A radio
+  observation's checksum "does not authenticate a board or carrier"
+  (`retinue/crates/radio-hand/src/observation.rs:10`), and Signalman's
+  collection bundle treats collector identity and carrier labels as
+  unauthenticated (`retinue/apps/signalman/src/observation.rs`).
+- **F20 (2026-11-30).** Boards have no reporting cadence. The V4 firmware
+  records observations on radio events (`radio_owner.rs`, `listening_started`
+  and its neighbours) and replies over USB best-effort
+  (`retinue/firmware/heltec-v4-phy/src/host.rs:154`); Seneschal's operations
+  are `Capabilities` through `AdapterPolicy` and its public configuration
+  holds carriers and transport policy, no interval
+  (`retinue/crates/seneschal/src/control/model.rs:90`,
+  `public_configuration.rs`). F6's "signed board control" exists, but no
+  board setting is a cadence.
 
 ## Progress
 
@@ -402,3 +442,6 @@ Each is Mark's to answer before the phase it gates.
 - **2026-11-30:** on Mark's word the chirograph slice was committed to
   Graphshell's main and pushed (`20841f9c`). The Athanor slice is built and
   the real model chose on the fixture route (F15, F16). P1 is done.
+- **2026-11-30:** P2 started on Mark's word. Retinue read (F17–F20); D12–D15
+  answered; P2 restated around a station-signed reading and the station's
+  collection cadence, and handed to a Retinue plan. No code changed.
