@@ -96,10 +96,10 @@ impl AllocatorSnapshot {
             .memory_report(cubecl::MemoryScope::Device)
             .usage();
         Ok(Self {
-            number_allocs: usage.number_allocs,
-            bytes_in_use: usage.bytes_in_use,
-            bytes_padding: usage.bytes_padding,
-            bytes_reserved: usage.bytes_reserved,
+            number_allocs: usage.allocation_count,
+            bytes_in_use: usage.in_use_bytes,
+            bytes_padding: usage.padding_bytes,
+            bytes_reserved: usage.reserved_bytes,
         })
     }
 

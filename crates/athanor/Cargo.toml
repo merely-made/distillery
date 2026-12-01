@@ -124,13 +124,6 @@ too_many_lines = "warn"
 # one copy of each and their types agree (as in Mere's and Graphshell's host roots).
 eidetic = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 muniment = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
-# Burn 0.23.0-pre.2 holds cubecl at =0.12.0-pre.2, but CubeCL's own crates take
-# their macro crates by caret, so a fresh resolve took 0.12.0-pre.3 macros
-# against the pre.2 IR and the IR stopped compiling (2026-11-30). These rows
-# keep the macros with the IR they were released with; remove them when Burn
-# takes CubeCL 0.12.0-pre.3 or later.
-cubecl-macros = { git = "https://github.com/tracel-ai/cubecl", tag = "v0.12.0-pre.2" }
-cubecl-macros-internal = { git = "https://github.com/tracel-ai/cubecl", tag = "v0.12.0-pre.2" }
 # house patches --from https://github.com/merely-made/mere.git
 # Written by `house patches` (eidetic, crates/house) from the upstream's [patch.crates-io]; `house patches --check` fails when they drift.
 oxjsonld = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }

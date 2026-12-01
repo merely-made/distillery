@@ -428,6 +428,10 @@ mod teardown_tests {
         ) -> impl Future<Output = ()> + Send {
             async {}
         }
+
+        fn withdraw(&self, _capability: TransferCapability) -> impl Future<Output = ()> + Send {
+            async {}
+        }
     }
 
     async fn bound(manager: &SessionManager<Flex, NoTransfer>) -> SessionId {

@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "burn-remote"
-version = "0.23.0-pre.2"
+version = "0.23.0-pre.3"
 authors = ["nathanielsimard <nathaniel.simard.42@gmail.com>"]
 build = false
 autolib = false
@@ -68,13 +68,6 @@ server = [
     "dep:blake3",
     "dep:tokio-util",
 ]
-tracing = [
-    "burn-communication?/tracing",
-    "burn-ir/tracing",
-    "burn-router/tracing",
-    "burn-std/tracing",
-    "burn-backend/tracing",
-]
 websocket = [
     "server",
     "dep:burn-communication",
@@ -104,7 +97,7 @@ version = "1.8"
 optional = true
 
 [dependencies.burn-backend]
-version = "0.23.0-pre.2"
+version = "0.23.0-pre.3"
 features = [
     "default",
     "serde",
@@ -112,27 +105,27 @@ features = [
 default-features = false
 
 [dependencies.burn-communication]
-version = "0.23.0-pre.2"
+version = "0.23.0-pre.3"
 optional = true
 default-features = false
 
 [dependencies.burn-fusion]
-version = "0.23.0-pre.2"
+version = "0.23.0-pre.3"
 optional = true
 default-features = false
 
 [dependencies.burn-ir]
-version = "0.23.0-pre.2"
+version = "0.23.0-pre.3"
 features = ["default"]
 default-features = false
 
 [dependencies.burn-router]
-version = "0.23.0-pre.2"
+version = "0.23.0-pre.3"
 features = ["default"]
 default-features = false
 
 [dependencies.burn-std]
-version = "0.23.0-pre.2"
+version = "0.23.0-pre.3"
 features = ["default"]
 default-features = false
 
@@ -232,12 +225,12 @@ broken_intra_doc_links = "deny"
 invalid_html_tags = "deny"
 
 [dev-dependencies.burn-dispatch]
-version = "=0.23.0-pre.2"
+version = "=0.23.0-pre.3"
 default-features = false
 [dev-dependencies.burn-flex]
-version = "=0.23.0-pre.2"
+version = "=0.23.0-pre.3"
 [dev-dependencies.burn-tensor]
-version = "=0.23.0-pre.2"
+version = "=0.23.0-pre.3"
 features = ["default", "autodiff", "extension", "flex", "remote-server", "remote-websocket"]
 [workspace]
 [patch.crates-io]

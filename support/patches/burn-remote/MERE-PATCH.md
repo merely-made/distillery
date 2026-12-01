@@ -1,8 +1,9 @@
 # Mere burn-remote patch
 
-Source: crates.io `burn-remote 0.23.0-pre.2`, upstream Burn commit
-`cc3a1d4052fc72ee96dfb9664530c837cca7a88b` (rebased 2026-11-12; see the last
-section). Earlier cuts: `0.22.1`, commit `907ab111a02c2dea47bc41633754f095c6b2220e`.
+Source: crates.io `burn-remote 0.23.0-pre.3`, upstream Burn commit
+`9c0d3e5dad6a5fe82a4848db0f3353bdf0cb874b` (rebased 2026-11-30; see the last
+section). Earlier cuts: `0.23.0-pre.2`, commit `cc3a1d4052fc72ee96dfb9664530c837cca7a88b`;
+`0.22.1`, commit `907ab111a02c2dea47bc41633754f095c6b2220e`.
 License: MIT OR Apache-2.0, unchanged from upstream.
 
 The released server authorizes an Iroh session only at admission. Removing a
@@ -118,3 +119,23 @@ the local registry. A scratch copy with the websocket transport and its tests
 removed ran offline: 75 unit tests (pump, teardown and both lease tests
 included) and 31 `tests/iroh.rs` tests pass. Not run: the websocket tests, the
 fusion feature, wasm, two-peer reclaim/recovery and headed gates.
+
+## 0.23.0-pre.3 rebase (2026-11-30, long-runs D29)
+
+A mechanical three-way rebase: the pristine `0.23.0-pre.2` archive as base,
+this patch as one side and the pristine `0.23.0-pre.3` archive (commit
+`9c0d3e5d`) as the other, both from the local cargo registry. Upstream pre.3
+still has no session registry, targeted close or failure-reporting teardown,
+so the whole delta is carried. One conflict, in `server/worker.rs`: upstream
+added `server_panicked` where the patch adds `teardown_sync` and
+`teardown_fault`; both kept. Upstream's new `read_tasks.abort_all()` on panic
+sits beside the patch's returned reason. Pre.3 added
+`TensorTransfer::withdraw`, so the teardown test's `NoTransfer` gains an empty
+one. The dev-dependency rows move to `=0.23.0-pre.3`.
+
+Verified: the crate's own `cargo test` with default features, fetched online,
+98 unit tests (pump, teardown and both lease tests included), 4
+`tests/graph_capture.rs`, 31 `tests/iroh.rs` and 54 `tests/websocket.rs`
+pass, 5 ignored, 0 failed; Distillery's `cargo test --workspace
+--all-features` passes. Not run: the fusion feature, wasm, two-peer
+reclaim/recovery and headed gates.

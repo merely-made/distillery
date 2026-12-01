@@ -44,7 +44,7 @@ workspace = true
 optional = true
 
 [dependencies.burn]
-version = "=0.23.0-pre.2"
+version = "=0.23.0-pre.3"
 default-features = false
 features = [
     "flex",
@@ -86,7 +86,7 @@ version = "2"
 optional = true
 
 [dependencies.pytorch-reader]
-version = "0.23.0-pre.2"
+version = "0.23.0-pre.3"
 optional = true
 
 [dependencies.serde_yaml_ng]
