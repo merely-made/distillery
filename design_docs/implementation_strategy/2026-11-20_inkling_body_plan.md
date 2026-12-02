@@ -111,6 +111,28 @@ D13 and D14 answer two questions put on 2026-12-02, after F9 and F10.
 
   Links: refines D6 · summary Fork 1 gains esp's Q8Block32 as a candidate and is ruled on error and speed measured on Inkling's own tensors.
 
+D15 to D17 answer three questions put on 2026-12-02, after F11 and F12.
+
+- **D15. Parity in two steps (Mark, 2026-12-02):** "Tiny fixture, then real
+  weights offloaded (Recommended)", over the tiny fixture alone and over
+  running the reference on another machine. The evidence given: the
+  reference decodes every expert to bf16 at load, about 53 GB, and the
+  laptop has 32 GB (F12).
+
+  Links: refines D5 · summary esp's Inkling body is matched exactly against a tiny random-weight reference model, then against the real checkpoint run through transformers with weights paged from disk.
+
+- **D16. The reference environment (Mark, 2026-12-02):**
+  "Code\testing\distillery\reference-env", over `C:\t\python-envs` and
+  over not installing yet. It holds CPU-only torch and transformers 5.25.1.
+
+  Links: summary The Python environment that makes esp's reference fixtures lives at Code/testing/distillery/reference-env, outside every repository.
+
+- **D17. Its own module and feature (Mark, 2026-12-02):** "infer/inkling/,
+  own feature (Recommended)", over a submodule of `decoder` and over
+  moving both bodies under `infer/bodies/`.
+
+  Links: summary The Inkling body is `esp::infer::inkling` behind a feature `inkling` that depends on `decoder`.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -173,8 +195,10 @@ one. Independent of the Inkling body; it shares P1's quantized-import seam.
 The looped text decoder on the CPU backend: relative-position attention with
 its sink, gate, clips and convolutions; the residual attention blocks; the
 128-expert router; three passes over layers 6–18; the final soft-cap.
-- Done when: next-token logits match the reference within a stated tolerance
-  on fixed prompts, and greedy continuations match token for token.
+- Done when: on a tiny random-weight model made by the reference, next-token
+  logits match within a stated tolerance and greedy continuations match
+  token for token; and on the real checkpoint, run through the reference
+  with weights paged from disk, the same holds on fixed prompts (D15).
 - Needs: P1.
 
 ### P3. Text decoder on the laptop GPU, as a provider
@@ -462,6 +486,34 @@ The model run through Distillery's mesh host across two devices.
   - **No reference:** transformers does not load or use `mtp.safetensors`
     (no occurrence of `markov_rank` in the repository). Open fork 3.
 
+- **F12 (2026-12-02).** The checkpoint on disk and what it holds.
+  `model-00001-of-00001.safetensors` is in `models/inkling-2-mini/`
+  (ignored), 19,526,019,168 bytes, SHA-256 `65e60f51...523539d1`, equal to
+  the hub's. Its header lists 1244 tensors: 3.85 GB bf16, 10.32 GB `U8`,
+  5.35 GB `F8_E4M3`, 1 MB f32.
+  - NVFP4 layers (0 to 19): `w13_weight` `U8 [128, 2304, 1152]`, two codes
+    a byte, with `w13_weight_scale` `F8_E4M3 [128, 2304, 144]`, `amax`
+    `f32 [128]` and a one-element denominator; `w2_weight`
+    `U8 [128, 2304, 576]` with scale `[128, 2304, 72]`. 573 MB a layer,
+    4.5 MB an expert.
+  - MXFP8 layers (20 to 23): `w13_weight` `F8_E4M3 [128, 2304, 2304]` with
+    a `U8 [128, 2304, 72]` scale; `w2_weight` `[128, 2304, 1152]` with
+    scale `[128, 2304, 36]`. 1051 MB a layer, 8.2 MB an expert.
+  - Text weights outside the experts are about 55 MB a layer in bf16, plus
+    926 MB each for the input and output embeddings. The vision tower is
+    about 0.6 GB.
+  - Tokenizer: byte-pair encoding, 199,998 entries and 60 added tokens, a
+    split-pattern pre-tokenizer and a ByteLevel decoder, so constrained
+    decoding's requirement (F4) is met. The end token is
+    `<|content_model_end_sampling|>`.
+  - The reference whole needs about 53 GB once experts are bf16
+    (24.5B x 2 bytes, plus 3.9 GB); the laptop has 32 GB. D15 follows.
+  - No Python on this machine has torch or transformers; the earlier
+    fixtures record torch 2.14.1 and transformers 4.57.6 from an
+    environment no longer present. transformers 5.25.1 (2026-12-02) is the
+    first release after the model was added (2026-11-21). D16 follows.
+  - `safetensors` 0.8.0, which esp builds with, names `F8_E4M3`.
+
 ## Progress
 
 - **2026-11-20:** plan written from the model's config, tensor index and
@@ -471,6 +523,7 @@ The model run through Distillery's mesh host across two devices.
 - **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
 - **2026-11-29:** D10 to D12 recorded; the GGUF reader built and measured on two published Qwen3 files (F8).
 - **2026-11-30:** F9 added: both files run as Q4Block32 on the GPU beside the original's own import; P1g's done-condition met for Qwen3.
+- **2026-12-02:** the checkpoint fetched and its header read (F12); D15 to D17 recorded.
 - **2026-12-02:** P0 done for the text decoder (F11); fork 3 opened for the prediction head's reference.
 - **2026-12-02:** D13 and D14 recorded; fork 1 restated with a Q8Block32 candidate and moved to P3; fork 2 closed (F10).
 - **2026-12-02:** F9 extended with the Q8Block32 run and a correction: Q8Block32 does run on the laptop GPU.

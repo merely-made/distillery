@@ -297,6 +297,21 @@ title = "An 8-bit candidate, ruled after measuring (Mark, 2026-12-02)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "Fork 1 gains esp's Q8Block32 as a candidate and is ruled on error and speed measured on Inkling's own tensors."
 
+[decisions."inkling-body D15"]
+title = "Parity in two steps (Mark, 2026-12-02)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "esp's Inkling body is matched exactly against a tiny random-weight reference model, then against the real checkpoint run through transformers with weights paged from disk."
+
+[decisions."inkling-body D16"]
+title = "The reference environment (Mark, 2026-12-02)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "The Python environment that makes esp's reference fixtures lives at Code/testing/distillery/reference-env, outside every repository."
+
+[decisions."inkling-body D17"]
+title = "Its own module and feature (Mark, 2026-12-02)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "The Inkling body is `esp::infer::inkling` behind a feature `inkling` that depends on `decoder`."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
