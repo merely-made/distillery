@@ -1,0 +1,1 @@
+Correction (2026-12-02): this message says the GPU executes only the 4-bit layout. Q8Block32 runs on it as well; see the following commit and inkling-body F9.
