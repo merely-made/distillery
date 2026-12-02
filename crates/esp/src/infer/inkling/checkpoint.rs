@@ -157,6 +157,11 @@ impl Checkpoint {
         self.tensors.iter().map(|(name, info)| (name.as_str(), info.dtype, info.shape.as_slice()))
     }
 
+    /// The shape of a tensor, by its name in the file.
+    pub fn shape(&self, name: &str) -> Result<Vec<usize>, InferError> {
+        Ok(self.info(name)?.shape.clone())
+    }
+
     pub fn expert_format(&self, layer: usize) -> Option<ExpertFormat> {
         self.formats.get(layer).copied()
     }

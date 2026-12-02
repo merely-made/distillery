@@ -61,12 +61,18 @@ place is refused by name; today it converts the `qwen3` architecture with the
 `qwen2` pre-tokenizer. Examples: `gguf_inspect FILE`, `gguf_convert FILE DIR`.
 
 `inkling` adds `infer::inkling`, the start of a second decoder body for
-Inkling 2 Mini. So far it reads and nothing executes: `InklingConfig` parses
+Inkling 2 Mini. `InklingConfig` parses
 the nested `config.json` and refuses an unknown field by name; `Checkpoint`
 checks the weight file's header against the table the config implies and
 reads exact byte ranges, so the 19.5 GB file is never read whole;
 `Checkpoint::expert` decodes one expert from NVFP4, MXFP8 or plain floats to
 f32, matching the reference's decoding bit for bit once rounded to bf16.
+`InklingModel` is the text decoder's forward pass in f32 behind `Body`, with
+experts decoded on demand and kept up to `InklingSettings::expert_cache_bytes`.
+On a small model built by the reference it matches the reference's scores to
+2e-5 and its greedy continuation token for token
+(`tests/inkling_tiny.rs`); the published checkpoint has not been run. The
+vision tower and the prediction head are not read.
 
 `output-schema` adds `infer::schema`, with no model runtime.
 `grammar_from_schema` compiles a bounded JSON Schema subset into

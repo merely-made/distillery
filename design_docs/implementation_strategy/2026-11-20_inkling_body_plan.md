@@ -1,10 +1,11 @@
 # Inkling body: Inkling 2 Mini as a second decoder body in esp
 
 **Status (2026-12-02):** plan, with P0 done for the text decoder (F11), P1
-done (the config, tokenizer and weights read; F13), and
+done (the config, tokenizer and weights read; F13), P2 half done (the text
+decoder runs on the CPU and matches the reference on a small model; F14), and
 P1g (the GGUF reader) built for Qwen3 and
-compared with esp's own 4-bit and 8-bit conversions on the GPU (F9). Nothing of
-the Inkling body executes yet.
+compared with esp's own 4-bit and 8-bit conversions on the GPU (F9). The
+published checkpoint has not been run.
 
 **For:** running `thinkingmachines/Inkling-2-Mini` (Apache-2.0, 26.4B
 parameters, released 2026-11-20) in esp on Burn, through the existing
@@ -203,6 +204,8 @@ its sink, gate, clips and convolutions; the residual attention blocks; the
   token for token; and on the real checkpoint, run through the reference
   with weights paged from disk, the same holds on fixed prompts (D15).
 - Needs: P1.
+- State (2026-12-02, F14): the first half holds, at 1.7e-5 on the scores
+  and token for token. The published checkpoint is not yet run.
 
 ### P3. Text decoder on the laptop GPU, as a provider
 The same body on wgpu within 8 GB of VRAM, wired to `InferenceProvider`.
@@ -541,6 +544,41 @@ The model run through Distillery's mesh host across two devices.
     release build. One expert is 12 ms to read and decode on average
     (3072 experts and 3.9 GB of floats in 140 s).
 
+- **F14 (2026-12-02).** P2, first half: the text decoder runs in f32 on the
+  CPU backend and matches the reference on the small model
+  (`crates/esp/tests/inkling_tiny.rs`, not ignored, 3 s).
+  - The fixture (`reference_inkling_tiny.py`, 730 KB under
+    `tests/fixtures/inkling_tiny/`): hidden 32, 24 layers with the loop over
+    6 to 18 as published, 4 experts with 2 per token, a window of 16 and a
+    full-attention bias table of 12 against a 40-token prompt, so the
+    window, the table's edge, the position scale, the clips and the caps all
+    act. The reference builds it, writes it under the checkpoint's own names
+    and reloads it through its own loader to the same scores. The config is
+    in the published schema and the tensor types are the published ones.
+  - Conditioning. The model is 48 layer applications deep and routing is a
+    hard top-k. Measured on the reference alone: a 1e-5 change to the input
+    moves the scores by 1e-3 with mild weights and by 1 or more when a router
+    tie flips; with weights at 1.5 over the square root of the fan-in the
+    reference differed from itself by 0.8 between a cached and a whole read.
+    The fixture therefore uses 0.7, a router scale of 2, and the first seed
+    (8305) whose closest routing decision is 2.3e-4 clear and whose closest
+    greedy choice is 4.5e-2 clear. There the reference differs from itself
+    by 4e-6.
+  - Result. Whole prompt, 40 rows of 37 scores: 1.7e-5 from the reference.
+    The prompt in pieces of 1, 2, 5, 17 and 15 tokens with one expert held
+    in memory at a time: 2.0e-5. Twelve greedy tokens, one read each: the
+    same tokens, scores 6.4e-6 apart. The test's tolerance is 1e-4.
+  - As built. `InklingModel` holds every weight but the experts as f32
+    tensors (7.7 GB for the published model). Experts are decoded from the
+    file when a token is routed to them and kept up to
+    `InklingSettings::expert_cache_bytes`, least recently used first out;
+    this is P2's means of running on the CPU, not an answer to fork 1.
+    `InklingState` has one slot per layer application (48): keys and values
+    (a sliding layer keeps the last `window - 1`) and four convolution
+    tails. `InklingModel` implements `Body`; `rewind` starts over.
+  - Not done: the published checkpoint beside the reference (P2's second
+    half), the chat template, a provider.
+
 ## Progress
 
 - **2026-11-20:** plan written from the model's config, tensor index and
@@ -550,6 +588,7 @@ The model run through Distillery's mesh host across two devices.
 - **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
 - **2026-11-29:** D10 to D12 recorded; the GGUF reader built and measured on two published Qwen3 files (F8).
 - **2026-11-30:** F9 added: both files run as Q4Block32 on the GPU beside the original's own import; P1g's done-condition met for Qwen3.
+- **2026-12-02:** P2's first half: the text decoder on the CPU matches the reference on a small model (F14).
 - **2026-12-02:** P1 built and measured on the published checkpoint (F13).
 - **2026-12-02:** the checkpoint fetched and its header read (F12); D15 to D17 recorded.
 - **2026-12-02:** P0 done for the text decoder (F11); fork 3 opened for the prediction head's reference.

@@ -325,6 +325,10 @@ required-features = [
 ]
 
 [[test]]
+name = "inkling_tiny"
+required-features = ["inkling", "decoder-flex"]
+
+[[test]]
 name = "inkling_checkpoint"
 required-features = [
     "inkling",

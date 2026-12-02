@@ -1,0 +1,440 @@
+// Copyright 2026 Mark Alan Boykin
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// SPDX-License-Identifier: MPL-2.0
+
+//! The text decoder's forward pass, in f32, one row of tokens at a time.
+//!
+//! Layers before the loop run once, the loop layers `num_passes` times, the
+//! rest once. Every pass after the first restarts from the hidden state the
+//! loop was entered with and reads the pass before it through messages. Each
+//! application of a layer keeps its own keys, values and convolution tails, so
+//! a state holds `layers + (passes - 1) * loop layers` slots.
+
+use std::collections::BTreeMap;
+
+use burn::tensor::activation::{sigmoid, softmax};
+use burn::tensor::{Bool, Device, IndexingUpdateOp, Int, Tensor, TensorData};
+
+use super::experts::Experts;
+use super::ops::{self, l2_clip, mix, norm, pick, rms, softcap};
+use super::weights::{Attention, InputNorms, KeyValueConv, Layer, MessageGate, Weights};
+use super::{Checkpoint, InklingConfig};
+use crate::infer::InferError;
+use crate::infer::decoder::body::Body;
+
+/// What a caller chooses about how the model is held.
+#[derive(Clone, Debug)]
+pub struct InklingSettings {
+    /// Bytes of decoded experts kept in memory at once. An expert that is not
+    /// held is read from the checkpoint and decoded when a token is routed to
+    /// it.
+    pub expert_cache_bytes: usize,
+}
+
+impl Default for InklingSettings {
+    fn default() -> Self {
+        Self { expert_cache_bytes: 4 << 30 }
+    }
+}
+
+pub struct InklingModel {
+    config: InklingConfig,
+    device: Device,
+    weights: Weights,
+    experts: Experts,
+    eos: [u32; 1],
+}
+
+/// What one application of a layer keeps between reads.
+#[derive(Clone, Default)]
+struct Slot {
+    /// `[kv heads, positions, width]`; a sliding layer keeps `window - 1`.
+    keys: Option<Tensor<3>>,
+    values: Option<Tensor<3>>,
+    /// Key, value, post-attention and post-MLP convolution inputs.
+    tails: [Option<Tensor<2>>; 4],
+}
+
+#[derive(Clone)]
+pub struct InklingState {
+    position: usize,
+    slots: Vec<Slot>,
+}
+
+/// Which keys each new token reaches, for one kind of layer.
+struct Reach {
+    /// The backward distance, held inside the bias table: `[1, tokens, keys]`.
+    distance: Tensor<3, Int>,
+    /// Outside the bias table.
+    unbiased: Tensor<3, Bool>,
+    /// Ahead of the token, or behind the window.
+    hidden: Tensor<3, Bool>,
+}
+
+impl Reach {
+    fn new(position: usize, tokens: usize, keys: usize, extent: usize, window: Option<usize>, device: &Device) -> Self {
+        let first_key = (position + tokens - keys) as i64;
+        let count = tokens * keys;
+        let (mut distance, mut unbiased, mut hidden) =
+            (Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count));
+        for token in 0..tokens {
+            for key in 0..keys {
+                let back = (position + token) as i64 - (first_key + key as i64);
+                distance.push(back.clamp(0, extent as i64 - 1));
+                unbiased.push(back < 0 || back >= extent as i64);
+                hidden.push(back < 0 || window.is_some_and(|window| back >= window as i64));
+            }
+        }
+        let shape = [1, tokens, keys];
+        Self {
+            distance: Tensor::from_data(TensorData::new(distance, shape), device),
+            unbiased: Tensor::from_data(TensorData::new(unbiased, shape), device),
+            hidden: Tensor::from_data(TensorData::new(hidden, shape), device),
+        }
+    }
+}
+
+/// What every layer shares during one read.
+struct Step {
+    position: usize,
+    tokens: usize,
+    /// `[tokens, 1, 1]`: the scale full-attention layers put on queries.
+    log_scale: Tensor<3>,
+    /// For full and for sliding layers.
+    reach: [Option<Reach>; 2],
+}
+
+fn backend(error: impl std::fmt::Debug) -> InferError {
+    InferError::Backend(format!("inkling: {error:?}"))
+}
+
+impl InklingModel {
+    /// Read every weight but the experts into memory on `device`.
+    pub fn load(mut checkpoint: Checkpoint, settings: &InklingSettings, device: &Device) -> Result<Self, InferError> {
+        let config = checkpoint.config().clone();
+        let weights = Weights::read(&mut checkpoint, device)?;
+        Ok(Self {
+            eos: [config.eos_token_id],
+            experts: Experts::new(checkpoint, settings.expert_cache_bytes, device.clone()),
+            config,
+            device: device.clone(),
+            weights,
+        })
+    }
+
+    pub fn config(&self) -> &InklingConfig {
+        &self.config
+    }
+
+    fn slot(&self, layer: usize, pass: usize) -> usize {
+        let text = &self.config.text_config;
+        match pass {
+            0 => layer,
+            _ => text.num_hidden_layers + (pass - 1) * text.loop_layers() + layer - text.loop_config.core_start,
+        }
+    }
+
+    /// Token ids as input vectors, `[tokens, hidden]`.
+    pub fn embed_row(&self, ids: Tensor<1, Int>) -> Tensor<2> {
+        let rows = self.weights.embed.clone().select(0, ids);
+        norm(rows, &self.weights.embed_norm, self.config.text_config.rms_norm_eps)
+    }
+
+    /// Read `input` (`[tokens, hidden]`) into `state` and return the final
+    /// hidden state of each new token, `[tokens, hidden]`.
+    pub fn read_row(&self, input: Tensor<2>, state: &mut InklingState) -> Result<Tensor<2>, InferError> {
+        let text = &self.config.text_config;
+        let [tokens, hidden] = input.dims();
+        if tokens == 0 || hidden != text.hidden_size {
+            return Err(InferError::InvalidRequest(format!("inkling: input is {tokens} by {hidden}")));
+        }
+        if state.position + tokens > text.model_max_length {
+            return Err(InferError::InvalidRequest("inkling: past the context window".into()));
+        }
+        let log_scale: Vec<f32> = (0..tokens)
+            .map(|token| {
+                let ratio = (state.position + token + 1) as f64 / text.log_scaling_n_floor as f64;
+                (1.0 + text.log_scaling_alpha * ratio.max(1.0).ln()) as f32
+            })
+            .collect();
+        let mut step = Step {
+            position: state.position,
+            tokens,
+            log_scale: Tensor::from_data(TensorData::new(log_scale, [tokens, 1, 1]), &self.device),
+            reach: [None, None],
+        };
+        let (start, end) = (text.loop_config.core_start, text.loop_config.core_end);
+
+        let mut x = input;
+        // The inputs of the layers that open a block, in order.
+        let mut saved: Vec<Tensor<2>> = Vec::new();
+        let mut run = |layer: usize,
+                       pass: usize,
+                       messages: Option<Tensor<3>>,
+                       x: &mut Tensor<2>,
+                       saved: &mut Vec<Tensor<2>>|
+         -> Result<(), InferError> {
+            let slot = &mut state.slots[self.slot(layer, pass)];
+            let next = self.layer(layer, x.clone(), saved, messages, slot, &mut step)?;
+            if self.weights.layers[layer].boundary {
+                saved.push(x.clone());
+            }
+            *x = next;
+            Ok(())
+        };
+
+        for layer in 0..start {
+            run(layer, 0, None, &mut x, &mut saved)?;
+        }
+        let (entry, entry_saved) = (x.clone(), saved.clone());
+        for layer in start..end {
+            run(layer, 0, None, &mut x, &mut saved)?;
+        }
+        for pass in 1..text.loop_config.num_passes {
+            // What the pass before left: the inputs it saved after its first,
+            // then its last hidden state.
+            let mut before: Vec<Tensor<2>> = saved[entry_saved.len() + 1..].to_vec();
+            before.push(x);
+            x = entry.clone();
+            saved = entry_saved.clone();
+            for layer in start..end {
+                let messages = mix(&before, &self.weights.message_queries[layer - start]);
+                run(layer, pass, Some(messages), &mut x, &mut saved)?;
+            }
+        }
+        for layer in end..text.num_hidden_layers {
+            run(layer, 0, None, &mut x, &mut saved)?;
+        }
+        state.position += tokens;
+
+        saved.push(x);
+        let out = pick(&mix(&saved, &self.weights.output_query), 0);
+        Ok(norm(out, &self.weights.norm, text.rms_norm_eps))
+    }
+
+    /// Scores over the vocabulary for final hidden states, `[tokens, vocab]`.
+    pub fn scores(&self, hidden: Tensor<2>) -> Tensor<2> {
+        softcap(hidden.matmul(self.weights.unembed.clone()), self.config.text_config.final_logit_softcapping)
+    }
+
+    fn layer(
+        &self,
+        index: usize,
+        x: Tensor<2>,
+        saved: &[Tensor<2>],
+        messages: Option<Tensor<3>>,
+        slot: &mut Slot,
+        step: &mut Step,
+    ) -> Result<Tensor<2>, InferError> {
+        let w: &Layer = &self.weights.layers[index];
+        let epsilon = self.config.text_config.rms_norm_eps;
+        let with = |last: &Tensor<2>| -> Vec<Tensor<2>> {
+            saved.iter().cloned().chain([last.clone()]).collect()
+        };
+        // A message is admitted through its gate; without one the input passes.
+        let admit = |gate: usize, x: Tensor<2>| -> Tensor<2> {
+            match (&messages, &w.gates) {
+                (Some(messages), Some(gates)) => admit(&gates[gate], x, pick(messages, gate), epsilon),
+                _ => x,
+            }
+        };
+
+        let mixed = w.attention_queries.as_ref().map(|queries| mix(&with(&x), queries));
+        let inputs = match &w.input_norms {
+            InputNorms::Shared(weight) => {
+                let input = mixed.as_ref().map_or_else(|| x.clone(), |mixed| pick(mixed, 0));
+                if messages.is_some() {
+                    [0, 1, 2].map(|gate| norm(admit(gate, input.clone()), weight, epsilon))
+                } else {
+                    let input = norm(input, weight, epsilon);
+                    [input.clone(), input.clone(), input]
+                }
+            }
+            InputNorms::Each { query, key, value } => {
+                let input = |index: usize| mixed.as_ref().map_or_else(|| x.clone(), |mixed| pick(mixed, index));
+                [
+                    norm(admit(0, input(0)), query, epsilon),
+                    norm(admit(1, input(1)), key, epsilon),
+                    norm(admit(2, input(2)), value, epsilon),
+                ]
+            }
+        };
+
+        let attended = self.attention(&w.attention, inputs, slot, step);
+        let attended = ops::conv(attended, &w.attention_conv, &mut slot.tails[2]);
+        // A layer that opens a block drops its input from the stream and
+        // leaves it among the saved inputs instead.
+        let (stream, states) = if w.boundary {
+            let mut states = with(&x);
+            states.push(attended.clone());
+            (attended, states)
+        } else {
+            let stream = x + attended;
+            (stream.clone(), with(&stream))
+        };
+        let input = admit(3, pick(&mix(&states, &w.mlp_query), 0));
+        let routed = self.experts_of(index, norm(input, &w.mlp_norm, epsilon))?;
+        Ok(stream + ops::conv(routed, &w.mlp_conv, &mut slot.tails[3]))
+    }
+
+    fn attention(&self, a: &Attention, inputs: [Tensor<2>; 3], slot: &mut Slot, step: &mut Step) -> Tensor<2> {
+        let text = &self.config.text_config;
+        let [query_input, key_input, value_input] = inputs;
+        let (tokens, heads, kv_heads, width) = (step.tokens, a.heads, a.kv_heads, a.width);
+        let log_scale = step.log_scale.clone();
+        let positioned = |x: Tensor<3>| if a.sliding { x } else { x * log_scale.clone() };
+
+        let query = query_input.clone().matmul(a.query.clone()).reshape([tokens, heads, width]);
+        let query = positioned(l2_clip(query * a.query_scale.clone(), text.qk_l2_clip_threshold)).swap_dims(0, 1);
+        let project = |input: Tensor<2>, weight: &Tensor<2>, conv: &KeyValueConv, tail: &mut Option<Tensor<2>>| {
+            let projected = input.clone().matmul(weight.clone());
+            let projected = match conv {
+                KeyValueConv::Fixed(taps) => ops::conv(projected, taps, tail),
+                KeyValueConv::Varying { fixed, project } => {
+                    let [taps, _] = fixed.dims();
+                    let varying = input.matmul(project.clone()).reshape([tokens, kv_heads, taps]);
+                    ops::varying_conv(projected, fixed, varying, tail)
+                }
+            };
+            projected.reshape([tokens, kv_heads, width])
+        };
+        let [key_tail, value_tail, ..] = &mut slot.tails;
+        let key = project(key_input, &a.key, &a.key_conv, key_tail);
+        let key = l2_clip(key, text.qk_l2_clip_threshold).swap_dims(0, 1);
+        let value = project(value_input, &a.value, &a.value_conv, value_tail);
+        let value = rms(value, text.rms_norm_eps).swap_dims(0, 1);
+        let after = |past: Option<Tensor<3>>, new: Tensor<3>| match past {
+            Some(past) => Tensor::cat(vec![past, new], 1),
+            None => new,
+        };
+        let (keys, values) = (after(slot.keys.take(), key), after(slot.values.take(), value));
+        let [_, seen, _] = keys.dims();
+
+        let window = a.sliding.then_some(text.sliding_window_size);
+        let position = step.position;
+        let reach = step.reach[usize::from(a.sliding)]
+            .get_or_insert_with(|| Reach::new(position, tokens, seen, a.extent, window, &self.device));
+        let shape = [heads, tokens, seen];
+        let per_query_head = |x: Tensor<3>| match heads / kv_heads {
+            1 => x,
+            repeats => x
+                .reshape([kv_heads, 1, seen, width])
+                .expand([kv_heads, repeats, seen, width])
+                .reshape([heads, seen, width]),
+        };
+
+        let scores = query
+            .matmul(per_query_head(keys.clone()).swap_dims(1, 2))
+            .mul_scalar((width as f64).powf(-0.5));
+        // Each token mixes the trained bias-by-distance profiles per head.
+        let relative = query_input.clone().matmul(a.relative.clone()).reshape([tokens, heads, text.d_rel]);
+        let relative = positioned(l2_clip(relative * a.relative_scale.clone(), text.rel_l2_clip_threshold));
+        let bias = relative
+            .reshape([tokens * heads, text.d_rel])
+            .matmul(a.relative_profiles.clone())
+            .reshape([tokens, heads, a.extent])
+            .swap_dims(0, 1)
+            .gather(2, reach.distance.clone().expand(shape))
+            .mask_fill(reach.unbiased.clone().expand(shape), 0.0);
+        let scores = (scores + bias).mask_fill(reach.hidden.clone().expand(shape), f32::NEG_INFINITY);
+        // The sink is one more place to look, holding nothing.
+        let sink = query_input.clone().matmul(a.sink.clone()).swap_dims(0, 1).reshape([heads, tokens, 1]);
+        let weights = softmax(Tensor::cat(vec![scores, sink], 2), 2).slice([0..heads, 0..tokens, 0..seen]);
+        let mixed = weights
+            .matmul(per_query_head(values.clone()))
+            .swap_dims(0, 1)
+            .reshape([tokens, heads * width]);
+        let out = (mixed * sigmoid(query_input.matmul(a.gate.clone()))).matmul(a.output.clone());
+
+        let keep = window.map_or(seen, |window| seen.min(window - 1));
+        if keep > 0 {
+            let kept = |x: Tensor<3>| x.slice([0..kv_heads, seen - keep..seen, 0..width]);
+            (slot.keys, slot.values) = (Some(kept(keys)), Some(kept(values)));
+        }
+        out
+    }
+
+    /// The routed experts' answer for each token of `x`.
+    fn experts_of(&self, layer: usize, x: Tensor<2>) -> Result<Tensor<2>, InferError> {
+        let text = &self.config.text_config;
+        let w = &self.weights.layers[layer];
+        let [tokens, hidden] = x.dims();
+        let (experts, chosen, intermediate) = (text.n_routed_experts, text.num_experts_per_tok, text.intermediate_size);
+        let scores = sigmoid(x.clone().matmul(w.router.clone())).into_data().try_to_vec::<f32>().map_err(backend)?;
+        // Per expert: the tokens routed to it and each one's weight.
+        let mut routed: BTreeMap<usize, (Vec<i64>, Vec<f32>)> = BTreeMap::new();
+        for token in 0..tokens {
+            let row = &scores[token * experts..(token + 1) * experts];
+            let mut order: Vec<usize> = (0..experts).collect();
+            order.sort_by(|&a, &b| (row[b] + w.router_bias[b]).total_cmp(&(row[a] + w.router_bias[a])));
+            let total: f32 = order[..chosen].iter().map(|&expert| row[expert]).sum();
+            for &expert in &order[..chosen] {
+                let entry = routed.entry(expert).or_default();
+                entry.0.push(token as i64);
+                entry.1.push(row[expert] / (total + 1e-20) * text.route_scale as f32);
+            }
+        }
+        let mut out = Tensor::<2>::zeros([tokens, hidden], &self.device);
+        for (expert, (tokens_of, weights)) in routed {
+            let held = self.experts.get(layer, expert)?;
+            let count = tokens_of.len();
+            let rows = Tensor::<1, Int>::from_data(TensorData::new(tokens_of, [count]), &self.device);
+            let both = x.clone().select(0, rows.clone()).matmul(held.gate_up.clone());
+            let gate = both.clone().slice([0..count, 0..intermediate]);
+            let up = both.slice([0..count, intermediate..2 * intermediate]);
+            let inner = softcap(gate.clone(), text.mlp_gate_softcap) * sigmoid(gate) * softcap(up, text.mlp_up_softcap);
+            let weights = Tensor::<2>::from_data(TensorData::new(weights, [count, 1]), &self.device);
+            out = out.select_assign(0, rows, inner.matmul(held.down.clone()) * weights, IndexingUpdateOp::Add);
+        }
+        Ok(out)
+    }
+}
+
+/// `(1 - forget) * x + gain * message`, both gates read from the pair.
+fn admit(gate: &MessageGate, x: Tensor<2>, message: Tensor<2>, epsilon: f64) -> Tensor<2> {
+    let pair = Tensor::cat(vec![rms(x.clone(), epsilon), rms(message.clone(), epsilon)], 1);
+    let inner = pair.matmul(gate.down.clone());
+    let forget = inner.clone().matmul(gate.forget.clone()).tanh();
+    let gain = inner.matmul(gate.gain.clone()).tanh();
+    (forget.neg().add_scalar(1.0)) * x + gain * message
+}
+
+impl Body for InklingModel {
+    type State = InklingState;
+
+    fn device(&self) -> Device {
+        self.device.clone()
+    }
+    fn vocab_size(&self) -> usize {
+        self.config.text_config.unpadded_vocab_size
+    }
+    fn context_window(&self) -> usize {
+        self.config.text_config.model_max_length
+    }
+    fn eos_token_ids(&self) -> &[u32] {
+        &self.eos
+    }
+    fn new_state(&self) -> InklingState {
+        let text = &self.config.text_config;
+        let slots = text.num_hidden_layers + (text.loop_config.num_passes - 1) * text.loop_layers();
+        InklingState { position: 0, slots: vec![Slot::default(); slots] }
+    }
+    fn position(&self, state: &InklingState) -> usize {
+        state.position
+    }
+    fn embed(&self, ids: Tensor<2, Int>) -> Tensor<3> {
+        let [rows, tokens] = ids.dims();
+        self.embed_row(ids.reshape([rows * tokens])).reshape([rows, tokens, self.config.text_config.hidden_size])
+    }
+    fn read_embedded(&self, input: Tensor<3>, state: &mut InklingState) -> Result<Tensor<3>, InferError> {
+        let [rows, tokens, hidden] = input.dims();
+        if rows != 1 {
+            return Err(InferError::InvalidRequest("inkling: one row at a time".into()));
+        }
+        let read = self.read_row(input.reshape([tokens, hidden]), state)?;
+        let last = read.slice([tokens - 1..tokens, 0..hidden]);
+        Ok(self.scores(last).reshape([1, 1, self.vocab_size()]))
+    }
+}

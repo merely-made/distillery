@@ -5,8 +5,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Inkling 2 Mini, a second decoder body (inkling-body plan). So far: the
-//! config, the checkpoint's tensor directory and its weights read to `f32`.
-//! Nothing here executes yet.
+//! config, the checkpoint's tensor directory and its weights read to `f32`,
+//! and the text decoder's forward pass in f32 behind [`Body`]. The vision
+//! tower and the multi-token prediction head are not read.
+//!
+//! [`Body`]: crate::infer::decoder::Body
 //!
 //! The computation and the checkpoint's layout are those of the reference in
 //! huggingface/transformers (`models/inkling2_loop`, Apache-2.0), read at
@@ -14,11 +17,16 @@
 
 pub mod checkpoint;
 pub mod config;
+mod experts;
+mod model;
 mod names;
+mod ops;
 pub mod quant;
+mod weights;
 
 pub use checkpoint::{Checkpoint, Expert};
 pub use config::{InklingConfig, LoopConfig, TextConfig, VisionConfig};
+pub use model::{InklingModel, InklingSettings, InklingState};
 pub use names::ExpertFormat;
 
 use crate::infer::InferError;
