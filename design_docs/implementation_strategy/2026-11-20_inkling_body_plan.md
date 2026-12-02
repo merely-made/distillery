@@ -1,10 +1,9 @@
 # Inkling body: Inkling 2 Mini as a second decoder body in esp
 
-**Status (2026-11-30):** plan, with P1g (the GGUF reader) built for Qwen3 and
+**Status (2026-12-02):** plan, with P0 done for the text decoder (F11), and
+P1g (the GGUF reader) built for Qwen3 and
 compared with esp's own 4-bit and 8-bit conversions on the GPU (F9). Nothing of
-the Inkling body is built. The gap below was read
-from the model's `config.json` and tensor names, not from the reference
-forward code; P0 closes that before anything is written.
+the Inkling body is built.
 
 **For:** running `thinkingmachines/Inkling-2-Mini` (Apache-2.0, 26.4B
 parameters, released 2026-11-20) in esp on Burn, through the existing
@@ -134,6 +133,12 @@ cases without a statement to file them under (DOC_POLICY §11).
 
 Fork 2 (the transformers licence) is closed by F10.
 
+3. **What P5 is measured against (D3, from F11).** The reference D5 names
+   does not load or use `mtp.safetensors`. The candidates: another
+   runtime the model card lists that does use it, if one does; the
+   config and tensor names alone, with no parity check; or leaving the
+   head unbuilt until a reference exists. Ruled before P5.
+
 ## Phases
 
 ### P0. Read the reference, fix the gap list
@@ -142,6 +147,8 @@ names" row in F2 with what the code does.
 - Done when: each part in F2 has its exact computation written in Findings
   with a reference location, and anything F2 missed is added.
 - Needs: nothing open (fork 2 closed, F10).
+- State (2026-12-02, F11): done for the text decoder. The vision tower is
+  read before P4; the prediction head has no reference (fork 3).
 
 ### P1. Config, tokenizer and weights load
 The nested config parses into its own config type; the tokenizer loads; every
@@ -357,6 +364,104 @@ The model run through Distillery's mesh host across two devices.
   8 GB either way and the fork is about how many experts stay cached
   beside them.
 
+- **F11 (2026-12-02).** P0: the text decoder as the reference computes it.
+  Read from `huggingface/transformers` at commit `d1ef0a3f`:
+  `src/transformers/models/inkling2_loop/modeling_inkling2_loop.py` (M,
+  with line numbers), `conversion_mapping.py` (C) and
+  `core_model_loading.py` (L). This replaces every "Inferred" row of F2.
+  - **What is stored how** (`hf_quant_config.json`). Only expert weights
+    are quantized: NVFP4 in layers 0 to 19, MXFP8 in layers 20 to 23.
+    Everything else is bf16, except the residual queries, the message
+    queries and the router bias, which are f32. F10's 1.9B non-expert
+    weights are therefore 3.9 GB as stored.
+  - **The reference does not execute the stored formats.** It decodes
+    experts to bf16 at load (L 772, marked temporary). NVFP4: two codes a
+    byte, the even element in the low nibble, from the table 0, 0.5, 1,
+    1.5, 2, 3, 4, 6 and their negatives; times a float8 scale per 16
+    values; times `amax / outer_scale_denominator` per expert. MXFP8:
+    float8 values times `2^(scale - 127)` per 32 values. So the parity
+    reference of D5 is the bf16 rounding of the stored values, and P2's
+    tolerance is against that, not against the stored values themselves.
+  - **Names** (C 429, C 2745). `w13_weight` holds gate and up rows
+    de-interleaved; the reference interleaves them on dimension 1 into
+    one `[experts, 2 x 1152, 2304]` tensor and splits it in half for gate
+    and up. `w2_weight` is `[experts, 2304, 1152]`. `unembed` is padded
+    to 201024 rows and cut to 200058. `attn_queries.{i}` belongs to layer
+    i + 1. The two `middle_cycle_cross_pass` tensors merge into
+    `[12, 4, 2304]` in the order query, key, value, MLP. `controllers.*`
+    are the message gates. The rest are renames (`wq_du` to the query
+    projection, `wr_du` and `rel_logits_proj` to the position bias,
+    `gate_attn` to the output gate, `attn_sink_proj`, the four `sconv`).
+  - **Embedding** (M 1284): lookup, then a weighted RMS norm. Input and
+    output embeddings are separate tensors.
+  - **Layer kinds** (M 1331). Layers 5, 11, 17 and 23 are full attention;
+    the other 20 are sliding with a 1024-token window. Layers 6 to 17 are
+    loop layers. Layers 0, 6, 12 and 18 are block boundaries.
+  - **Block states and residual queries** (M 872, M 900). There is no
+    plain residual stream across blocks. `block_states` is a growing list
+    of saved layer inputs, one appended at each boundary. Each layer after
+    the first builds its attention input by a one-query attention over
+    `block_states` plus the running state: unweighted RMS norm, scores
+    `query . state / sqrt(2304)`, softmax, weighted sum (f32). Full layers
+    use three queries, giving separate query, key and value inputs, each
+    with its own input norm. The MLP input is built the same way with its
+    own query. Inside a block the layer input is added back after
+    attention; at a boundary it is not, and the input joins the list
+    instead. The final hidden state is one more such query, then a norm.
+  - **Attention** (M 503 to 772). Query: linear, a learned per-head scale,
+    an L2 clip at 22.63, and in full layers a factor
+    `1 + 0.1 ln(max((pos + 1) / 8192, 1))`. Key: linear, a short
+    convolution, an L2 clip at 22.63, no learned scale. Value: linear, a
+    short convolution, an unweighted RMS norm. 24 query heads over 8
+    key-value heads of width 128, scores scaled by `128^-0.5`.
+    Position bias (M 241): a linear to 24 x 16, scale, L2 clip at 8 (and
+    the log factor in full layers), times a `[16, extent]` table, read at
+    the backward distance; zero outside 0 to extent - 1 (extent 1024 in
+    both kinds). Sink (M 134): a linear to one extra score per head and
+    query, appended before the softmax and dropped after it, so attention
+    can sum to less than one. Output (M 576): the attention output is
+    multiplied by the sigmoid of a linear of the layer input, then
+    projected. No rotary positions anywhere.
+  - **Short convolutions** (M 385, M 441). Causal, depthwise, kernel 4.
+    Static form (sliding keys and values, and after attention and after
+    the MLP in every layer): `(conv(x) + x) / sqrt(5)`, in f32. Dynamic
+    form (full-layer keys and values): the taps are a static
+    `[4, channels]` weight plus per-token taps projected from the layer
+    input, shared within a head; `(sum + x) / 3`. Tap 0 is the current
+    token. Each needs the last 3 inputs kept per layer and per
+    convolution: four conv states a layer, beside the keys and values.
+  - **Experts** (M 804 to 869, M 1196). Router in f32: a linear to 128
+    scores, sigmoid, top 8 of `score + bias`; weights are the unbiased
+    scores normalized to sum to one, times 8. Expert:
+    `down(cap4(gate) x sigmoid(gate) x cap25(up))`, where
+    `cap_c(x) = c tanh(x / c)` and the sigmoid sees the raw gate. Outputs
+    are summed in f32.
+  - **Layer order** (M 920): input by residual query; norm; attention;
+    convolution; add back (or not, at a boundary); MLP input by residual
+    query; norm; experts; convolution; add to the post-attention state.
+  - **The loop** (M 1394 to 1491). Layers 0 to 5 run once. Layers 6 to 17
+    run three times; passes two and three restart from the state and
+    block list as they stood before the loop, not from the previous
+    pass's output. What a later pass receives from the previous one is a
+    message per loop layer: four queries (query, key, value, MLP) attend
+    over the previous pass's block states and final state (M 147). Each
+    message enters through a gate (M 81):
+    `(1 - tanh(F g)) x state + tanh(G g) x message`, with `g` a rank-64
+    projection of the two normalized and concatenated. Each pass keeps its
+    own keys, values and conv states, so a cache holds 24 + 2 x 12 = 48
+    layer slots. Layers 18 to 23 then run once.
+  - **Logits** (M 1577): linear to 200058, then `30 tanh(x / 30)`.
+  - **Missed by F2:** the block-state list replacing the residual stream;
+    the log scaling of queries past position 8192; the value RMS norm;
+    the normalized embedding; restart-from-pre-loop with messages; the
+    per-pass cache slots; and that the reference decodes experts to bf16.
+  - **Not read:** the vision tower, which is
+    `src/transformers/models/inkling2` (model type `inkling2_vision`), and
+    image merging beyond its outline: image features replace the
+    embeddings at token 200054 (M 1700). Read before P4.
+  - **No reference:** transformers does not load or use `mtp.safetensors`
+    (no occurrence of `markov_rank` in the repository). Open fork 3.
+
 ## Progress
 
 - **2026-11-20:** plan written from the model's config, tensor index and
@@ -366,5 +471,6 @@ The model run through Distillery's mesh host across two devices.
 - **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
 - **2026-11-29:** D10 to D12 recorded; the GGUF reader built and measured on two published Qwen3 files (F8).
 - **2026-11-30:** F9 added: both files run as Q4Block32 on the GPU beside the original's own import; P1g's done-condition met for Qwen3.
+- **2026-12-02:** P0 done for the text decoder (F11); fork 3 opened for the prediction head's reference.
 - **2026-12-02:** D13 and D14 recorded; fork 1 restated with a Q8Block32 candidate and moved to P3; fork 2 closed (F10).
 - **2026-12-02:** F9 extended with the Q8Block32 run and a correction: Q8Block32 does run on the laptop GPU.
