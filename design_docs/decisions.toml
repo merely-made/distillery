@@ -287,6 +287,15 @@ title = "The tokenizer is rebuilt from the GGUF (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "One GGUF file is enough to import a model; a pre-tokenizer name outside the tested table is refused."
 
+[decisions."inkling-body D13"]
+title = "Fork 1 moves to the GPU phase (Mark, 2026-12-02)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "P1 and P2 no longer wait on fork 1; it is ruled before P3."
+
+[decisions."inkling-body D14"]
+title = "An 8-bit candidate, ruled after measuring (Mark, 2026-12-02)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"

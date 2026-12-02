@@ -97,22 +97,42 @@ D10 to D12 answer three questions put on 2026-11-29 before the GGUF reader
 
   Links: refines D9 · summary One GGUF file is enough to import a model; a pre-tokenizer name outside the tested table is refused.
 
+D13 and D14 answer two questions put on 2026-12-02, after F9 and F10.
+
+- **D13. Fork 1 moves to the GPU phase (Mark, 2026-12-02):** "Move fork 1
+  to P3 (Recommended)", over keeping P1 waiting. The evidence given: the
+  reader and the CPU path are the same under every candidate; only GPU
+  execution differs.
+
+  Links: summary P1 and P2 no longer wait on fork 1; it is ruled before P3.
+
+- **D14. An 8-bit candidate, ruled after measuring (Mark, 2026-12-02):**
+  "Add 8-bit, rule after measuring (Recommended)", over ruling now for
+  8-bit, for f16 or for waiting on Burn.
+
+  Links: refines D6 � summary Fork 1 gains esp's Q8Block32 as a candidate and is ruled on error and speed measured on Inkling's own tensors.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
 ## Open forks
 
-1. **What "directly" means on the GPU (D6, from F6 and F7).** On the CPU
-   backend Burn executes NVFP4 and MXFP8 as stored, so D6 holds there with
-   no further work. On the laptop's GPU, on 0.23.0-pre.2, it executes
-   neither. The candidates for the GPU are: decode each expert to half
-   floats as it streams; requantize into Burn's Q4S after all; or wait for
-   a Burn release in which the GPU takes NVFP4 (on `main` it already
-   multiplies NVFP4 stored as `PackedU32`, though the device still reports
-   it unsupported, and MXFP8 still fails). Each is a measurement on this
-   hardware, not a reading of source.
-2. **The transformers licence.** Unconfirmed; to be stated before a lane is
-   briefed to read it.
+1. **What "directly" means on the GPU (D6, D13, D14; from F6, F7, F9, F10).**
+   On the CPU backend Burn executes NVFP4 and MXFP8 as stored, so D6 holds
+   there with no further work. On the laptop's GPU, on 0.23.0-pre.2, it
+   executes neither. Ruled before P3 (D13), on per-tensor error and tokens
+   per second measured on Inkling's own tensors (D14). The candidates, with
+   the bytes one expert takes on the GPU (F10):
+   - Decode each expert to half floats as it streams: 16 MB.
+   - Requantize into Q8Block32: 9 MB. On Qwen3 this layout added almost
+     nothing to a file's own error (F9).
+   - Requantize into Q4Block32: 5 MB. On Qwen3 a second 4-bit rounding
+     was where the damage happened (F9).
+   - Wait for a Burn release in which the GPU takes the stored formats:
+     4.5 MB. On `main` it already multiplies NVFP4 stored as `PackedU32`,
+     though the device still reports it unsupported, and MXFP8 still fails.
+
+Fork 2 (the transformers licence) is closed by F10.
 
 ## Phases
 
@@ -121,14 +141,14 @@ Read the chosen reference's forward pass and replace every "inferred from
 names" row in F2 with what the code does.
 - Done when: each part in F2 has its exact computation written in Findings
   with a reference location, and anything F2 missed is added.
-- Needs: fork 2.
+- Needs: nothing open (fork 2 closed, F10).
 
 ### P1. Config, tokenizer and weights load
 The nested config parses into its own config type; the tokenizer loads; every
 tensor in the checkpoint is read or refused by name.
 - Done when: the checkpoint loads with no unread tensor, and a tokenizer
   round trip matches the reference on a fixed text set.
-- Needs: P0, fork 1.
+- Needs: P0 (D13).
 
 ### P1g. GGUF reader (D9)
 A GGUF import path for the families esp already runs, beside the safetensors
@@ -154,7 +174,7 @@ its sink, gate, clips and convolutions; the residual attention blocks; the
 The same body on wgpu within 8 GB of VRAM, wired to `InferenceProvider`.
 - Done when: the P2 parity checks pass on the GPU, peak VRAM is recorded, a
   durable request replays, and the decision driver can select the provider.
-- Needs: P2.
+- Needs: P2, fork 1 (D13).
 
 ### P4. Vision input
 The 23-layer vision encoder and projector, and an image input path in esp.
@@ -325,6 +345,18 @@ The model run through Distillery's mesh host across two devices.
   laptop GPU executes only the 4-bit layout. That misread F7, which
   measured the float-quantized formats; Q8Block32 runs on this GPU.
 
+- **F10 (2026-12-02).** The reference and the sizes. The port source D5
+  names is in `huggingface/transformers` at
+  `src/transformers/models/inkling2_loop` (also `inkling`, `inkling2`);
+  that repository is Apache-2.0. The model repository ships no code of its
+  own. From `config.json`: hidden size 2304, expert width 1152, 128
+  experts in each of 24 layers. One expert is 3 x 1152 x 2304, about 8.0M
+  weights; all experts are 24.5B of the 26.4B, 93%. The other 1.9B
+  (attention, norms, routers, embeddings, vision, 463M of it the token
+  embedding) take about 2 GB as Q8Block32 and 4 GB as f16, so they fit in
+  8 GB either way and the fork is about how many experts stay cached
+  beside them.
+
 ## Progress
 
 - **2026-11-20:** plan written from the model's config, tensor index and
@@ -334,4 +366,5 @@ The model run through Distillery's mesh host across two devices.
 - **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
 - **2026-11-29:** D10 to D12 recorded; the GGUF reader built and measured on two published Qwen3 files (F8).
 - **2026-11-30:** F9 added: both files run as Q4Block32 on the GPU beside the original's own import; P1g's done-condition met for Qwen3.
+- **2026-12-02:** D13 and D14 recorded; fork 1 restated with a Q8Block32 candidate and moved to P3; fork 2 closed (F10).
 - **2026-12-02:** F9 extended with the Q8Block32 run and a correction: Q8Block32 does run on the laptop GPU.
