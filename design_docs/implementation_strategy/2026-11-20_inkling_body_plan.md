@@ -1,7 +1,7 @@
 # Inkling body: Inkling 2 Mini as a second decoder body in esp
 
 **Status (2026-11-30):** plan, with P1g (the GGUF reader) built for Qwen3 and
-compared with esp's own 4-bit conversion on the GPU (F9). Nothing of
+compared with esp's own 4-bit and 8-bit conversions on the GPU (F9). Nothing of
 the Inkling body is built. The gap below was read
 from the model's `config.json` and tensor names, not from the reference
 forward code; P0 closes that before anything is written.
@@ -140,8 +140,7 @@ one. Independent of the Inkling body; it shares P1's quantized-import seam.
   executes.
 - State (2026-11-30, F8, F9): done for the Qwen3 architecture. Compared with
   the original checkpoint on the CPU (F8) and, imported as Q4Block32 beside
-  the original's own Q4Block32 import, on the GPU (F9). Q8Block32 was not
-  run: this GPU executes only the 4-bit layout (F7).
+  the original's own import, as Q4Block32 and as Q8Block32, on the GPU (F9).
 
 ### P2. Text decoder, CPU parity
 The looped text decoder on the CPU backend: relative-position attention with
@@ -304,8 +303,27 @@ The model run through Distillery's mesh host across two devices.
   tokens: every run answers "Paris." and 42; the Q8_0 file's text matches
   the original's 4-bit import on three questions of four word for word;
   the Q4_K_M file names Saturn as the largest planet where the others say
-  Jupiter. A 4-bit GGUF is better taken from an 8-bit or float file of the
-  same model when one is published.
+  Jupiter.
+
+  The same run as Q8Block32 (349 s; added 2026-12-02):
+
+  | Compared | Same first token | Score RMS | Largest |
+  | --- | --- | --- | --- |
+  | original Q8Block32 vs original at full precision (CPU) | 4/4 | 0.11 | 0.61 |
+  | Q8_0 file as Q8Block32 vs original Q8Block32 | 4/4 | 0.19 | 0.97 |
+  | Q8_0 file as Q8Block32 vs full precision | 4/4 | 0.16 | 0.95 |
+  | Q4_K_M file as Q8Block32 vs original Q8Block32 | 4/4 | 0.79 | 4.39 |
+  | Q4_K_M file as Q8Block32 vs full precision | 4/4 | 0.81 | 4.59 |
+
+  In the 8-bit layout each file keeps the distance it had as decoded
+  floats (F8: largest 0.96 and 4.58), and the Q4_K_M file says Jupiter:
+  its wrong answer above came from the second 4-bit rounding, not from
+  the file. A 4-bit GGUF is better imported as Q8Block32, or the 4-bit
+  layout made from an 8-bit or float file of the same model.
+
+  Correction: this entry's first version, and commit `7e6f0e6`, said the
+  laptop GPU executes only the 4-bit layout. That misread F7, which
+  measured the float-quantized formats; Q8Block32 runs on this GPU.
 
 ## Progress
 
@@ -316,3 +334,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
 - **2026-11-29:** D10 to D12 recorded; the GGUF reader built and measured on two published Qwen3 files (F8).
 - **2026-11-30:** F9 added: both files run as Q4Block32 on the GPU beside the original's own import; P1g's done-condition met for Qwen3.
+- **2026-12-02:** F9 extended with the Q8Block32 run and a correction: Q8Block32 does run on the laptop GPU.
