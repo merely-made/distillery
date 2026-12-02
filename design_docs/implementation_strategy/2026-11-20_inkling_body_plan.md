@@ -1,11 +1,11 @@
 # Inkling body: Inkling 2 Mini as a second decoder body in esp
 
 **Status (2026-12-02):** plan, with P0 done for the text decoder (F11), P1
-done (the config, tokenizer and weights read; F13), P2 half done (the text
-decoder runs on the CPU and matches the reference on a small model; F14), and
+done (the config, tokenizer and weights read; F13), P2 done (the text
+decoder runs on the CPU and matches the reference on a small model and on
+the published checkpoint; F14, F15), and
 P1g (the GGUF reader) built for Qwen3 and
-compared with esp's own 4-bit and 8-bit conversions on the GPU (F9). The
-published checkpoint has not been run.
+compared with esp's own 4-bit and 8-bit conversions on the GPU (F9).
 
 **For:** running `thinkingmachines/Inkling-2-Mini` (Apache-2.0, 26.4B
 parameters, released 2026-11-20) in esp on Burn, through the existing
@@ -204,8 +204,10 @@ its sink, gate, clips and convolutions; the residual attention blocks; the
   token for token; and on the real checkpoint, run through the reference
   with weights paged from disk, the same holds on fixed prompts (D15).
 - Needs: P1.
-- State (2026-12-02, F14): the first half holds, at 1.7e-5 on the scores
-  and token for token. The published checkpoint is not yet run.
+- State (2026-12-02, F14, F15): done. 1.7e-5 on the small model and 3.8e-5
+  on the published checkpoint, token for token on both. The reference ran
+  in float32 with its expert module reading from the file (F15), not
+  through its own disk offload.
 
 ### P3. Text decoder on the laptop GPU, as a provider
 The same body on wgpu within 8 GB of VRAM, wired to `InferenceProvider`.
@@ -576,8 +578,33 @@ The model run through Distillery's mesh host across two devices.
     `InklingState` has one slot per layer application (48): keys and values
     (a sliding layer keeps the last `window - 1`) and four convolution
     tails. `InklingModel` implements `Body`; `rewind` starts over.
-  - Not done: the published checkpoint beside the reference (P2's second
-    half), the chat template, a provider.
+  - Not done: the chat template, a provider.
+
+- **F15 (2026-12-02).** P2, second half: the published checkpoint on the CPU
+  matches the reference (`crates/esp/tests/inkling_scores.rs`, ignored;
+  fixture from `reference_inkling_scores.py`).
+  - How the reference was run. In float32, not its documented bf16: in bf16
+    it rounds each decoded expert to bf16 and computes in bf16, while esp
+    keeps the decoded values and computes in f32, so only float32 is
+    comparable. Its own disk offload would have written 49 to 98 GB, so its
+    expert module alone is replaced by one with the same forward pass that
+    reads an expert from the file when a token is routed to it, decoding with
+    the reference's own load-time operation in float32. Its loader reports
+    the expert tensors as unexpected and loads the rest in 9 s. The file is
+    read by byte range; mapping it failed for want of commit memory while
+    another process held 42 GB.
+  - Four prompts (5, 37, 23 and 24 tokens: prose, Rust, a fact, and the chat
+    template with its special tokens), each with eight greedy tokens read one
+    at a time. Compared at every position on the reference's five top scores
+    and fifteen fixed columns.
+  - Result. Scores at most 3.8e-5 apart on the prompts and 2.8e-5 on the
+    continuations; every greedy token the same (" Paris.", "// 55",
+    " Neil Armstrong.", and the opening of a thinking block). The
+    reference's closest routing decision was 2.8e-6 clear of a tie and none
+    flipped. The test's tolerance is 1e-3.
+  - Cost on this laptop's CPU with 4 GB of experts held: 7 s to load, 59 to
+    161 s for a prompt, 13 to 15 s a token after it. The reference took 191
+    to 613 s a case.
 
 ## Progress
 
@@ -588,6 +615,7 @@ The model run through Distillery's mesh host across two devices.
 - **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
 - **2026-11-29:** D10 to D12 recorded; the GGUF reader built and measured on two published Qwen3 files (F8).
 - **2026-11-30:** F9 added: both files run as Q4Block32 on the GPU beside the original's own import; P1g's done-condition met for Qwen3.
+- **2026-12-02:** P2 done: the published checkpoint on the CPU matches the reference on four prompts (F15).
 - **2026-12-02:** P2's first half: the text decoder on the CPU matches the reference on a small model (F14).
 - **2026-12-02:** P1 built and measured on the published checkpoint (F13).
 - **2026-12-02:** the checkpoint fetched and its header read (F12); D15 to D17 recorded.

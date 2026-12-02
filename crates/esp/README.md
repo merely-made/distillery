@@ -71,7 +71,9 @@ f32, matching the reference's decoding bit for bit once rounded to bf16.
 experts decoded on demand and kept up to `InklingSettings::expert_cache_bytes`.
 On a small model built by the reference it matches the reference's scores to
 2e-5 and its greedy continuation token for token
-(`tests/inkling_tiny.rs`); the published checkpoint has not been run. The
+(`tests/inkling_tiny.rs`); on the published checkpoint, four prompts score
+within 4e-5 of the reference run in float32 and continue with the same
+tokens, at about 14 s a token on a laptop CPU (`tests/inkling_scores.rs`). The
 vision tower and the prediction head are not read.
 
 `output-schema` adds `infer::schema`, with no model runtime.
