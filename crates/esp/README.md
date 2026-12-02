@@ -33,7 +33,7 @@ tiny decoder fixtures and templates without repinning the ESP runtime package.
 
 | Namespace | CPU | WGPU | Other |
 | --- | --- | --- | --- |
-| `infer` | `decoder`, `decoder-flex` | `decoder-wgpu` | `actor`, `model-session`, `output-schema`, `chat-template`, `gguf` |
+| `infer` | `decoder`, `decoder-flex` | `decoder-wgpu` | `actor`, `model-session`, `output-schema`, `chat-template`, `gguf`, `inkling` |
 | `embed` | `index-burn`, `bert` | `index-burn-wgpu`, `bert-wgpu` | `bert-validation` |
 | `audio` | `audio-separation` | `audio-separation-wgpu` | |
 | `embed` goal model | `goal-model` | `recall-example` (with `bert-wgpu`) | |
@@ -59,6 +59,14 @@ and Q6_K tensors to f32; `convert_to_directory` writes the `config.json`,
 already reads, rebuilding the tokenizer from the file. Anything it cannot
 place is refused by name; today it converts the `qwen3` architecture with the
 `qwen2` pre-tokenizer. Examples: `gguf_inspect FILE`, `gguf_convert FILE DIR`.
+
+`inkling` adds `infer::inkling`, the start of a second decoder body for
+Inkling 2 Mini. So far it reads and nothing executes: `InklingConfig` parses
+the nested `config.json` and refuses an unknown field by name; `Checkpoint`
+checks the weight file's header against the table the config implies and
+reads exact byte ranges, so the 19.5 GB file is never read whole;
+`Checkpoint::expert` decodes one expert from NVFP4, MXFP8 or plain floats to
+f32, matching the reference's decoding bit for bit once rounded to bf16.
 
 `output-schema` adds `infer::schema`, with no model runtime.
 `grammar_from_schema` compiles a bounded JSON Schema subset into
@@ -263,3 +271,8 @@ The design of `infer::gguf` follows the reader in
 [qwen3-burn](https://github.com/eidola-ai/qwen3-burn) (MIT OR Apache-2.0),
 and its block layouts are those of [llama.cpp](https://github.com/ggml-org/llama.cpp)
 (MIT). The code is this crate's own.
+
+The computation and checkpoint layout `infer::inkling` implements are those of
+the Inkling 2 reference in
+[transformers](https://github.com/huggingface/transformers) (Apache-2.0).
+The code is this crate's own.

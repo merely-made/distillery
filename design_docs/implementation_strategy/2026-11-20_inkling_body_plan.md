@@ -1,9 +1,10 @@
 # Inkling body: Inkling 2 Mini as a second decoder body in esp
 
-**Status (2026-12-02):** plan, with P0 done for the text decoder (F11), and
+**Status (2026-12-02):** plan, with P0 done for the text decoder (F11), P1
+done (the config, tokenizer and weights read; F13), and
 P1g (the GGUF reader) built for Qwen3 and
 compared with esp's own 4-bit and 8-bit conversions on the GPU (F9). Nothing of
-the Inkling body is built.
+the Inkling body executes yet.
 
 **For:** running `thinkingmachines/Inkling-2-Mini` (Apache-2.0, 26.4B
 parameters, released 2026-11-20) in esp on Burn, through the existing
@@ -178,6 +179,8 @@ tensor in the checkpoint is read or refused by name.
 - Done when: the checkpoint loads with no unread tensor, and a tokenizer
   round trip matches the reference on a fixed text set.
 - Needs: P0 (D13).
+- State (2026-12-02, F13): done. The prediction head's file is not read
+  (fork 3), and the chat template is not rendered yet.
 
 ### P1g. GGUF reader (D9)
 A GGUF import path for the families esp already runs, beside the safetensors
@@ -407,9 +410,9 @@ The model run through Distillery's mesh host across two devices.
     reference of D5 is the bf16 rounding of the stored values, and P2's
     tolerance is against that, not against the stored values themselves.
   - **Names** (C 429, C 2745). `w13_weight` holds gate and up rows
-    de-interleaved; the reference interleaves them on dimension 1 into
-    one `[experts, 2 x 1152, 2304]` tensor and splits it in half for gate
-    and up. `w2_weight` is `[experts, 2304, 1152]`. `unembed` is padded
+    alternating (gate i at row 2i, up i at row 2i + 1); the reference
+    regroups them on dimension 1 into every gate row then every up row
+    of one `[experts, 2 x 1152, 2304]` tensor and splits it in half. `w2_weight` is `[experts, 2304, 1152]`. `unembed` is padded
     to 201024 rows and cut to 200058. `attn_queries.{i}` belongs to layer
     i + 1. The two `middle_cycle_cross_pass` tensors merge into
     `[12, 4, 2304]` in the order query, key, value, MLP. `controllers.*`
@@ -514,6 +517,30 @@ The model run through Distillery's mesh host across two devices.
     first release after the model was added (2026-11-21). D16 follows.
   - `safetensors` 0.8.0, which esp builds with, names `F8_E4M3`.
 
+- **F13 (2026-12-02).** P1 as built (`crates/esp/src/infer/inkling/`,
+  feature `inkling`; nothing executes). `InklingConfig` parses the nested
+  config with every struct refusing unknown fields, and refuses by name
+  the values that select an unread path (biases, shared experts, a
+  variable loop). `names::expected` derives every tensor's name, type and
+  shape from the config; `Checkpoint::open` compares the file's header
+  with that table whole, so an extra, missing, mistyped or misshapen
+  tensor is refused by name. A layer's expert format is read from the
+  type of its `w13_weight`: NVFP4, MXFP8, or plain floats (what the
+  reference writes for a model it built, needed for D15's tiny fixture).
+  `Checkpoint::expert` reads one expert by byte range and decodes it to
+  f32 in the reference's order of operations.
+  Measured on the published checkpoint
+  (`crates/esp/tests/inkling_checkpoint.rs`, fixture from
+  `reference_inkling.py` with torch 2.15.0, transformers 5.25.1,
+  tokenizers 0.23.3):
+  - Five experts (layers 0, 7, 19 NVFP4; 20, 23 MXFP8), both tensors each:
+    rounded to bf16 they hash equal to the reference's own decoding.
+  - Tokenizer: 13 texts (143 tokens) encode and decode identically through
+    the `tokenizers` crate esp already uses.
+  - All 1244 tensors read: 26,388,641,280 values, all finite, 140 s in a
+    release build. One expert is 12 ms to read and decode on average
+    (3072 experts and 3.9 GB of floats in 140 s).
+
 ## Progress
 
 - **2026-11-20:** plan written from the model's config, tensor index and
@@ -523,6 +550,7 @@ The model run through Distillery's mesh host across two devices.
 - **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
 - **2026-11-29:** D10 to D12 recorded; the GGUF reader built and measured on two published Qwen3 files (F8).
 - **2026-11-30:** F9 added: both files run as Q4Block32 on the GPU beside the original's own import; P1g's done-condition met for Qwen3.
+- **2026-12-02:** P1 built and measured on the published checkpoint (F13).
 - **2026-12-02:** the checkpoint fetched and its header read (F12); D15 to D17 recorded.
 - **2026-12-02:** P0 done for the text decoder (F11); fork 3 opened for the prediction head's reference.
 - **2026-12-02:** D13 and D14 recorded; fork 1 restated with a Q8Block32 candidate and moved to P3; fork 2 closed (F10).

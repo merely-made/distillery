@@ -32,6 +32,8 @@ pub mod chat;
 pub mod decoder;
 #[cfg(feature = "gguf")]
 pub mod gguf;
+#[cfg(feature = "inkling")]
+pub mod inkling;
 #[cfg(all(feature = "decoder", feature = "model-session"))]
 pub mod layer_library;
 #[cfg(all(feature = "decoder", feature = "model-session"))]

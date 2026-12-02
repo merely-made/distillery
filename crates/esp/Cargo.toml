@@ -192,6 +192,11 @@ decoder-autodiff = [
 persistence = [
     "dep:eidetic",
 ]
+# Inkling 2 Mini as a second decoder body (inkling-body D17). So far its
+# config and checkpoint reader.
+inkling = [
+    "decoder",
+]
 # A GGUF file read and its tensors decoded to f32: an import format, no model
 # runtime (inkling-body D9, P1g).
 gguf = [
@@ -317,6 +322,12 @@ name = "gguf_qwen3"
 required-features = [
     "decoder",
     "gguf",
+]
+
+[[test]]
+name = "inkling_checkpoint"
+required-features = [
+    "inkling",
 ]
 
 [[test]]
