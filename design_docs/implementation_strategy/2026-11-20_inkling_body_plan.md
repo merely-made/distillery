@@ -110,7 +110,7 @@ D13 and D14 answer two questions put on 2026-12-02, after F9 and F10.
   "Add 8-bit, rule after measuring (Recommended)", over ruling now for
   8-bit, for f16 or for waiting on Burn.
 
-  Links: refines D6 � summary Fork 1 gains esp's Q8Block32 as a candidate and is ruled on error and speed measured on Inkling's own tensors.
+  Links: refines D6 · summary Fork 1 gains esp's Q8Block32 as a candidate and is ruled on error and speed measured on Inkling's own tensors.
 
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).

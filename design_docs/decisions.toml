@@ -295,6 +295,7 @@ summary = "P1 and P2 no longer wait on fork 1; it is ruled before P3."
 [decisions."inkling-body D14"]
 title = "An 8-bit candidate, ruled after measuring (Mark, 2026-12-02)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "Fork 1 gains esp's Q8Block32 as a candidate and is ruled on error and speed measured on Inkling's own tensors."
 
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
