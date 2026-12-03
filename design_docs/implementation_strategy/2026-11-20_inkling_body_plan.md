@@ -135,25 +135,23 @@ D15 to D17 answer three questions put on 2026-12-02, after F11 and F12.
 
   Links: summary The Inkling body is `esp::infer::inkling` behind a feature `inkling` that depends on `decoder`.
 
+D18 answers fork 1, put on 2026-12-02 with F16's measurements.
+
+- **D18. Experts on the GPU as stored (Mark, 2026-12-02):** "As stored
+  (Recommended)", over as stored with half floats kept as a fallback,
+  over half floats, and over Q8Block32.
+
+  Links: refines D6 · summary On the GPU the experts are Burn's packed NVFP4 and MXFP8 tensors built from the checkpoint's own codes and scales; no second layout is kept.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
 ## Open forks
 
-1. **What "directly" means on the GPU (D6, D13, D14; from F6, F7, F9, F10).**
-   On the CPU backend Burn executes NVFP4 and MXFP8 as stored, so D6 holds
-   there with no further work. On the laptop's GPU, on 0.23.0-pre.2, it
-   executes neither. Ruled before P3 (D13), on per-tensor error and tokens
-   per second measured on Inkling's own tensors (D14). The candidates, with
-   the bytes one expert takes on the GPU (F10):
-   - Decode each expert to half floats as it streams: 16 MB.
-   - Requantize into Q8Block32: 9 MB. On Qwen3 this layout added almost
-     nothing to a file's own error (F9).
-   - Requantize into Q4Block32: 5 MB. On Qwen3 a second 4-bit rounding
-     was where the damage happened (F9).
-   - Wait for a Burn release in which the GPU takes the stored formats:
-     4.5 MB. On `main` it already multiplies NVFP4 stored as `PackedU32`,
-     though the device still reports it unsupported, and MXFP8 still fails.
+Fork 1 (how experts are held on the GPU) is closed by D18: as stored,
+through Burn's packed tensors (F16). It rests on a path `supports_dtype`
+denies in Burn 0.23.0-pre.3, and is measured so far on the down matrix
+only; the gate-and-up matrix and whole-model speed are measured in P3.
 
 Fork 2 (the transformers licence) is closed by F10.
 
@@ -213,7 +211,7 @@ its sink, gate, clips and convolutions; the residual attention blocks; the
 The same body on wgpu within 8 GB of VRAM, wired to `InferenceProvider`.
 - Done when: the P2 parity checks pass on the GPU, peak VRAM is recorded, a
   durable request replays, and the decision driver can select the provider.
-- Needs: P2, fork 1 (D13).
+- Needs: P2, D18.
 
 ### P4. Vision input
 The 23-layer vision encoder and projector, and an image input path in esp.
@@ -606,6 +604,82 @@ The model run through Distillery's mesh host across two devices.
     161 s for a prompt, 13 to 15 s a token after it. The reference took 191
     to 613 s a case.
 
+- **F16 (2026-12-02).** Fork 1 measured on Inkling's own experts
+  (`crates/esp/tests/inkling_expert_layouts.rs`, ignored; RTX 4060 Laptop
+  GPU, wgpu on Vulkan, Burn 0.23.0-pre.3, release). Sample: 12 NVFP4
+  experts (layers 0, 7, 19) and 8 MXFP8 (layers 20, 23), experts 0, 37, 71
+  and 127 of each. Three runs; error figures were identical across them and
+  timings moved 2 to 16%.
+  - esp's layouts, from the f32 decoding. Output error is the expert's
+    answer on 64 unit-RMS rows on the GPU against f32 on the CPU, relative
+    RMS, worst over the sample:
+
+    | layout | MB an expert | weight error | output error | convert and upload | 8 experts, one row |
+    |---|---|---|---|---|---|
+    | f32 | 31.9 | 0 | 1.6e-6 | 95 to 113 ms | 5.6 to 6.4 ms |
+    | f16 | 15.9 | 0 (MXFP8), 2.9e-4 (NVFP4) | 7.1e-4 | 84 to 94 ms | 2.6 to 3.1 ms |
+    | Q8Block32 | 9.0 | 5.8e-3 | 1.1e-2 | 91 to 103 ms | 3.2 to 3.6 ms |
+    | Q4Block32 | 5.0 | 1.1e-1 | 2.0e-1 | 111 to 120 ms | 3.2 to 3.3 ms |
+
+    Half of an esp layout's upload time is the conversion on the host.
+  - Burn's own schemes on this GPU, pre.3: NVFP4 and MXFP8 multiply
+    correctly stored as `PackedU32`; `PackedNative` and `Native` panic for
+    both; `supports_dtype` answers false for all of them, the working ones
+    included. This replaces F7's GPU result, which was pre.2.
+  - Requantizing the f32 decoding with Burn's `quantize_dynamic` is exact
+    for MXFP8 and lossy for NVFP4 (weight error up to 1.0e-1, output error
+    up to 1.7e-1: Burn picks other scales than the file holds), and takes
+    220 to 360 ms an expert on the host. 8 experts on one row: 4.1 to 7.6
+    ms, with f32 activations.
+  - Built from the file instead. `TensorData::quantized` (burn-std,
+    `data/tensor/base.rs`) takes codes, block scales and the tensor scale.
+    The file's layout is Burn's: even element in the low nibble, blocks
+    along the input dimension, scales row by row, the expert's factor as
+    the tensor scale. Through a new `Checkpoint::stored_matrix`, for the
+    down matrix (`[2304, 1152]`) of four experts of each format: Burn's
+    decoding equals esp's to 3e-8 (NVFP4) and exactly (MXFP8), the GPU
+    product is 6.7e-7 from f32, and the build takes 12 ms (NVFP4) and 6 ms
+    (MXFP8) against 91 and 74 ms requantized. The constructor wants one
+    byte per value, so the nibbles are unpacked and Burn packs them again.
+  - Not measured: the gate-and-up matrix built from the file (its rows are
+    stored alternating and would be regrouped first), the multiply time of
+    tensors built from the file (the same kind of tensor as the requantized
+    rows), and whole-model tokens per second, which needs the body on the
+    GPU.
+  - What the sizes mean in 8 GB: the other weights take 3.85 GB as half
+    floats. One token is routed to 8 experts in each of 48 layer
+    applications, so up to 384 expert uses. In 3.5 GB: about 220 experts as
+    half floats, 390 as Q8Block32, and all 2560 NVFP4 experts would need
+    11.5 GB as stored, so about 700 of them fit.
+- **F17 (2026-12-02).** What P3 stands on, measured on the RTX 4060
+  Laptop (wgpu, Vulkan, release) by `tests/inkling_gpu_probe.rs` and by
+  `tests/inkling_tiny.rs` with `ESP_INKLING_DEVICE=gpu`.
+  - The body as written runs on the GPU unchanged. The small model in f32
+    is 1.7e-5 from the reference on the whole prompt, 1.7e-5 in pieces and
+    8.1e-6 on the continuation, with the twelve greedy tokens the same,
+    inside the CPU tolerance of 1e-4. It takes 32 s against 0.2 s on the
+    CPU: the model is too small for the GPU to pay, so this says nothing
+    about speed.
+  - A whole expert built from the file, both matrices, with the
+    gate-and-up rows regrouped on the host (0.8 to 1.2 ms): Burn's decoding
+    is 3.4e-8 (NVFP4) and exact (MXFP8) against esp's. Regroup, build and
+    upload take 36 ms (NVFP4, 4.48 MB) and 26 ms (MXFP8, 8.21 MB) an
+    expert. The first upload of a kind costs about 0.5 s once.
+  - Expert output against f32 on the CPU: 1.5e-6 with f32 activations,
+    5e-4 to 6e-4 with half-float activations. One layer application
+    (8 experts, read back) takes 2.4 to 3.3 ms for one row and 5.7 to
+    7.6 ms for 32 rows, with no steady difference between the two
+    activation types (runs differ by about 20%).
+  - An ordinary bf16 weight (`[3072, 2304]`): held as f32, 28.3 MB, error
+    9e-7, 0.31 ms a row; held as F16 with F16 activations, 14.2 MB, error
+    2.9e-4, 0.36 ms; held as F16 and cast to f32 at each use, 14.2 MB,
+    error 9e-7, 0.56 ms.
+  - The output embedding as F16 (0.92 GB, 200058 rows) uploads in 0.7 s
+    after 2.3 s on the host and multiplies one row in 5.8 ms.
+  - Not measured: whether Burn computes in F16 or widens inside the
+    kernel, peak VRAM of the whole body, tokens per second with real
+    routing, and how often a token meets an expert that is not held.
+
 ## Progress
 
 - **2026-11-20:** plan written from the model's config, tensor index and
@@ -615,6 +689,7 @@ The model run through Distillery's mesh host across two devices.
 - **2026-11-28:** F7 added from a probe run on this machine; fork 1 restated. An earlier reading that Burn could not execute NVFP4 at all, and a later one that it needed no decoding, were both wrong for this GPU.
 - **2026-11-29:** D10 to D12 recorded; the GGUF reader built and measured on two published Qwen3 files (F8).
 - **2026-11-30:** F9 added: both files run as Q4Block32 on the GPU beside the original's own import; P1g's done-condition met for Qwen3.
+- **2026-12-02:** fork 1 measured on Inkling's experts; pre.3 runs the stored formats on the GPU (F16). Ruled as stored (D18).
 - **2026-12-02:** P2 done: the published checkpoint on the CPU matches the reference on four prompts (F15).
 - **2026-12-02:** P2's first half: the text decoder on the CPU matches the reference on a small model (F14).
 - **2026-12-02:** P1 built and measured on the published checkpoint (F13).

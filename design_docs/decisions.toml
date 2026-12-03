@@ -312,6 +312,11 @@ title = "Its own module and feature (Mark, 2026-12-02)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "The Inkling body is `esp::infer::inkling` behind a feature `inkling` that depends on `decoder`."
 
+[decisions."inkling-body D18"]
+title = "Experts on the GPU as stored (Mark, 2026-12-02)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "On the GPU the experts are Burn's packed NVFP4 and MXFP8 tensors built from the checkpoint's own codes and scales; no second layout is kept."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"

@@ -31,6 +31,16 @@ pub struct Expert {
     pub down: Vec<f32>,
 }
 
+/// An expert tensor as stored: NVFP4 codes (two a byte, even element low) with
+/// one e4m3 scale per 16 values and the expert's factor, or MXFP8 e4m3 bytes
+/// with one power-of-two scale byte per 32 values. Rows are contiguous.
+#[derive(Debug)]
+pub struct StoredMatrix {
+    pub codes: Vec<u8>,
+    pub scales: Vec<u8>,
+    pub factor: Option<f32>,
+}
+
 pub struct Checkpoint {
     file: File,
     data_start: u64,
@@ -229,6 +239,35 @@ impl Checkpoint {
             gate_up: quant::gate_rows_then_up_rows(&stored, 2 * i, h),
             down: self.matrix(layer, expert, "w2_weight", format, h, i)?,
         })
+    }
+
+    /// One expert's tensor (`w13_weight` or `w2_weight`) as stored, not decoded:
+    /// NVFP4 or MXFP8 only.
+    pub fn stored_matrix(&mut self, layer: usize, expert: usize, tensor: &str) -> Result<StoredMatrix, InferError> {
+        let t = &self.config.text_config;
+        let (h, i) = (t.hidden_size, t.intermediate_size);
+        let values = match tensor {
+            "w13_weight" => 2 * i * h,
+            "w2_weight" => h * i,
+            _ => return Err(bad_weights(format!("no expert tensor {tensor}"))),
+        };
+        let name = format!("{TEXT}layers.{layer}.mlp.experts.{tensor}");
+        match self.expert_format(layer) {
+            Some(ExpertFormat::Nvfp4) => {
+                let codes = self.read(&name, expert, 1, values / 2)?;
+                let scales = self.read(&format!("{name}_scale"), expert, 1, values / quant::NVFP4_BLOCK)?;
+                let amax = floats(Dtype::F32, &self.read(&format!("{name}_amax"), expert, 1, 4)?)?[0];
+                let denominator =
+                    floats(Dtype::F32, &self.read(&format!("{name}_outer_scale_denominator"), 0, 1, 4)?)?[0];
+                Ok(StoredMatrix { codes, scales, factor: Some(amax / denominator) })
+            }
+            Some(ExpertFormat::Mxfp8) => {
+                let codes = self.read(&name, expert, 1, values)?;
+                let scales = self.read(&format!("{name}_scale"), expert, 1, values / quant::MXFP8_BLOCK)?;
+                Ok(StoredMatrix { codes, scales, factor: None })
+            }
+            _ => Err(bad_weights(format!("layer {layer} does not store experts as NVFP4 or MXFP8"))),
+        }
     }
 
     fn matrix(

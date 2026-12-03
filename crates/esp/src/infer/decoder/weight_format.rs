@@ -222,7 +222,7 @@ pub fn convert_artifact(bytes: &[u8], format: WeightFormat) -> Result<Vec<u8>, I
     safetensors::serialize(views.map_err(invalid)?, None).map_err(invalid)
 }
 
-pub(crate) fn extract<const D: usize>(
+pub fn extract<const D: usize>(
     view: &TensorView<'_>,
     shape: [usize; D],
     device: &Device,

@@ -11,6 +11,8 @@
 
 use std::path::PathBuf;
 
+#[cfg(feature = "decoder-wgpu")]
+use burn::tensor::DeviceKind;
 use burn::tensor::{Device, Int, Tensor, TensorData};
 use esp::infer::decoder::Body;
 use esp::infer::inkling::{Checkpoint, InklingConfig, InklingModel, InklingSettings};
@@ -18,6 +20,19 @@ use esp::infer::inkling::{Checkpoint, InklingConfig, InklingModel, InklingSettin
 /// The reference differs from itself by 4e-6 between a whole read and a
 /// cached one; rounding grows about a hundredfold through the model.
 const TOLERANCE: f32 = 1e-4;
+
+/// The device the checks run on: `ESP_INKLING_DEVICE=cpu` (default) or `gpu`
+/// (the discrete GPU; needs feature `decoder-wgpu`).
+fn device() -> Device {
+    match std::env::var("ESP_INKLING_DEVICE").as_deref() {
+        #[cfg(feature = "decoder-wgpu")]
+        Ok("gpu") => Device::wgpu(DeviceKind::DiscreteGpu(0)),
+        #[cfg(not(feature = "decoder-wgpu"))]
+        Ok("gpu") => panic!("ESP_INKLING_DEVICE=gpu needs feature decoder-wgpu"),
+        Ok("cpu") | Err(_) => Device::flex(),
+        Ok(other) => panic!("ESP_INKLING_DEVICE is cpu or gpu, not {other}"),
+    }
+}
 
 struct Reference {
     prompt: Vec<i64>,
@@ -43,11 +58,11 @@ fn model(settings: &InklingSettings) -> InklingModel {
     let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/inkling_tiny");
     let config = InklingConfig::from_json_bytes(&std::fs::read(directory.join("config.json")).unwrap()).unwrap();
     let checkpoint = Checkpoint::open(&directory, &config).unwrap();
-    InklingModel::load(checkpoint, settings, &Device::flex()).unwrap()
+    InklingModel::load(checkpoint, settings, &device()).unwrap()
 }
 
 fn ids(tokens: &[i64]) -> Tensor<1, Int> {
-    Tensor::from_data(TensorData::new(tokens.to_vec(), [tokens.len()]), &Device::flex())
+    Tensor::from_data(TensorData::new(tokens.to_vec(), [tokens.len()]), &device())
 }
 
 fn rows(scores: Tensor<2>) -> Vec<Vec<f32>> {
@@ -112,7 +127,7 @@ fn a_cached_greedy_continuation_matches_token_for_token() {
     for _ in 0..reference.continuation.len() {
         let token = best(&last);
         continuation.push(token);
-        let input = Tensor::<2, Int>::from_data(TensorData::new(vec![token], [1, 1]), &Device::flex());
+        let input = Tensor::<2, Int>::from_data(TensorData::new(vec![token], [1, 1]), &device());
         last = model.read(input, &mut state).unwrap().into_data().try_to_vec::<f32>().unwrap();
         scores.push(last.clone());
     }

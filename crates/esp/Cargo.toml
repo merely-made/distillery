@@ -333,6 +333,14 @@ name = "inkling_scores"
 required-features = ["inkling", "decoder-flex"]
 
 [[test]]
+name = "inkling_gpu_probe"
+required-features = ["inkling", "decoder-flex", "decoder-wgpu"]
+
+[[test]]
+name = "inkling_expert_layouts"
+required-features = ["inkling", "decoder-flex", "decoder-wgpu"]
+
+[[test]]
 name = "inkling_checkpoint"
 required-features = [
     "inkling",
