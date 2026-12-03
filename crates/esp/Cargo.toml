@@ -329,6 +329,10 @@ name = "inkling_tiny"
 required-features = ["inkling", "decoder-flex"]
 
 [[test]]
+name = "inkling_tiny_image"
+required-features = ["inkling", "decoder-flex"]
+
+[[test]]
 name = "inkling_direct_bytes"
 required-features = ["inkling", "decoder-flex"]
 

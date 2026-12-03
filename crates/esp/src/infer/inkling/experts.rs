@@ -125,6 +125,15 @@ impl Experts {
         }
     }
 
+    /// Run `read` on the checkpoint, which the experts share with the vision
+    /// encoder's loader.
+    pub(super) fn with_checkpoint<T>(
+        &self,
+        read: impl FnOnce(&mut Checkpoint) -> Result<T, InferError>,
+    ) -> Result<T, InferError> {
+        read(&mut *self.checkpoint.lock().map_err(poisoned)?)
+    }
+
     /// Whether `layer`'s experts are held as stored, and the bytes one takes.
     fn plan(&self, checkpoint: &Checkpoint, layer: usize) -> (bool, usize) {
         let values = 3 * self.hidden * self.intermediate;

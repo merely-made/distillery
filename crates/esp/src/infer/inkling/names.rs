@@ -47,7 +47,7 @@ impl ExpertFormat {
 pub(super) type Table = BTreeMap<String, (Dtype, Vec<usize>)>;
 
 pub(super) const TEXT: &str = "model.llm.";
-const VISION: &str = "model.visual.";
+pub(super) const VISION: &str = "model.visual.";
 
 /// The table, given each layer's expert format.
 pub(super) fn expected(config: &InklingConfig, formats: &[ExpertFormat]) -> Table {

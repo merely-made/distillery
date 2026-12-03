@@ -6,8 +6,9 @@
 
 //! Inkling 2 Mini, a second decoder body (inkling-body plan). So far: the
 //! config, the checkpoint's tensor directory and its weights read to `f32`,
-//! and the text decoder's forward pass in f32 behind [`Body`]. The vision
-//! tower and the multi-token prediction head are not read.
+//! the text decoder's forward pass in f32 behind [`Body`], and the vision
+//! encoder on raw pixels (`image`, `vision`). The multi-token prediction head
+//! is not read.
 //!
 //! [`Body`]: crate::infer::decoder::Body
 //!
@@ -19,6 +20,7 @@ pub mod checkpoint;
 pub mod config;
 mod experts;
 mod held;
+mod image;
 mod model;
 mod names;
 mod ops;
@@ -26,15 +28,22 @@ mod ops;
 pub mod probe;
 mod provider;
 pub mod quant;
+mod settings;
 mod stored;
+mod vision;
+mod vision_hold;
+mod vision_position;
 mod weights;
 
 pub use checkpoint::{Checkpoint, Expert};
 pub use config::{InklingConfig, LoopConfig, TextConfig, VisionConfig};
 pub use experts::ExpertHold;
 pub use held::OrdinaryHold;
-pub use model::{InklingModel, InklingSettings, InklingState};
+pub use image::{Blocks, Image, PixelFormat};
+pub use model::{InklingModel, InklingState};
 pub use names::ExpertFormat;
+pub use settings::InklingSettings;
+pub use vision_hold::{DEFAULT_MAX_IMAGE_TOKENS, DEFAULT_VISION_SCORE_BYTES, VisionLoad, VisionPlacement};
 #[cfg(feature = "chat-template")]
 pub use provider::chat_template;
 pub use provider::open_provider;

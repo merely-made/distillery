@@ -907,6 +907,38 @@ The model run through Distillery's mesh host across two devices.
     norm's variance convention, image rows' effect on routing margins.
   - The GPU had 470 MiB free at F18's peak; the tower does not fit there
     beside the body at 3 GiB of experts (D26).
+- **F23 (2026-12-03).** P4 at the model level, on the small model.
+  `image.rs` (the image type and the reference's pad, scale and cut),
+  `vision.rs` and `vision_position.rs` (the encoder and merger, f32),
+  `vision_hold.rs` and `settings.rs` (D26, D27, D31 as settings:
+  `vision` off, CPU or body; `vision_load` at open, on the first image or
+  every image; `max_image_tokens`, 1024 until measured;
+  `vision_score_bytes`, 64 MiB). `InklingModel::embed_with_images` puts
+  encoder rows at the placeholder positions and refuses a count that
+  does not match. `config.rs` takes D29's optional fields.
+  - Fixture: `reference_inkling_tiny_image.py` runs the reference's own
+    processor (D28; torchvision 0.29.2 and pillow 13.0.0 added to the
+    reference environment) on two generated images, RGB 20x12 (15
+    tokens, a 6x10 patch grid against a 2x2 position table) and RGBA
+    10x7 with partial alpha (6 tokens, padded), in a 41-token prompt.
+    The image seed is the first of 54 whose margins clear F14's bounds
+    (routing 2.2e-4, choice 6.2e-2); weights and the existing fixture
+    files are unchanged.
+  - `tests/inkling_tiny_image.rs`, rerun here on the CPU, 7 pass: pixel
+    blocks equal the reference's bit for bit (1008 values); encoder rows
+    within 1e-5 (lane measured 7.7e-7); prompt scores and a 12-token
+    greedy continuation within 1e-4 (lane measured 6.6e-6), token for
+    token; the load and placement settings give the same rows; refusals
+    for the limit, a wrong byte count, a count mismatch and encoder off.
+    The lane also ran it with the body on the laptop GPU and the encoder
+    on the CPU: 7 pass, scores within 6.5e-6.
+  - Attention runs a head at a time in query chunks sized from
+    `vision_score_bytes`.
+  - Not yet run: the published checkpoint's 422 vision tensors and
+    40-pixel blocks; the provider, request, template and record work.
+  - `inkling_durable`'s commit-failure test failed once for the lane
+    under four concurrent test binaries, message not captured; it passed
+    in every later run, here included. Unexplained.
 
 ## Progress
 
@@ -930,3 +962,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-02:** experts written in Burn's bytes with a host tier (D22, F20): a GPU token is about 2 s.
 - **2026-12-03:** P3 done: the body is a provider with the checkpoint's own chat template, a streamed identity, durable generation and a GPU decision that replays (F21, D23).
 - **2026-12-03:** P4 assessed (F22); D24 to D31 recorded.
+- **2026-12-03:** the vision encoder matches the reference on the small model (F23).

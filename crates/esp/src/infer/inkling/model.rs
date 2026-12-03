@@ -17,56 +17,23 @@ use std::collections::BTreeMap;
 use burn::tensor::activation::{sigmoid, softmax};
 use burn::tensor::{Bool, Device, IndexingUpdateOp, Int, Tensor, TensorData};
 
-use super::experts::{ExpertHold, Experts};
-use super::held::{OrdinaryHold, Weight};
+use super::experts::Experts;
+use super::held::Weight;
+use super::image::Image;
 use super::probe::{self, Cat};
 use super::ops::{self, l2_clip, mix, norm, pick, rms, softcap};
 use super::weights::{Attention, InputNorms, KeyValueConv, Layer, MessageGate, Weights};
-use super::{Checkpoint, InklingConfig};
+use super::vision_hold::Vision;
+use super::{Checkpoint, InklingConfig, InklingSettings};
 use crate::infer::InferError;
 use crate::infer::decoder::body::Body;
-
-/// What a caller chooses about how the model is held.
-#[derive(Clone, Debug)]
-pub struct InklingSettings {
-    /// Bytes of experts kept in memory at once, counted as each is held
-    /// (decoded f32, NVFP4 or MXFP8 as the layer and `experts` say). An expert
-    /// that is not held is read from the checkpoint when a token is routed to
-    /// it.
-    pub expert_cache_bytes: usize,
-    /// Bytes of built experts (the packed bytes of an as-stored layer) kept in
-    /// host memory beyond the device's; a device miss the host holds is only
-    /// an upload. Least recently used go first; 0 turns the tier off. Experts
-    /// held decoded do not use it.
-    pub expert_host_cache_bytes: usize,
-    /// How the weights other than experts and the input embedding are held.
-    pub ordinary: OrdinaryHold,
-    /// How the routed experts are held.
-    pub experts: ExpertHold,
-}
-
-impl InklingSettings {
-    /// The settings for a GPU: half-float ordinary weights widened at use,
-    /// experts as stored, `expert_cache_bytes` of them on the device and
-    /// `expert_host_cache_bytes` more in host memory.
-    pub fn gpu(expert_cache_bytes: usize, expert_host_cache_bytes: usize) -> Self {
-        Self { expert_cache_bytes, expert_host_cache_bytes, ordinary: OrdinaryHold::Half, experts: ExpertHold::AsStored }
-    }
-}
-
-/// The CPU values: f32 throughout, experts decoded, 4 GiB of them held, no
-/// host tier.
-impl Default for InklingSettings {
-    fn default() -> Self {
-        Self { expert_cache_bytes: 4 << 30, expert_host_cache_bytes: 0, ordinary: OrdinaryHold::F32, experts: ExpertHold::Decoded }
-    }
-}
 
 pub struct InklingModel {
     config: InklingConfig,
     device: Device,
     weights: Weights,
     experts: Experts,
+    vision: Vision,
     eos: [u32; 1],
 }
 
@@ -141,19 +108,16 @@ impl InklingModel {
     pub fn load(mut checkpoint: Checkpoint, settings: &InklingSettings, device: &Device) -> Result<Self, InferError> {
         let config = checkpoint.config().clone();
         let weights = Weights::read(&mut checkpoint, device, settings.ordinary)?;
-        Ok(Self {
-            eos: [config.eos_token_id],
-            experts: Experts::new(
-                checkpoint,
-                settings.expert_cache_bytes,
-                settings.expert_host_cache_bytes,
-                settings.experts,
-                device.clone(),
-            ),
-            config,
-            device: device.clone(),
-            weights,
-        })
+        let experts = Experts::new(
+            checkpoint,
+            settings.expert_cache_bytes,
+            settings.expert_host_cache_bytes,
+            settings.experts,
+            device.clone(),
+        );
+        let vision = Vision::new(settings, &config, device);
+        vision.open(&experts)?;
+        Ok(Self { eos: [config.eos_token_id], experts, vision, config, device: device.clone(), weights })
     }
 
     pub fn config(&self) -> &InklingConfig {
@@ -183,6 +147,74 @@ impl InklingModel {
         }
         let rows = Tensor::from_data(TensorData::new(rows, [ids.len(), hidden]), &self.device);
         norm(rows, &self.weights.embed_norm, self.config.text_config.rms_norm_eps)
+    }
+
+    /// Image tokens `image` takes.
+    ///
+    /// # Errors
+    /// When it is over [`InklingSettings::max_image_tokens`]; the error names
+    /// the limit.
+    pub fn image_tokens(&self, image: &Image) -> Result<usize, InferError> {
+        self.vision.tokens(image)
+    }
+
+    /// The vision encoder's rows for `images`, one per image token, first
+    /// image first, on the body's device. For tests.
+    #[doc(hidden)]
+    pub fn image_rows(&self, images: &[Image]) -> Result<Tensor<2>, InferError> {
+        images.iter().try_for_each(|image| self.vision.tokens(image).map(drop))?;
+        self.vision.rows(&self.experts, images)
+    }
+
+    /// [`embed_row`](Self::embed_row) for a prompt with images. `ids` holds the
+    /// config's `image_token_id` once for every token of every image, already
+    /// repeated; the encoder's rows replace the embeddings at those positions,
+    /// the first image's tokens first.
+    ///
+    /// # Errors
+    /// When the vision encoder is off, an image is over the token limit, or
+    /// the placeholders in `ids` are not exactly the images' tokens in number.
+    /// Nothing is encoded in the last two cases.
+    ///
+    /// # Panics
+    /// On an id outside the vocabulary.
+    pub fn embed_with_images(&self, ids: Tensor<1, Int>, images: &[Image]) -> Result<Tensor<2>, InferError> {
+        let placeholder = i64::from(self.config.image_token_id);
+        let at: Vec<i64> = ids
+            .clone()
+            .into_data()
+            .convert::<i64>()
+            .try_to_vec::<i64>()
+            .map_err(backend)?
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| **id == placeholder)
+            .map(|(position, _)| position as i64)
+            .collect();
+        let rows = self.embed_row(ids);
+        if images.is_empty() && at.is_empty() {
+            return Ok(rows);
+        }
+        let tokens = images.iter().map(|image| self.vision.tokens(image)).sum::<Result<usize, _>>()?;
+        if tokens != at.len() {
+            return Err(InferError::InvalidRequest(format!(
+                "inkling: {} placeholders for {} images that take {tokens} image tokens",
+                at.len(),
+                images.len()
+            )));
+        }
+        let [count, hidden] = rows.dims();
+        let image_rows = self.vision.rows(&self.experts, images)?;
+        // Placeholders keep nothing of their own row; the image rows are added
+        // to zeros where they belong.
+        let mut keep = vec![1.0f32; count];
+        for &position in &at {
+            keep[position as usize] = 0.0;
+        }
+        let keep = Tensor::<2>::from_data(TensorData::new(keep, [count, 1]), &self.device);
+        let place = Tensor::<1, Int>::from_data(TensorData::new(at, [tokens]), &self.device);
+        let images = Tensor::<2>::zeros([count, hidden], &self.device).select_assign(0, place, image_rows, IndexingUpdateOp::Add);
+        Ok(rows * keep + images)
     }
 
     /// Read `input` (`[tokens, hidden]`) into `state` and return the final

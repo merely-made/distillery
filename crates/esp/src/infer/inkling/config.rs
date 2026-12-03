@@ -19,6 +19,11 @@ pub struct InklingConfig {
     pub architectures: Vec<String>,
     pub dtype: String,
     pub eos_token_id: u32,
+    /// The id whose positions take image rows. Optional in the file; the
+    /// reference library's default is [`DEFAULT_IMAGE_TOKEN_ID`]. A model whose
+    /// vocabulary is smaller (the tiny fixture) simply has no image prompts.
+    #[serde(default = "default_image_token_id")]
+    pub image_token_id: u32,
     pub text_config: TextConfig,
     pub vision_config: VisionConfig,
     /// The prediction head's config, kept as written until P5 reads it.
@@ -97,6 +102,57 @@ pub struct VisionConfig {
     pub mlp_ratio: f64,
     pub posemb_grid_size: usize,
     pub layer_norm_eps: f64,
+    /// The reference's `rope_parameters`; the base is optional.
+    #[serde(default)]
+    pub rope_parameters: Option<RopeParameters>,
+    /// Optional; only exact GELU is implemented.
+    #[serde(default = "default_hidden_act")]
+    pub hidden_act: String,
+    /// The layer scales' start value in a fresh model. Optional; the weights
+    /// carry the trained scales, so it does not change a forward pass.
+    #[serde(default = "default_layer_scale_init_value")]
+    pub layer_scale_init_value: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RopeParameters {
+    #[serde(default = "default_rope_theta")]
+    pub rope_theta: f64,
+    #[serde(default = "default_rope_type")]
+    pub rope_type: String,
+}
+
+/// The reference library's defaults for what a config may leave out.
+pub const DEFAULT_IMAGE_TOKEN_ID: u32 = 200054;
+const DEFAULT_ROPE_THETA: f64 = 10000.0;
+
+fn default_image_token_id() -> u32 {
+    DEFAULT_IMAGE_TOKEN_ID
+}
+fn default_rope_theta() -> f64 {
+    DEFAULT_ROPE_THETA
+}
+fn default_rope_type() -> String {
+    "axial".into()
+}
+fn default_hidden_act() -> String {
+    "gelu".into()
+}
+fn default_layer_scale_init_value() -> f64 {
+    0.1
+}
+
+impl VisionConfig {
+    /// Pixels on a side of the square one image token covers.
+    pub fn block_size(&self) -> usize {
+        self.native_patch_size * self.adapter_merge_size
+    }
+
+    /// The base of the axial rotary frequencies.
+    pub fn rope_theta(&self) -> f64 {
+        self.rope_parameters.as_ref().map_or(DEFAULT_ROPE_THETA, |rope| rope.rope_theta)
+    }
 }
 
 fn require(holds: bool, field: &str, detail: &str) -> Result<(), InferError> {
@@ -130,6 +186,13 @@ impl InklingConfig {
         require(t.use_gate_bias, "use_gate_bias", "false")?;
         require(!t.loop_config.is_varloop, "loop_config.is_varloop", "variable loop")?;
         require(!v.projector_bias, "vision projector_bias", "true")?;
+        require(v.hidden_act == "gelu", "vision hidden_act", &v.hidden_act)?;
+        if let Some(rope) = &v.rope_parameters {
+            require(rope.rope_type == "axial", "vision rope_type", &rope.rope_type)?;
+        }
+        if !(v.rope_theta().is_finite() && v.rope_theta() > 1.0) {
+            return Err(bad_config("vision rope_theta must be finite and above 1"));
+        }
 
         let block = t.n_layers_per_attn_res_block;
         let l = &t.loop_config;
@@ -166,6 +229,10 @@ impl InklingConfig {
         ];
         if positive.contains(&0) {
             return Err(bad_config("a size is zero"));
+        }
+        // The rotary angles need a head width that is a multiple of four.
+        if v.hidden_size % v.num_attention_heads != 0 || (v.hidden_size / v.num_attention_heads) % 4 != 0 {
+            return Err(bad_config("vision head width must be a multiple of four"));
         }
         if t.num_attention_heads % t.num_key_value_heads != 0
             || t.swa_num_attention_heads % t.swa_num_key_value_heads != 0
@@ -275,5 +342,21 @@ pub(crate) mod tests {
         assert!(edited(|c| c["text_config"]["loop_config"]["core_end"] = 30.into()).contains("loop bounds"));
         assert!(edited(|c| c["text_config"]["local_layer_ids"] = vec![0, 0].into()).contains("local_layer_ids"));
         assert!(edited(|c| c["text_config"]["hidden_size"] = 0.into()).contains("zero"));
+    }
+
+    #[test]
+    fn optional_vision_fields_default_to_the_reference_and_other_values_are_checked() {
+        let config = InklingConfig::from_json_bytes(REAL).unwrap();
+        let v = &config.vision_config;
+        assert_eq!((config.image_token_id, v.rope_theta(), v.hidden_act.as_str()), (200054, 10000.0, "gelu"));
+        assert_eq!((v.layer_scale_init_value, v.block_size()), (0.1, 40));
+        let mut value: serde_json::Value = serde_json::from_slice(REAL).unwrap();
+        value["image_token_id"] = 7.into();
+        value["vision_config"]["rope_parameters"] = serde_json::json!({ "rope_theta": 500.0 });
+        let config = InklingConfig::from_json_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!((config.image_token_id, config.vision_config.rope_theta()), (7, 500.0));
+        assert!(edited(|c| c["vision_config"]["hidden_act"] = "gelu_new".into()).contains("hidden_act"));
+        let default_rope = serde_json::json!({ "rope_type": "default" });
+        assert!(edited(|c| c["vision_config"]["rope_parameters"] = default_rope).contains("rope_type"));
     }
 }
