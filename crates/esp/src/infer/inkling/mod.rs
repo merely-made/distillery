@@ -18,14 +18,18 @@
 pub mod checkpoint;
 pub mod config;
 mod experts;
+mod held;
 mod model;
 mod names;
 mod ops;
 pub mod quant;
+mod stored;
 mod weights;
 
 pub use checkpoint::{Checkpoint, Expert};
 pub use config::{InklingConfig, LoopConfig, TextConfig, VisionConfig};
+pub use experts::ExpertHold;
+pub use held::OrdinaryHold;
 pub use model::{InklingModel, InklingSettings, InklingState};
 pub use names::ExpertFormat;
 

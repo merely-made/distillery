@@ -10,6 +10,7 @@
 
 use burn::tensor::{Device, Tensor, TensorData};
 
+use super::held::{Embedding, OrdinaryHold, Weight, f16_bytes};
 use super::names::TEXT;
 use super::{Checkpoint, bad_weights};
 use crate::infer::InferError;
@@ -24,7 +25,7 @@ pub(super) enum KeyValueConv {
     Fixed(Tensor<2>),
     /// Full-attention layers: `[taps, channels]` by reach, plus a projection
     /// of the layer input, `[hidden, heads * taps]`.
-    Varying { fixed: Tensor<2>, project: Tensor<2> },
+    Varying { fixed: Tensor<2>, project: Weight },
 }
 
 pub(super) struct Attention {
@@ -34,13 +35,13 @@ pub(super) struct Attention {
     pub width: usize,
     /// Backward distances that carry a position bias.
     pub extent: usize,
-    pub query: Tensor<2>,
-    pub key: Tensor<2>,
-    pub value: Tensor<2>,
-    pub output: Tensor<2>,
-    pub gate: Tensor<2>,
-    pub sink: Tensor<2>,
-    pub relative: Tensor<2>,
+    pub query: Weight,
+    pub key: Weight,
+    pub value: Weight,
+    pub output: Weight,
+    pub gate: Weight,
+    pub sink: Weight,
+    pub relative: Weight,
     /// `[1, heads, width]`.
     pub query_scale: Tensor<3>,
     /// `[1, heads, d_rel]`.
@@ -60,10 +61,10 @@ pub(super) enum InputNorms {
 /// How a loop layer admits a message from the previous pass.
 pub(super) struct MessageGate {
     /// `[2 * hidden, rank]`.
-    pub down: Tensor<2>,
+    pub down: Weight,
     /// `[rank, hidden]`.
-    pub forget: Tensor<2>,
-    pub gain: Tensor<2>,
+    pub forget: Weight,
+    pub gain: Weight,
 }
 
 pub(super) struct Layer {
@@ -79,15 +80,15 @@ pub(super) struct Layer {
     pub attention_conv: Tensor<2>,
     pub mlp_conv: Tensor<2>,
     /// `[hidden, experts]`.
-    pub router: Tensor<2>,
+    pub router: Weight,
     pub router_bias: Vec<f32>,
     /// Query, key, value and MLP gates, in a loop layer.
     pub gates: Option<[MessageGate; 4]>,
 }
 
 pub(super) struct Weights {
-    /// `[vocab, hidden]`.
-    pub embed: Tensor<2>,
+    /// `[vocab, hidden]`, bf16 in host memory.
+    pub embed: Embedding,
     pub embed_norm: Tensor<1>,
     pub layers: Vec<Layer>,
     /// `[4, hidden]` per loop layer: query, key, value, MLP.
@@ -95,12 +96,13 @@ pub(super) struct Weights {
     pub output_query: Tensor<2>,
     pub norm: Tensor<1>,
     /// `[hidden, unpadded vocab]`.
-    pub unembed: Tensor<2>,
+    pub unembed: Weight,
 }
 
 struct Reader<'a> {
     checkpoint: &'a mut Checkpoint,
     device: &'a Device,
+    hold: OrdinaryHold,
 }
 
 impl Reader<'_> {
@@ -124,19 +126,58 @@ impl Reader<'_> {
         Ok(Tensor::from_data(TensorData::new(values, [rows, columns]), self.device))
     }
 
+    /// A projection held `[in, out]`.
+    fn weight(&mut self, name: &str) -> Result<Weight, InferError> {
+        let (shape, values) = self.values(name)?;
+        let rows = if shape.len() == 1 { 1 } else { shape[0] };
+        let columns = values.len() / rows.max(1);
+        Weight::new(values, rows, columns, self.hold, self.device)
+    }
+
     fn transposed(&mut self, name: &str) -> Result<Tensor<2>, InferError> {
         Ok(self.matrix(name)?.swap_dims(0, 1))
     }
 }
 
+/// Rows read from the file at a time, to bound host memory.
+const ROW_CHUNK: usize = 16_384;
+
+impl Reader<'_> {
+    /// The output embedding without its padding rows, `[hidden, vocab]`.
+    fn unembed(&mut self, rows: usize, hidden: usize) -> Result<Weight, InferError> {
+        let name = format!("{TEXT}unembed.weight");
+        if self.hold == OrdinaryHold::F32 {
+            let values = self.checkpoint.read_rows_f32(&name, 0, rows)?;
+            return Weight::new(values, rows, hidden, self.hold, self.device);
+        }
+        // Converted a chunk at a time and uploaded once, as half floats.
+        let mut bytes = Vec::with_capacity(rows * hidden * 2);
+        for first in (0..rows).step_by(ROW_CHUNK) {
+            let part = self.checkpoint.read_rows_f32(&name, first, ROW_CHUNK.min(rows - first))?;
+            f16_bytes(&part, &mut bytes)?;
+        }
+        Weight::from_f16_bytes(bytes, rows, hidden, self.device)
+    }
+
+    /// The input embedding, all `rows` of it, kept as stored.
+    fn embedding(&mut self, rows: usize, hidden: usize) -> Result<Embedding, InferError> {
+        let name = format!("{TEXT}embed.weight");
+        let mut values = Vec::with_capacity(rows * hidden);
+        for first in (0..rows).step_by(ROW_CHUNK) {
+            values.extend(self.checkpoint.read_bf16_rows(&name, first, ROW_CHUNK.min(rows - first))?);
+        }
+        Ok(Embedding { rows: values, hidden })
+    }
+}
+
 impl Weights {
-    pub(super) fn read(checkpoint: &mut Checkpoint, device: &Device) -> Result<Self, InferError> {
+    pub(super) fn read(checkpoint: &mut Checkpoint, device: &Device, hold: OrdinaryHold) -> Result<Self, InferError> {
         let config = checkpoint.config().text_config.clone();
         let (hidden, taps) = (config.hidden_size, config.sconv_kernel_size);
         if taps < 2 {
             return Err(bad_weights("sconv_kernel_size below 2"));
         }
-        let mut r = Reader { checkpoint, device };
+        let mut r = Reader { checkpoint, device, hold };
 
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
         for layer in 0..config.num_hidden_layers {
@@ -150,7 +191,7 @@ impl Weights {
                 }
                 Ok(KeyValueConv::Varying {
                     fixed: r.matrix(&format!("{p}attn.{side}_sconv.static_w"))?,
-                    project: r.transposed(&format!("{p}attn.{side}_sconv.weight_proj"))?,
+                    project: r.weight(&format!("{p}attn.{side}_sconv.weight_proj"))?,
                 })
             };
             let attention = Attention {
@@ -161,13 +202,13 @@ impl Weights {
                 extent,
                 key_conv: key_value_conv(&mut r, "k")?,
                 value_conv: key_value_conv(&mut r, "v")?,
-                query: r.transposed(&format!("{p}attn.wq_du.weight"))?,
-                key: r.transposed(&format!("{p}attn.wk_dv.weight"))?,
-                value: r.transposed(&format!("{p}attn.wv_dv.weight"))?,
-                output: r.transposed(&format!("{p}attn.wo_ud.weight"))?,
-                gate: r.transposed(&format!("{p}attn.gate_attn.weight"))?,
-                sink: r.transposed(&format!("{p}attn.attn_sink_proj.weight"))?,
-                relative: r.transposed(&format!("{p}attn.wr_du.weight"))?,
+                query: r.weight(&format!("{p}attn.wq_du.weight"))?,
+                key: r.weight(&format!("{p}attn.wk_dv.weight"))?,
+                value: r.weight(&format!("{p}attn.wv_dv.weight"))?,
+                output: r.weight(&format!("{p}attn.wo_ud.weight"))?,
+                gate: r.weight(&format!("{p}attn.gate_attn.weight"))?,
+                sink: r.weight(&format!("{p}attn.attn_sink_proj.weight"))?,
+                relative: r.weight(&format!("{p}attn.wr_du.weight"))?,
                 query_scale: r.matrix(&format!("{p}attn.q_l2_clip.scale"))?.unsqueeze::<3>(),
                 relative_scale: r.matrix(&format!("{p}attn.rel_l2_clip.scale"))?.unsqueeze::<3>(),
                 relative_profiles: r.matrix(&format!("{p}attn.rel_logits_proj.proj"))?,
@@ -184,9 +225,9 @@ impl Weights {
             let gates = if config.is_loop(layer) {
                 let mut gate = |name: &str| -> Result<MessageGate, InferError> {
                     Ok(MessageGate {
-                        down: r.transposed(&format!("{p}controllers.{name}.down_weight"))?,
-                        forget: r.transposed(&format!("{p}controllers.{name}.forget_weight"))?,
-                        gain: r.transposed(&format!("{p}controllers.{name}.gain_weight"))?,
+                        down: r.weight(&format!("{p}controllers.{name}.down_weight"))?,
+                        forget: r.weight(&format!("{p}controllers.{name}.forget_weight"))?,
+                        gain: r.weight(&format!("{p}controllers.{name}.gain_weight"))?,
                     })
                 };
                 Some([gate("attn")?, gate("k")?, gate("v")?, gate("mlp")?])
@@ -207,7 +248,7 @@ impl Weights {
                 attention,
                 attention_conv: r.transposed(&format!("{p}attn_sconv.weight"))?,
                 mlp_conv: r.transposed(&format!("{p}mlp_sconv.weight"))?,
-                router: r.transposed(&format!("{p}mlp.gate.weight"))?,
+                router: r.weight(&format!("{p}mlp.gate.weight"))?,
                 router_bias,
                 gates,
             });
@@ -227,16 +268,16 @@ impl Weights {
             })
             .collect();
 
-        let unpadded = config.unpadded_vocab_size;
-        let unembed = r.checkpoint.read_rows_f32(&format!("{TEXT}unembed.weight"), 0, unpadded)?;
+        let unembed = r.unembed(config.unpadded_vocab_size, hidden)?;
+        let embed = r.embedding(config.vocab_size, hidden)?;
         Ok(Self {
-            embed: r.matrix("embed.weight")?,
+            embed,
             embed_norm: r.vector("embed_norm.weight")?,
             layers,
             message_queries,
             output_query: r.matrix("attn_res.output_query")?,
             norm: r.vector("norm.weight")?,
-            unembed: Tensor::<2>::from_data(TensorData::new(unembed, [unpadded, hidden]), device).swap_dims(0, 1),
+            unembed,
         })
     }
 }

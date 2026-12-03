@@ -10,12 +10,17 @@
 //!
 //! `ESP_INKLING_DIR=/path/to/Inkling-2-Mini cargo test --release -p esp --features inkling,decoder-flex --test inkling_scores -- --ignored --nocapture`
 //!
-//! `ESP_INKLING_EXPERT_CACHE_GB` sets how many gigabytes of decoded experts
-//! stay in memory (8 by default) beside the 8 GB of other weights.
+//! `ESP_INKLING_EXPERT_CACHE_GB` sets how many gigabytes of experts stay in
+//! memory (8 by default on the CPU, beside the 8 GB of other weights; 3 on
+//! the GPU). `ESP_INKLING_DEVICE=gpu` runs on the discrete GPU with the GPU
+//! settings (feature `decoder-wgpu`): half-float ordinary weights, experts as
+//! stored.
 
 use std::path::PathBuf;
 use std::time::Instant;
 
+#[cfg(feature = "decoder-wgpu")]
+use burn::tensor::DeviceKind;
 use burn::tensor::{Device, Int, Tensor, TensorData};
 use esp::infer::decoder::Body;
 use esp::infer::inkling::{Checkpoint, InklingConfig, InklingModel, InklingSettings};
@@ -66,18 +71,38 @@ fn best(row: &[f32]) -> i64 {
     best as i64
 }
 
+#[cfg(feature = "decoder-wgpu")]
+fn gpu_device() -> Device {
+    Device::wgpu(DeviceKind::DiscreteGpu(0))
+}
+
+#[cfg(not(feature = "decoder-wgpu"))]
+fn gpu_device() -> Device {
+    panic!("ESP_INKLING_DEVICE=gpu needs feature decoder-wgpu")
+}
+
 #[test]
 #[ignore = "needs ESP_INKLING_DIR, 16 GB of memory and several minutes"]
 fn the_published_checkpoint_scores_as_the_reference_scores_it() {
     let directory = PathBuf::from(std::env::var_os("ESP_INKLING_DIR").expect("ESP_INKLING_DIR must be set"));
     let reference: Reference = serde_json::from_slice(include_bytes!("inkling2_mini_scores.json")).unwrap();
-    let gigabytes: usize =
-        std::env::var("ESP_INKLING_EXPERT_CACHE_GB").map_or(8, |value| value.parse().expect("a whole number"));
+    let gpu = match std::env::var("ESP_INKLING_DEVICE").as_deref() {
+        Ok("gpu") => true,
+        Ok("cpu") | Err(_) => false,
+        Ok(other) => panic!("ESP_INKLING_DEVICE is cpu or gpu, not {other}"),
+    };
+    let gigabytes: usize = std::env::var("ESP_INKLING_EXPERT_CACHE_GB")
+        .map_or(if gpu { 3 } else { 8 }, |value| value.parse().expect("a whole number"));
     let config = InklingConfig::from_json_bytes(&std::fs::read(directory.join("config.json")).unwrap()).unwrap();
     let checkpoint = Checkpoint::open(&directory, &config).unwrap();
-    let device = Device::flex();
+    let device = if gpu { gpu_device() } else { Device::flex() };
     let started = Instant::now();
-    let settings = InklingSettings { expert_cache_bytes: gigabytes << 30 };
+    let settings = if gpu {
+        InklingSettings::gpu(gigabytes << 30)
+    } else {
+        InklingSettings { expert_cache_bytes: gigabytes << 30, ..InklingSettings::default() }
+    };
+    println!("device {}, {gigabytes} GiB of experts, {settings:?}", if gpu { "gpu" } else { "cpu" });
     let model = InklingModel::load(checkpoint, &settings, &device).unwrap();
     println!("loaded in {:.0} s", started.elapsed().as_secs_f64());
 

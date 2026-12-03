@@ -143,6 +143,20 @@ D18 answers fork 1, put on 2026-12-02 with F16's measurements.
 
   Links: refines D6 · summary On the GPU the experts are Burn's packed NVFP4 and MXFP8 tensors built from the checkpoint's own codes and scales; no second layout is kept.
 
+D19 and D20 were put on 2026-12-02 with F17's measurements.
+
+- **D19. Ordinary weights cast at use (Mark, 2026-12-02):** "Cast at use
+  (Recommended)", over a setting between the two routes and over half
+  floats throughout.
+
+  Links: summary On the GPU Inkling's non-expert weights are held as half floats and widened to f32 for each multiply; activations stay f32.
+
+- **D20. Input table on the host, output table on the GPU (Mark,
+  2026-12-02):** "Input on host, output on GPU (Recommended)", over a
+  setting per table, over both on the GPU and over both on the host.
+
+  Links: summary Inkling's input embedding is looked up in host memory and its output embedding sits on the GPU.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -211,7 +225,7 @@ its sink, gate, clips and convolutions; the residual attention blocks; the
 The same body on wgpu within 8 GB of VRAM, wired to `InferenceProvider`.
 - Done when: the P2 parity checks pass on the GPU, peak VRAM is recorded, a
   durable request replays, and the decision driver can select the provider.
-- Needs: P2, D18.
+- Needs: P2, D18, D19, D20.
 
 ### P4. Vision input
 The 23-layer vision encoder and projector, and an image input path in esp.
@@ -679,6 +693,28 @@ The model run through Distillery's mesh host across two devices.
   - Not measured: whether Burn computes in F16 or widens inside the
     kernel, peak VRAM of the whole body, tokens per second with real
     routing, and how often a token meets an expert that is not held.
+- **F18 (2026-12-02).** The body on the laptop GPU under D18 to D20:
+  `InklingSettings { expert_cache_bytes, ordinary, experts }`, where
+  `InklingSettings::gpu(bytes)` holds ordinary weights as half floats cast
+  at use and experts as stored, and the default stays f32 and decoded. The
+  input table is bf16 in host memory on both devices. The expert cache is
+  budgeted in the bytes each expert really holds and evicts before it
+  builds.
+  - The published checkpoint, `tests/inkling_scores.rs` with
+    `ESP_INKLING_DEVICE=gpu` and 3 GiB of experts: the scores are at most
+    3.4e-5 from the reference on the four prompts and every greedy token is
+    the same, inside the CPU tolerance of 1e-3.
+  - Peak VRAM 7718 MiB of 8188, sampled every 2 s over the run, with about
+    1.5 GB in use by other programs before it started.
+  - Load 14 s. Prompts of 5, 37, 23 and 24 tokens take 76, 99, 67 and
+    86 s. A token takes 6.4 to 7.9 s, about half the CPU's 13 to 15 s.
+  - The small model on the GPU with these settings: 1.8e-5 from the
+    reference, the twelve greedy tokens the same. Its experts are stored as
+    bf16, so it does not run the stored expert path; only the published
+    checkpoint does.
+  - Not measured: where a token's 7 s go. One layer application of held
+    experts is about 3 ms (F17), which is 0.15 s over 48, so the rest is
+    expert builds on misses, the cast at each use, or per-operation cost.
 
 ## Progress
 
@@ -697,3 +733,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-02:** P0 done for the text decoder (F11); fork 3 opened for the prediction head's reference.
 - **2026-12-02:** D13 and D14 recorded; fork 1 restated with a Q8Block32 candidate and moved to P3; fork 2 closed (F10).
 - **2026-12-02:** F9 extended with the Q8Block32 run and a correction: Q8Block32 does run on the laptop GPU.
+- **2026-12-02:** the body runs on the laptop GPU inside 8 GB and matches the reference on the published checkpoint (F17, F18; D19, D20). A token takes about 7 s, not yet explained.

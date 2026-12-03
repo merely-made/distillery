@@ -17,7 +17,8 @@ use std::collections::BTreeMap;
 use burn::tensor::activation::{sigmoid, softmax};
 use burn::tensor::{Bool, Device, IndexingUpdateOp, Int, Tensor, TensorData};
 
-use super::experts::Experts;
+use super::experts::{ExpertHold, Experts};
+use super::held::{OrdinaryHold, Weight};
 use super::ops::{self, l2_clip, mix, norm, pick, rms, softcap};
 use super::weights::{Attention, InputNorms, KeyValueConv, Layer, MessageGate, Weights};
 use super::{Checkpoint, InklingConfig};
@@ -27,15 +28,29 @@ use crate::infer::decoder::body::Body;
 /// What a caller chooses about how the model is held.
 #[derive(Clone, Debug)]
 pub struct InklingSettings {
-    /// Bytes of decoded experts kept in memory at once. An expert that is not
-    /// held is read from the checkpoint and decoded when a token is routed to
+    /// Bytes of experts kept in memory at once, counted as each is held
+    /// (decoded f32, NVFP4 or MXFP8 as the layer and `experts` say). An expert
+    /// that is not held is read from the checkpoint when a token is routed to
     /// it.
     pub expert_cache_bytes: usize,
+    /// How the weights other than experts and the input embedding are held.
+    pub ordinary: OrdinaryHold,
+    /// How the routed experts are held.
+    pub experts: ExpertHold,
 }
 
+impl InklingSettings {
+    /// The settings for a GPU: half-float ordinary weights widened at use,
+    /// experts as stored, `expert_cache_bytes` of them held.
+    pub fn gpu(expert_cache_bytes: usize) -> Self {
+        Self { expert_cache_bytes, ordinary: OrdinaryHold::Half, experts: ExpertHold::AsStored }
+    }
+}
+
+/// The CPU values: f32 throughout, experts decoded, 4 GiB of them held.
 impl Default for InklingSettings {
     fn default() -> Self {
-        Self { expert_cache_bytes: 4 << 30 }
+        Self { expert_cache_bytes: 4 << 30, ordinary: OrdinaryHold::F32, experts: ExpertHold::Decoded }
     }
 }
 
@@ -106,6 +121,9 @@ struct Step {
     reach: [Option<Reach>; 2],
 }
 
+/// Vocabulary columns widened to f32 at once in [`InklingModel::scores`].
+const UNEMBED_SLICE: usize = 32_768;
+
 fn backend(error: impl std::fmt::Debug) -> InferError {
     InferError::Backend(format!("inkling: {error:?}"))
 }
@@ -114,10 +132,10 @@ impl InklingModel {
     /// Read every weight but the experts into memory on `device`.
     pub fn load(mut checkpoint: Checkpoint, settings: &InklingSettings, device: &Device) -> Result<Self, InferError> {
         let config = checkpoint.config().clone();
-        let weights = Weights::read(&mut checkpoint, device)?;
+        let weights = Weights::read(&mut checkpoint, device, settings.ordinary)?;
         Ok(Self {
             eos: [config.eos_token_id],
-            experts: Experts::new(checkpoint, settings.expert_cache_bytes, device.clone()),
+            experts: Experts::new(checkpoint, settings.expert_cache_bytes, settings.experts, device.clone()),
             config,
             device: device.clone(),
             weights,
@@ -136,9 +154,19 @@ impl InklingModel {
         }
     }
 
-    /// Token ids as input vectors, `[tokens, hidden]`.
+    /// Token ids as input vectors, `[tokens, hidden]`. The rows come from the
+    /// embedding in host memory.
+    ///
+    /// # Panics
+    /// On an id outside the vocabulary.
     pub fn embed_row(&self, ids: Tensor<1, Int>) -> Tensor<2> {
-        let rows = self.weights.embed.clone().select(0, ids);
+        let ids = ids.into_data().convert::<i64>().try_to_vec::<i64>().expect("token ids read back");
+        let hidden = self.config.text_config.hidden_size;
+        let mut rows = Vec::with_capacity(ids.len() * hidden);
+        for id in &ids {
+            rows.extend(self.weights.embed.row(*id).unwrap_or_else(|| panic!("inkling: token {id} is outside the vocabulary")));
+        }
+        let rows = Tensor::from_data(TensorData::new(rows, [ids.len(), hidden]), &self.device);
         norm(rows, &self.weights.embed_norm, self.config.text_config.rms_norm_eps)
     }
 
@@ -216,7 +244,14 @@ impl InklingModel {
 
     /// Scores over the vocabulary for final hidden states, `[tokens, vocab]`.
     pub fn scores(&self, hidden: Tensor<2>) -> Tensor<2> {
-        softcap(hidden.matmul(self.weights.unembed.clone()), self.config.text_config.final_logit_softcapping)
+        // Widened a slice of the vocabulary at a time, so the f32 copy stays small.
+        let unembed: &Weight = &self.weights.unembed;
+        let width = unembed.width();
+        let parts = (0..width)
+            .step_by(UNEMBED_SLICE)
+            .map(|from| hidden.clone().matmul(unembed.columns(from, (from + UNEMBED_SLICE).min(width))))
+            .collect();
+        softcap(Tensor::cat(parts, 1), self.config.text_config.final_logit_softcapping)
     }
 
     fn layer(
@@ -286,15 +321,15 @@ impl InklingModel {
         let log_scale = step.log_scale.clone();
         let positioned = |x: Tensor<3>| if a.sliding { x } else { x * log_scale.clone() };
 
-        let query = query_input.clone().matmul(a.query.clone()).reshape([tokens, heads, width]);
+        let query = query_input.clone().matmul(a.query.get()).reshape([tokens, heads, width]);
         let query = positioned(l2_clip(query * a.query_scale.clone(), text.qk_l2_clip_threshold)).swap_dims(0, 1);
-        let project = |input: Tensor<2>, weight: &Tensor<2>, conv: &KeyValueConv, tail: &mut Option<Tensor<2>>| {
-            let projected = input.clone().matmul(weight.clone());
+        let project = |input: Tensor<2>, weight: &Weight, conv: &KeyValueConv, tail: &mut Option<Tensor<2>>| {
+            let projected = input.clone().matmul(weight.get());
             let projected = match conv {
                 KeyValueConv::Fixed(taps) => ops::conv(projected, taps, tail),
                 KeyValueConv::Varying { fixed, project } => {
                     let [taps, _] = fixed.dims();
-                    let varying = input.matmul(project.clone()).reshape([tokens, kv_heads, taps]);
+                    let varying = input.matmul(project.get()).reshape([tokens, kv_heads, taps]);
                     ops::varying_conv(projected, fixed, varying, tail)
                 }
             };
@@ -329,7 +364,7 @@ impl InklingModel {
             .matmul(per_query_head(keys.clone()).swap_dims(1, 2))
             .mul_scalar((width as f64).powf(-0.5));
         // Each token mixes the trained bias-by-distance profiles per head.
-        let relative = query_input.clone().matmul(a.relative.clone()).reshape([tokens, heads, text.d_rel]);
+        let relative = query_input.clone().matmul(a.relative.get()).reshape([tokens, heads, text.d_rel]);
         let relative = positioned(l2_clip(relative * a.relative_scale.clone(), text.rel_l2_clip_threshold));
         let bias = relative
             .reshape([tokens * heads, text.d_rel])
@@ -340,13 +375,13 @@ impl InklingModel {
             .mask_fill(reach.unbiased.clone().expand(shape), 0.0);
         let scores = (scores + bias).mask_fill(reach.hidden.clone().expand(shape), f32::NEG_INFINITY);
         // The sink is one more place to look, holding nothing.
-        let sink = query_input.clone().matmul(a.sink.clone()).swap_dims(0, 1).reshape([heads, tokens, 1]);
+        let sink = query_input.clone().matmul(a.sink.get()).swap_dims(0, 1).reshape([heads, tokens, 1]);
         let weights = softmax(Tensor::cat(vec![scores, sink], 2), 2).slice([0..heads, 0..tokens, 0..seen]);
         let mixed = weights
             .matmul(per_query_head(values.clone()))
             .swap_dims(0, 1)
             .reshape([tokens, heads * width]);
-        let out = (mixed * sigmoid(query_input.matmul(a.gate.clone()))).matmul(a.output.clone());
+        let out = (mixed * sigmoid(query_input.matmul(a.gate.get()))).matmul(a.output.get());
 
         let keep = window.map_or(seen, |window| seen.min(window - 1));
         if keep > 0 {
@@ -362,7 +397,7 @@ impl InklingModel {
         let w = &self.weights.layers[layer];
         let [tokens, hidden] = x.dims();
         let (experts, chosen, intermediate) = (text.n_routed_experts, text.num_experts_per_tok, text.intermediate_size);
-        let scores = sigmoid(x.clone().matmul(w.router.clone())).into_data().try_to_vec::<f32>().map_err(backend)?;
+        let scores = sigmoid(x.clone().matmul(w.router.get())).into_data().try_to_vec::<f32>().map_err(backend)?;
         // Per expert: the tokens routed to it and each one's weight.
         let mut routed: BTreeMap<usize, (Vec<i64>, Vec<f32>)> = BTreeMap::new();
         for token in 0..tokens {
@@ -395,9 +430,9 @@ impl InklingModel {
 /// `(1 - forget) * x + gain * message`, both gates read from the pair.
 fn admit(gate: &MessageGate, x: Tensor<2>, message: Tensor<2>, epsilon: f64) -> Tensor<2> {
     let pair = Tensor::cat(vec![rms(x.clone(), epsilon), rms(message.clone(), epsilon)], 1);
-    let inner = pair.matmul(gate.down.clone());
-    let forget = inner.clone().matmul(gate.forget.clone()).tanh();
-    let gain = inner.matmul(gate.gain.clone()).tanh();
+    let inner = pair.matmul(gate.down.get());
+    let forget = inner.clone().matmul(gate.forget.get()).tanh();
+    let gain = inner.matmul(gate.gain.get()).tanh();
     (forget.neg().add_scalar(1.0)) * x + gain * message
 }
 

@@ -226,6 +226,20 @@ impl Checkpoint {
         finite(name, floats(dtype, &raw)?)
     }
 
+    /// Rows `first..first + count` of a bf16 matrix, as stored.
+    pub fn read_bf16_rows(&mut self, name: &str, first: usize, count: usize) -> Result<Vec<half::bf16>, InferError> {
+        let info = self.info(name)?;
+        let ([_, columns], Dtype::BF16) = (&info.shape[..], info.dtype) else {
+            return Err(bad_weights(format!("{name} is not a bf16 matrix")));
+        };
+        let raw = self.read(name, first, count, columns * 2)?;
+        let rows: Vec<half::bf16> = raw.as_chunks::<2>().0.iter().map(|b| half::bf16::from_le_bytes(*b)).collect();
+        if rows.iter().any(|v| !v.is_finite()) {
+            return Err(bad_weights(format!("non-finite value in {name}")));
+        }
+        Ok(rows)
+    }
+
     /// One expert of one layer, decoded.
     pub fn expert(&mut self, layer: usize, expert: usize) -> Result<Expert, InferError> {
         let t = &self.config.text_config;

@@ -34,6 +34,15 @@ fn device() -> Device {
     }
 }
 
+/// The settings that go with the device: the GPU's (half-float ordinary
+/// weights, experts as stored where the file stores them so) or the CPU's.
+fn settings(cache_bytes: usize) -> InklingSettings {
+    match std::env::var("ESP_INKLING_DEVICE").as_deref() {
+        Ok("gpu") => InklingSettings::gpu(cache_bytes),
+        _ => InklingSettings { expert_cache_bytes: cache_bytes, ..InklingSettings::default() },
+    }
+}
+
 struct Reference {
     prompt: Vec<i64>,
     continuation: Vec<i64>,
@@ -95,7 +104,7 @@ fn best(row: &[f32]) -> i64 {
 
 #[test]
 fn a_whole_prompt_scores_as_the_reference_scores_it() {
-    let (reference, model) = (reference(), model(&InklingSettings::default()));
+    let (reference, model) = (reference(), model(&settings(InklingSettings::default().expert_cache_bytes)));
     let mut state = model.new_state();
     let hidden = model.read_row(model.embed_row(ids(&reference.prompt)), &mut state).unwrap();
     let difference = apart(&rows(model.scores(hidden)), &reference.prompt_scores);
@@ -109,7 +118,7 @@ fn a_whole_prompt_scores_as_the_reference_scores_it() {
 /// is exercised.
 #[test]
 fn a_cached_greedy_continuation_matches_token_for_token() {
-    let (reference, model) = (reference(), model(&InklingSettings { expert_cache_bytes: 0 }));
+    let (reference, model) = (reference(), model(&settings(0)));
     let mut state = model.new_state();
     let mut ours = Vec::new();
     let mut at = 0;

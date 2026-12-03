@@ -317,6 +317,16 @@ title = "Experts on the GPU as stored (Mark, 2026-12-02)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "On the GPU the experts are Burn's packed NVFP4 and MXFP8 tensors built from the checkpoint's own codes and scales; no second layout is kept."
 
+[decisions."inkling-body D19"]
+title = "Ordinary weights cast at use (Mark, 2026-12-02)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "On the GPU Inkling's non-expert weights are held as half floats and widened to f32 for each multiply; activations stay f32."
+
+[decisions."inkling-body D20"]
+title = "Input table on the host, output table on the GPU (Mark, 2026-12-02)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "Inkling's input embedding is looked up in host memory and its output embedding sits on the GPU."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
