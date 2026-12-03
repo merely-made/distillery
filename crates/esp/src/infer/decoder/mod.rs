@@ -40,6 +40,7 @@ pub mod loader;
 pub mod lora;
 pub mod model;
 pub mod moe;
+mod prompt_images;
 pub mod provider;
 pub mod sample;
 pub mod stage;
@@ -55,7 +56,7 @@ pub mod train_autodiff;
 pub mod train_autodiff_settings;
 
 pub use attention::{DecoderAttention, LayerKvCache, LlamaRotaryEncoding};
-pub use body::Body;
+pub use body::{Body, ImageSlot};
 pub use config::DecoderConfig;
 pub use generate::{
     AsyncGenerationOutcome, TokenPicker, generate_ids, generate_ids_with, generate_ids_with_async,

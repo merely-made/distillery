@@ -73,6 +73,7 @@ impl InferenceProvider for StubInferenceProvider {
         request: &GenerationRequest,
         on_token: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
     ) -> Result<String, InferError> {
+        request.refuse_images("stub provider")?;
         if request.output_grammar.is_some() {
             return Err(InferError::Unsupported {
                 feature: "output_grammar".into(),

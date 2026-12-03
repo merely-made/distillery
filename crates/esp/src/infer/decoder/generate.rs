@@ -16,6 +16,7 @@ use std::ops::ControlFlow;
 use burn::tensor::{Int, Tensor};
 
 use super::body::Body;
+use crate::infer::image::Image;
 #[cfg(test)]
 use super::model::DecoderModel;
 use super::sample::Sampler;
@@ -128,7 +129,7 @@ pub fn generate_ids_with<M: Body>(
     picker: &mut TokenPicker,
     on_token: &mut dyn FnMut(u32) -> ControlFlow<()>,
 ) -> Vec<u32> {
-    try_generate_ids_with(model, prompt_ids, max_new, eos, picker, on_token)
+    try_generate_ids_with(model, prompt_ids, max_new, eos, &[], picker, on_token)
         .expect("resident decoder generation")
 }
 
@@ -138,6 +139,7 @@ pub fn try_generate_ids_with<M: Body>(
     prompt_ids: &[u32],
     max_new: usize,
     eos: &[u32],
+    images: &[Image],
     picker: &mut TokenPicker,
     on_token: &mut dyn FnMut(u32) -> ControlFlow<()>,
 ) -> Result<Vec<u32>, crate::infer::InferError> {
@@ -150,7 +152,7 @@ pub fn try_generate_ids_with<M: Body>(
         burn::tensor::TensorData::new(prompt, [1, prompt_ids.len()]),
         &device,
     );
-    let mut logits = model.read(input, &mut cache)?;
+    let mut logits = model.read_prompt(input, images, &mut cache)?;
 
     let mut out = Vec::new();
     for position in 0..max_new {
@@ -218,6 +220,21 @@ pub async fn generate_ids_with_async_controlled<M: Body>(
     should_cancel: &mut dyn FnMut() -> bool,
     on_token: &mut dyn FnMut(u32) -> ControlFlow<()>,
 ) -> Result<AsyncGenerationOutcome, String> {
+    generate_ids_with_async_images(model, prompt_ids, max_new, eos, &[], picker, should_cancel, on_token).await
+}
+
+/// [`generate_ids_with_async_controlled`] for a prompt with images.
+#[allow(clippy::too_many_arguments)]
+pub async fn generate_ids_with_async_images<M: Body>(
+    model: &M,
+    prompt_ids: &[u32],
+    max_new: usize,
+    eos: &[u32],
+    images: &[Image],
+    picker: &mut TokenPicker,
+    should_cancel: &mut dyn FnMut() -> bool,
+    on_token: &mut dyn FnMut(u32) -> ControlFlow<()>,
+) -> Result<AsyncGenerationOutcome, String> {
     if prompt_ids.is_empty() {
         return Err("prompt must not be empty".to_string());
     }
@@ -230,7 +247,7 @@ pub async fn generate_ids_with_async_controlled<M: Body>(
         &device,
     );
     let mut logits = model
-        .read(input, &mut cache)
+        .read_prompt(input, images, &mut cache)
         .map_err(|error| error.to_string())?;
 
     let mut out = Vec::new();

@@ -4,49 +4,20 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! An image as raw pixels, and the reference's preprocessing of it (inkling-body
-//! D24, F22). esp names no image decoder: the caller hands over a width, a
-//! height and 8-bit RGB or RGBA bytes, rows top to bottom.
+//! The reference's preprocessing of an image (inkling-body D24, F22). The image
+//! type is `crate::infer::image`, re-exported here.
 //!
 //! The image is never resized. It is padded on the right and below to a whole
 //! number of blocks (`patch_size * merge_size` pixels a side), each block is
 //! one image token, and the blocks come out in raster order.
 
-use crate::infer::InferError;
+pub use crate::infer::image::{Image, PixelFormat};
 
 /// The reference's checkerboard under a transparent image: squares of this
 /// many pixels, alternately [`LIGHT`] and [`DARK`].
 const SQUARE: usize = 8;
 const LIGHT: u32 = 204;
 const DARK: u32 = 153;
-
-/// What the bytes of an [`Image`] hold per pixel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PixelFormat {
-    /// Red, green, blue.
-    Rgb,
-    /// Red, green, blue, alpha; the image is laid over a checkerboard.
-    Rgba,
-}
-
-impl PixelFormat {
-    fn channels(self) -> usize {
-        match self {
-            Self::Rgb => 3,
-            Self::Rgba => 4,
-        }
-    }
-}
-
-/// Raw pixels: `width * height` pixels in rows from the top, each `format`'s
-/// bytes in order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Image {
-    width: usize,
-    height: usize,
-    format: PixelFormat,
-    bytes: Vec<u8>,
-}
 
 /// An image cut into blocks.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,38 +31,9 @@ pub struct Blocks {
 }
 
 impl Image {
-    /// # Errors
-    /// When a side is zero or `bytes` is not `width * height * channels` long.
-    pub fn new(width: usize, height: usize, format: PixelFormat, bytes: Vec<u8>) -> Result<Self, InferError> {
-        let expected = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(format.channels()));
-        if width == 0 || height == 0 || expected != Some(bytes.len()) {
-            return Err(InferError::InvalidRequest(format!(
-                "inkling: a {width} by {height} {format:?} image takes {expected:?} bytes, not {}",
-                bytes.len()
-            )));
-        }
-        Ok(Self { width, height, format, bytes })
-    }
-
-    pub fn width(&self) -> usize {
-        self.width
-    }
-
-    pub fn height(&self) -> usize {
-        self.height
-    }
-
-    pub fn format(&self) -> PixelFormat {
-        self.format
-    }
-
-    pub fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
-
     /// Blocks down and across for blocks of `block` pixels.
     pub fn grid(&self, block: usize) -> (usize, usize) {
-        (self.height.div_ceil(block), self.width.div_ceil(block))
+        (self.height().div_ceil(block), self.width().div_ceil(block))
     }
 
     /// Image tokens this image takes.
@@ -103,9 +45,10 @@ impl Image {
     /// The red, green and blue of the pixel at `(y, x)`, an alpha image laid
     /// over the checkerboard in integer arithmetic as the reference does.
     fn rgb(&self, y: usize, x: usize) -> [u32; 3] {
-        let at = (y * self.width + x) * self.format.channels();
-        let pixel = &self.bytes[at..at + self.format.channels()];
-        match self.format {
+        let channels = self.format().channels();
+        let at = (y * self.width() + x) * channels;
+        let pixel = &self.bytes()[at..at + channels];
+        match self.format() {
             PixelFormat::Rgb => [pixel[0].into(), pixel[1].into(), pixel[2].into()],
             PixelFormat::Rgba => {
                 let background = if (y / SQUARE + x / SQUARE).is_multiple_of(2) { LIGHT } else { DARK };
@@ -127,7 +70,7 @@ impl Image {
             for block_column in 0..columns {
                 for y in block_row * block..(block_row + 1) * block {
                     for x in block_column * block..(block_column + 1) * block {
-                        if y < self.height && x < self.width {
+                        if y < self.height() && x < self.width() {
                             values.extend(self.rgb(y, x).map(|v| scale(v as f32)));
                         } else {
                             values.extend([padding; 3]);
@@ -171,9 +114,8 @@ mod tests {
         // the next square shows the dark one.
         let mut bytes = vec![10, 20, 30, 255, 99, 99, 99, 0];
         bytes.extend([0; 8 * 4 - 8]);
-        let mut wide = Image::new(9, 1, PixelFormat::Rgba, vec![0; 9 * 4]).unwrap();
-        wide.bytes[..8].copy_from_slice(&bytes[..8]);
-        wide.bytes[8 * 4..].copy_from_slice(&[7, 7, 7, 0]);
+        bytes.extend([7, 7, 7, 0]);
+        let wide = Image::new(9, 1, PixelFormat::Rgba, bytes).unwrap();
         assert_eq!(wide.rgb(0, 0), [10, 20, 30]);
         assert_eq!(wide.rgb(0, 1), [204; 3]);
         assert_eq!(wide.rgb(0, 8), [153; 3]);

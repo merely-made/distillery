@@ -15,6 +15,7 @@
 //! `prompt` is already rendered. This module knows nothing of who asks or of
 //! what a decision authorizes.
 
+use esp::infer::Image;
 use esp::infer::provider::GenerationCheckpoint;
 use esp::infer::schema::{grammar_from_schema, validate_against_schema};
 use esp::infer::{GenerationRequest, InferError, InferenceProvider};
@@ -37,6 +38,7 @@ fn request(
     prompt: &str,
     operations: &Value,
     max_tokens: usize,
+    images: &[Image],
 ) -> Result<GenerationRequest, InferError> {
     Ok(GenerationRequest {
         prompt: prompt.into(),
@@ -47,6 +49,7 @@ fn request(
         top_p: None,
         seed: None,
         stop: Vec::new(),
+        images: images.to_vec(),
     })
 }
 
@@ -100,7 +103,25 @@ pub fn decide_until(
     max_tokens: usize,
     stop: &dyn Fn() -> bool,
 ) -> Result<ModelDecision, InferError> {
-    let request = request(prompt, operations, max_tokens)?;
+    decide_until_with_images(provider, prompt, &[], operations, max_tokens, stop)
+}
+
+/// [`decide_until`] for a prompt that places `images`, one placeholder each in
+/// order. The decision's record keeps each image's size and hash, never its
+/// pixels.
+///
+/// # Errors
+/// As [`decide_until`], and when the provider cannot take images or the
+/// prompt's placeholders and the images differ in number.
+pub fn decide_until_with_images(
+    provider: &dyn InferenceProvider,
+    prompt: &str,
+    images: &[Image],
+    operations: &Value,
+    max_tokens: usize,
+    stop: &dyn Fn() -> bool,
+) -> Result<ModelDecision, InferError> {
+    let request = request(prompt, operations, max_tokens, images)?;
     let mut stopped = false;
     let checkpoint =
         provider.generate_checkpointed(&request, None, &mut |_| Ok(()), &mut || {
@@ -194,6 +215,21 @@ pub fn replay(
     operations: &Value,
     recorded: &GenerationCheckpoint,
 ) -> Result<ModelDecision, InferError> {
+    replay_with_images(provider, operations, recorded, &[])
+}
+
+/// [`replay`] of a decision made with images. `images` must be the recorded
+/// ones, pixels included: the record keeps only each image's size and hash,
+/// and a different, missing or extra image is refused.
+///
+/// # Errors
+/// As [`replay`], and when `images` differ from the recorded ones.
+pub fn replay_with_images(
+    provider: &dyn InferenceProvider,
+    operations: &Value,
+    recorded: &GenerationCheckpoint,
+    images: &[Image],
+) -> Result<ModelDecision, InferError> {
     if recorded.session != provider.session_identity() {
         return Err(InferError::InvalidRequest(
             "checkpoint belongs to a different exact session".into(),
@@ -208,6 +244,7 @@ pub fn replay(
         &recorded.request.prompt,
         operations,
         recorded.request.max_tokens,
+        images,
     )?;
     let checkpoint =
         provider.generate_checkpointed(&request, Some(recorded), &mut |_| Ok(()), &mut || false)?;
@@ -341,6 +378,32 @@ mod tests {
         assert!(original.replay(&operations(), &altered).is_err());
         altered.session = None;
         assert!(original.replay(&operations(), &altered).is_err());
+    }
+
+    #[test]
+    fn images_become_parts_in_the_turn_and_ride_in_the_request() {
+        use esp::infer::{Image, PixelFormat};
+        let source = "{% for p in messages[1].content %}{{ p.type }};{% endfor %}";
+        let config = serde_json::to_vec(&json!({"chat_template": source})).unwrap();
+        let prompt = chat_prompt(&config, "system".into(), "ask".into(), json!({})).unwrap();
+        assert_eq!(prompt.render_with_images("c", 2).unwrap(), "image;image;text;");
+        let decider = ModelDecider::bind(
+            Typist::new(),
+            eidetic::ManifestId::of_blob(b"base"),
+            eidetic::ManifestId::of_blob(b"tokenizer"),
+            prompt,
+        )
+        .unwrap();
+        let image = Image::new(2, 1, PixelFormat::Rgb, vec![1, 2, 3, 4, 5, 6]).unwrap();
+        let decision = decider
+            .decide_until_with_images("c", std::slice::from_ref(&image), &operations(), 32, &|| false)
+            .unwrap();
+        assert_eq!(decision.checkpoint.request.images, vec![image.clone()]);
+        assert!(decision.checkpoint.request.prompt.starts_with("image;"));
+        let replayed = decider
+            .replay_with_images(&operations(), &decision.checkpoint, std::slice::from_ref(&image))
+            .unwrap();
+        assert_eq!(replayed, decision);
     }
 
     #[test]

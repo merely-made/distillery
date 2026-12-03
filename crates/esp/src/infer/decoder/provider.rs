@@ -25,10 +25,12 @@ use tokenizers::Tokenizer;
 
 use super::body::Body;
 use super::config::DecoderConfig;
-use super::generate::{TokenPicker, generate_ids_with_async_controlled, try_generate_ids_with};
+use super::generate::{TokenPicker, generate_ids_with_async_images, try_generate_ids_with};
 use super::loader::load_decoder_from_bytes;
+use super::prompt_images::expand;
 use super::model::DecoderModel;
 use super::sample::{Sampler, SplitMix64};
+use crate::infer::image::Image;
 use crate::infer::provider::{GenerationRequest, InferError, InferenceProvider, ModelCapability};
 use burn::tensor::{Device, Int, Tensor, TensorData};
 
@@ -449,6 +451,15 @@ impl<M: Body> DecoderProvider<M> {
     /// prompt. This decoder-specific diagnostic supports numerical adapter and
     /// backend receipts without widening the portable provider trait.
     pub fn next_token_logits(&self, rendered_prompt: &str) -> Result<Vec<f32>, InferError> {
+        self.next_token_logits_with_images(rendered_prompt, &[])
+    }
+
+    /// [`Self::next_token_logits`] for a prompt that places `images`.
+    pub fn next_token_logits_with_images(
+        &self,
+        rendered_prompt: &str,
+        images: &[Image],
+    ) -> Result<Vec<f32>, InferError> {
         if rendered_prompt.is_empty() {
             return Err(InferError::InvalidRequest("empty prompt".to_string()));
         }
@@ -456,7 +467,10 @@ impl<M: Body> DecoderProvider<M> {
             .tokenizer
             .encode(rendered_prompt, self.add_special_tokens)
             .map_err(|error| InferError::InvalidRequest(format!("tokenize: {error}")))?;
-        let prompt_ids = encoding.get_ids();
+        if images.iter().any(|image| !image.has_pixels()) {
+            return Err(InferError::InvalidRequest("an image holds no pixels".into()));
+        }
+        let prompt_ids = expand(&self.model, encoding.get_ids().to_vec(), images)?;
         if prompt_ids.len() > self.capability.context_window {
             return Err(InferError::PromptTooLong {
                 length: prompt_ids.len(),
@@ -464,11 +478,12 @@ impl<M: Body> DecoderProvider<M> {
             });
         }
         let input: Vec<i32> = prompt_ids.iter().map(|&token| token as i32).collect();
-        let logits = self.model.read(
+        let logits = self.model.read_prompt(
             Tensor::<2, Int>::from_data(
                 TensorData::new(input, [1, prompt_ids.len()]),
                 &self.model.device(),
             ),
+            images,
             &mut self.model.new_state(),
         )?;
         let [_, sequence, vocabulary] = logits.dims();
@@ -520,7 +535,8 @@ impl<M: Body> DecoderProvider<M> {
             .tokenizer
             .encode(request.prompt.as_str(), self.add_special_tokens)
             .map_err(|e| InferError::InvalidRequest(format!("tokenize: {e}")))?;
-        let prompt_ids = encoding.get_ids().to_vec();
+        request.require_pixels()?;
+        let prompt_ids = expand(&self.model, encoding.get_ids().to_vec(), &request.images)?;
         let window = self.capability.context_window;
         if prompt_ids.len() >= window {
             return Err(InferError::PromptTooLong {
@@ -568,6 +584,7 @@ impl<M: Body> DecoderProvider<M> {
             &prompt_ids,
             max_new,
             &self.eos_token_ids,
+            &request.images,
             &mut picker,
             &mut |token| observer.observe(token),
         )?;
@@ -609,11 +626,12 @@ impl<M: Body> DecoderProvider<M> {
         }
         let (prompt_ids, max_new, mut picker) = self.prepare_generation(request)?;
         let mut observer = StreamObserver::new(self, request, on_fragment, on_generated_token);
-        let outcome = generate_ids_with_async_controlled(
+        let outcome = generate_ids_with_async_images(
             &self.model,
             &prompt_ids,
             max_new,
             &self.eos_token_ids,
+            &request.images,
             &mut picker,
             should_cancel,
             &mut |token| observer.observe(token),
@@ -646,9 +664,12 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
                 "checkpoint request differs from supplied request".into(),
             ));
         }
-        let mut request = zeroize::Zeroizing::new(
-            resume.map_or_else(|| request.clone(), |cp| cp.request.clone()),
-        );
+        // A resumed record's images hold no pixels: the caller's, which just
+        // matched the record, run.
+        let mut request = zeroize::Zeroizing::new(resume.map_or_else(
+            || request.clone(),
+            |cp| GenerationRequest { images: request.images.clone(), ..cp.request.clone() },
+        ));
         if request.temperature > 0.0 && request.seed.is_none() {
             request.seed = Some(SplitMix64::from_entropy().1);
         }
@@ -656,7 +677,10 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
         let mut cp = resume.cloned().unwrap_or_else(|| GenerationCheckpoint {
             placements: Vec::new(),
             session: None,
-            request: (*request).clone(),
+            request: GenerationRequest {
+                images: request.images.iter().map(Image::record).collect(),
+                ..(*request).clone()
+            },
             prompt_ids: prompt_ids.clone(),
             token_ids: Vec::new(),
             draws: 0,
@@ -746,7 +770,7 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
             ),
             &device,
         );
-        let mut logits = self.model.read(input, &mut cache)?;
+        let mut logits = self.model.read_prompt(input, &request.images, &mut cache)?;
         let mut score_recovery_used = false;
         while cp.token_ids.len() < max_new {
             // No draw is spent on a paused, cancelled or stopped device.
@@ -802,7 +826,7 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
                         );
                         let fresh = self
                             .model
-                            .read(input, &mut cache)?
+                            .read_prompt(input, &request.images, &mut cache)?
                             .into_data()
                             .try_to_vec::<f32>()
                             .map_err(|error| {

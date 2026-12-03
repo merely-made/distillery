@@ -26,7 +26,7 @@ use super::weights::{Attention, InputNorms, KeyValueConv, Layer, MessageGate, We
 use super::vision_hold::Vision;
 use super::{Checkpoint, InklingConfig, InklingSettings};
 use crate::infer::InferError;
-use crate::infer::decoder::body::Body;
+use crate::infer::decoder::body::{Body, ImageSlot};
 
 pub struct InklingModel {
     config: InklingConfig,
@@ -179,6 +179,9 @@ impl InklingModel {
     /// # Panics
     /// On an id outside the vocabulary.
     pub fn embed_with_images(&self, ids: Tensor<1, Int>, images: &[Image]) -> Result<Tensor<2>, InferError> {
+        if images.iter().any(|image| !image.has_pixels()) {
+            return Err(InferError::InvalidRequest("inkling: an image holds no pixels".into()));
+        }
         let placeholder = i64::from(self.config.image_token_id);
         let at: Vec<i64> = ids
             .clone()
@@ -521,6 +524,18 @@ impl Body for InklingModel {
     fn embed(&self, ids: Tensor<2, Int>) -> Tensor<3> {
         let [rows, tokens] = ids.dims();
         self.embed_row(ids.reshape([rows * tokens])).reshape([rows, tokens, self.config.text_config.hidden_size])
+    }
+    fn image_slot(&self, image: &Image) -> Result<ImageSlot, InferError> {
+        Ok(ImageSlot { placeholder: self.config.image_token_id, tokens: self.vision.tokens(image)? })
+    }
+    fn read_prompt(&self, ids: Tensor<2, Int>, images: &[Image], state: &mut InklingState) -> Result<Tensor<3>, InferError> {
+        let [rows, tokens] = ids.dims();
+        if rows != 1 {
+            return Err(InferError::InvalidRequest("inkling: one row at a time".into()));
+        }
+        let hidden = self.config.text_config.hidden_size;
+        let input = self.embed_with_images(ids.reshape([tokens]), images)?;
+        self.read_embedded(input.reshape([1, tokens, hidden]), state)
     }
     fn read_embedded(&self, input: Tensor<3>, state: &mut InklingState) -> Result<Tensor<3>, InferError> {
         let [rows, tokens, hidden] = input.dims();

@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::image::Image;
+
 /// What a loaded model/runtime pair can do: the matching surface a caller uses
 /// to pick a provider, and a status surface a UI can show.
 ///
@@ -114,6 +116,12 @@ pub struct GenerationRequest {
     pub seed: Option<u64>,
     /// Generation stops before emitting any of these sequences.
     pub stop: Vec<String>,
+    /// Images the prompt places, in the order of its image placeholders. A
+    /// record keeps each as size, format and hash, never pixels; a request read
+    /// from one must have its pixels supplied ([`Self::supply_images`]) before
+    /// it runs. Providers that cannot take images refuse a request with any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Image>,
 }
 
 impl GenerationRequest {
@@ -131,6 +139,60 @@ impl GenerationRequest {
         }
         self.stop.clear();
         self.seed.zeroize();
+        for image in &mut self.images {
+            image.clear_pixels();
+        }
+        self.images.clear();
+    }
+
+    /// Give a request read from a record the pixels of its images.
+    ///
+    /// # Errors
+    /// When `supplied` is not the same images in the same order: a different
+    /// count, size, format or hash, or an image without pixels. The request is
+    /// unchanged then.
+    pub fn supply_images(&mut self, supplied: &[Image]) -> Result<(), InferError> {
+        if supplied.len() != self.images.len() || supplied.iter().any(|image| !image.has_pixels()) {
+            return Err(InferError::InvalidRequest(format!(
+                "the request records {} images and {} with pixels were supplied",
+                self.images.len(),
+                supplied.iter().filter(|image| image.has_pixels()).count()
+            )));
+        }
+        if let Some(at) = self.images.iter().zip(supplied).position(|(own, given)| own != given) {
+            return Err(InferError::InvalidRequest(format!(
+                "supplied image {at} differs from the recorded one in size, format or hash"
+            )));
+        }
+        self.images = supplied.to_vec();
+        Ok(())
+    }
+
+    /// Refuse a request whose images lack pixels (read from a record).
+    ///
+    /// # Errors
+    /// When any image holds no pixels.
+    pub fn require_pixels(&self) -> Result<(), InferError> {
+        if self.images.iter().any(|image| !image.has_pixels()) {
+            return Err(InferError::InvalidRequest(
+                "the request's images hold no pixels (read from a record); supply them with supply_images".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Refuse images, for a provider that cannot take them.
+    ///
+    /// # Errors
+    /// [`InferError::Unsupported`] when the request has any image.
+    pub fn refuse_images(&self, provider: &str) -> Result<(), InferError> {
+        if self.images.is_empty() {
+            return Ok(());
+        }
+        Err(InferError::Unsupported {
+            feature: "images".into(),
+            detail: format!("{provider} cannot take images"),
+        })
     }
 }
 
@@ -151,6 +213,7 @@ impl Default for GenerationRequest {
             top_p: None,
             seed: None,
             stop: Vec::new(),
+            images: Vec::new(),
         }
     }
 }

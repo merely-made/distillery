@@ -271,6 +271,22 @@ no hash crate, and five places in the decoder provider read prompt ids.
 
   Links: summary a chat message's content is either a string or a list of text and image parts, an image part carries no pixels and only marks the image's place, and the pixels ride in the request in the same order.
 
+D36 and D37 were put on 2026-12-03 when the provider's image path came
+back built (F25).
+
+- **D36. Two Body methods for images (Mark, 2026-12-03):** "Keep the two
+  (Recommended)", refining D34's one. The other options were one method
+  with the body repeating placeholders, and one method plus a second
+  trait.
+
+  Links: refines D34; summary the Body trait has two defaulted methods for images, one giving an image's placeholder id and token count and one reading a prompt's ids with its images, and the provider does the repeating.
+
+- **D37. The journal's resume takes images (Mark, 2026-12-03):** "Add it
+  now (Recommended)". The other options were leaving a journal resume of
+  an image run refused, and a pixel store beside the journal.
+
+  Links: summary distillery's inference lane resumes a journaled run that has images when the caller supplies images matching the recorded sizes and hashes.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -346,7 +362,7 @@ The same body on wgpu within 8 GB of VRAM, wired to `InferenceProvider`.
 The 23-layer vision encoder and projector, and an image input path in esp.
 - Done when: image-and-text prompts match the reference's next-token logits
   within the P2 tolerance.
-- Needs: P3, D24 to D35.
+- Needs: P3, D24 to D37.
 
 ### P5. The multi-token-prediction head
 `mtp.safetensors` loaded and used as the reference uses it.
@@ -997,6 +1013,41 @@ The model run through Distillery's mesh host across two devices.
     31 s; 1.9 to 2.4 s a continuation token.
   - P4's done-condition as written is met. The image path through the
     provider (request, record, prompt loops, chat messages) is not built.
+- **F25 (2026-12-03).** The image path through the provider (D25, D30,
+  D32 to D36), rerun here.
+  - `esp::infer::image`: `Image` and `PixelFormat`, feature-free. The
+    hash is blake3 over `esp.image.v1 `, width and height as
+    little-endian u32, a format byte and the pixels, taken when the image
+    is made. It serializes as width, height, format and hash; equality
+    compares those; a deserialized image holds no pixels until
+    `with_pixels` gives bytes that match. Inkling's pad-and-cut stays in
+    `inkling/image.rs`.
+  - `GenerationRequest.images`, skipped when empty so old JSON is
+    unchanged, zeroized with the prompt; `supply_images` fills a request
+    read from a record. `decoder/prompt_images.rs` repeats each
+    placeholder; the checkpoint's `prompt_ids` are the repeated ids and
+    its request holds no pixels.
+  - `Body::image_slot` and `Body::read_prompt`, both refusing by default
+    (D36); the five prompt reads call `read_prompt`. The stub, GPU
+    library, stage and fallback providers refuse images; the session
+    provider forwards them to the provider it wraps.
+  - `ChatMessage.content` is a string or parts (D35). The shipped
+    template with an image part, repeated per D30, gives the reference's
+    ids for F24's three cases (`tests/inkling_chat.rs`).
+  - `tests/inkling_image_provider.rs`, small model, 7 pass: the
+    reference's greedy continuation through the provider; pause and
+    resume at every boundary, greedy and seeded; a resume with a changed,
+    resized, swapped, missing or pixel-less image refused; a checkpoint as
+    JSON under 4 KiB with no pixels.
+  - distillery: `decide_until_with_images`, `replay_with_images`; a
+    journal record with images carries `images/v1`, which old readers
+    refuse; a record with a 320x240 image is under 8 KiB sealed.
+    `tests/decision_inkling.rs` on the GPU: a 107-token prompt, 48 of
+    them one image, decided in 9 tokens and 59 s; replay with the image
+    0.8 s; a changed image, no image and a pixel-less record refused.
+  - Not exercised: the score-recovery recompute with images, the async
+    generate path with images, clippy over the probe fixtures.
+  - Open: the journal's own resume of an image run (D37).
 
 ## Progress
 
@@ -1023,3 +1074,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-03:** the vision encoder matches the reference on the small model (F23).
 - **2026-12-03:** image-and-text prompts on the published checkpoint match the reference on the CPU and the GPU (F24); the provider's image path is still to build.
 - **2026-12-03:** D32 to D35 recorded for the provider's image path.
+- **2026-12-03:** images go through the provider and the decision driver, and a GPU decision about an image replays only with that image (F25; D36, D37).

@@ -194,6 +194,7 @@ impl InferenceProvider for LibraryStages {
         commit: &mut dyn FnMut(&GenerationCheckpoint) -> Result<(), InferError>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<GenerationCheckpoint, InferError> {
+        request.refuse_images("the library stage provider")?;
         let reservation = self.gpu.as_ref().map(|g| g.request());
         let _guard = match reservation.as_ref() {
             Some(request) => Some(request.acquire(stop).ok_or(InferError::Interrupted)?),

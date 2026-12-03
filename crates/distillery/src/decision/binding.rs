@@ -3,7 +3,8 @@
 
 use super::{DecideError, ModelDecision};
 use eidetic::{Hash, ManifestId};
-use esp::infer::chat::{ChatMessage, ChatTemplate};
+use esp::infer::Image;
+use esp::infer::chat::{ChatMessage, ChatTemplate, Part};
 use esp::infer::provider::{GenerationCheckpoint, SessionIdentity};
 use esp::infer::{
     BoundModelSession, GenerationRequest, InferError, InferenceProvider, ModelCapability,
@@ -68,10 +69,25 @@ impl ChatPrompt {
     /// # Errors
     /// Returns the template's render or variable validation failure.
     pub fn render(&self, context: &str) -> Result<String, DecideError> {
-        let messages = [
-            ChatMessage::new("system", self.system.as_str()),
-            ChatMessage::new("user", format!("{context}\n{}", self.ask)),
-        ];
+        self.render_with_images(context, 0)
+    }
+
+    /// [`Self::render`] with `images` image parts ahead of the user's text, so
+    /// the prompt carries one placeholder per image, in order. The pixels ride
+    /// in the generation request.
+    ///
+    /// # Errors
+    /// Returns the template's render or variable validation failure.
+    pub fn render_with_images(&self, context: &str, images: usize) -> Result<String, DecideError> {
+        let text = format!("{context}\n{}", self.ask);
+        let user = if images == 0 {
+            ChatMessage::new("user", text)
+        } else {
+            let mut parts = vec![Part::Image {}; images];
+            parts.push(Part::Text { text });
+            ChatMessage::with_parts("user", parts)
+        };
+        let messages = [ChatMessage::new("system", self.system.as_str()), user];
         Ok(self.template.render(&messages, &self.variables)?)
     }
 }
@@ -194,10 +210,28 @@ impl ModelDecider {
         max_tokens: usize,
         stop: &dyn Fn() -> bool,
     ) -> Result<ModelDecision, DecideError> {
-        let rendered = self.prompt.render(context)?;
-        Ok(super::decide_until(
+        self.decide_until_with_images(context, &[], operations, max_tokens, stop)
+    }
+
+    /// [`Self::decide_until`] about `images`, which the user's turn shows
+    /// ahead of its text. The decision's record keeps each image's size and
+    /// hash, never its pixels.
+    ///
+    /// # Errors
+    /// As [`Self::decide_until`], and when the provider cannot take images.
+    pub fn decide_until_with_images(
+        &self,
+        context: &str,
+        images: &[Image],
+        operations: &Value,
+        max_tokens: usize,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<ModelDecision, DecideError> {
+        let rendered = self.prompt.render_with_images(context, images.len())?;
+        Ok(super::decide_until_with_images(
             self.provider.as_ref(),
             &rendered,
+            images,
             operations,
             max_tokens,
             stop,
@@ -214,5 +248,19 @@ impl ModelDecider {
         recorded: &GenerationCheckpoint,
     ) -> Result<ModelDecision, DecideError> {
         Ok(super::replay(self.provider.as_ref(), operations, recorded)?)
+    }
+
+    /// [`Self::replay`] of a decision made with images. `images` must be the
+    /// recorded ones with their pixels; any other is refused.
+    ///
+    /// # Errors
+    /// As [`Self::replay`], and when `images` differ from the recorded ones.
+    pub fn replay_with_images(
+        &self,
+        operations: &Value,
+        recorded: &GenerationCheckpoint,
+        images: &[Image],
+    ) -> Result<ModelDecision, DecideError> {
+        Ok(super::replay_with_images(self.provider.as_ref(), operations, recorded, images)?)
     }
 }

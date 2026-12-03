@@ -402,6 +402,15 @@ title = "A chat message's content is text or parts (Mark, 2026-12-03)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "a chat message's content is either a string or a list of text and image parts, an image part carries no pixels and only marks the image's place, and the pixels ride in the request in the same order."
 
+[decisions."inkling-body D36"]
+title = "Two Body methods for images (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D37"]
+title = "The journal's resume takes images (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "distillery's inference lane resumes a journaled run that has images when the caller supplies images matching the recorded sizes and hashes."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"

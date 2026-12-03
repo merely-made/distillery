@@ -64,6 +64,7 @@ impl InferenceProvider for StageFallbackProvider {
         commit: &mut dyn FnMut(&GenerationCheckpoint) -> Result<(), InferError>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<GenerationCheckpoint, InferError> {
+        request.refuse_images("the stage fallback provider")?;
         let mut latest = resume.cloned();
         let mut commit_failed = false;
         let mut staged = self

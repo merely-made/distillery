@@ -124,6 +124,7 @@ impl InferenceProvider for GpuLibraryProvider {
         ) -> Result<(), InferError>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<esp::infer::provider::GenerationCheckpoint, InferError> {
+        request.refuse_images("the GPU library provider")?;
         // A paused ask releases its device tensors and exclusive guard. The
         // exact session's host buffers remain ready for the next prefill.
         let reservation = self.access.request();
@@ -188,6 +189,7 @@ impl InferenceProvider for GpuLibraryProvider {
         on_token: &mut dyn FnMut(&str) -> ControlFlow<()>,
         cancelled: &mut dyn FnMut() -> bool,
     ) -> Result<String, InferError> {
+        request.refuse_images("the GPU library provider")?;
         let reservation = self.access.request();
         let Some(_guard) = reservation.acquire(cancelled) else {
             return Ok(String::new());

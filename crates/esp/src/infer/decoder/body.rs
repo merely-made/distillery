@@ -15,6 +15,23 @@
 use burn::tensor::{Device, Int, Tensor};
 
 use crate::infer::InferError;
+use crate::infer::image::Image;
+
+/// Where an image goes in a prompt: its placeholder id, and how many times the
+/// provider repeats it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageSlot {
+    pub placeholder: u32,
+    pub tokens: usize,
+}
+
+/// The refusal of a body that takes no images, as `output_grammar`'s is.
+pub fn no_images() -> InferError {
+    InferError::Unsupported {
+        feature: "images".into(),
+        detail: "this model body cannot take images".into(),
+    }
+}
 
 /// A decoder the generation loop can drive: one row, read left to right.
 pub trait Body: Send + Sync {
@@ -50,6 +67,38 @@ pub trait Body: Send + Sync {
     /// [`Self::read_embedded`] of [`Self::embed`].
     fn read(&self, ids: Tensor<2, Int>, state: &mut Self::State) -> Result<Tensor<3>, InferError> {
         self.read_embedded(self.embed(ids), state)
+    }
+
+    /// How a prompt places `image`: the id of its placeholder and how many
+    /// times the placeholder repeats for it. The provider expands each
+    /// placeholder the prompt names to this count (inkling-body D30). A body
+    /// that cannot take images refuses, which is the default.
+    ///
+    /// # Errors
+    /// [`InferError::Unsupported`] by default; a body's own limits otherwise.
+    fn image_slot(&self, _image: &Image) -> Result<ImageSlot, InferError> {
+        Err(no_images())
+    }
+
+    /// [`Self::read`] of a prompt's ids with its `images` (inkling-body D34).
+    /// `ids` hold each image's placeholder already repeated. The default
+    /// refuses any image and otherwise reads as [`Self::read`]; a body that
+    /// takes images overrides it. Reads of single generated tokens stay on
+    /// [`Self::read`].
+    ///
+    /// # Errors
+    /// [`InferError::Unsupported`] (feature `images`) by default when there is
+    /// an image.
+    fn read_prompt(
+        &self,
+        ids: Tensor<2, Int>,
+        images: &[Image],
+        state: &mut Self::State,
+    ) -> Result<Tensor<3>, InferError> {
+        if !images.is_empty() {
+            return Err(no_images());
+        }
+        self.read(ids, state)
     }
 
     /// Rewind `state` to `position` or the nearest earlier position it can

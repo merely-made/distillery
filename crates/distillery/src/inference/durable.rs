@@ -162,6 +162,11 @@ struct Delta {
     answer_support: Option<eidetic::ManifestId>,
 }
 fn required_semantics(record: &RunRecord) -> Option<&'static str> {
+    // Images are recorded as size and hash; a reader that does not know that
+    // must refuse the entry rather than run or replay it without them.
+    if !record.request.images.is_empty() {
+        return Some("images/v1");
+    }
     if record
         .view
         .recall
@@ -222,6 +227,7 @@ impl Delta {
     fn check_semantics(&self) -> Result<(), String> {
         if self.required_semantics.as_deref().is_some_and(|value| {
             value != "recall/v1"
+                && value != "images/v1"
                 && value != "recall/published-v1"
                 && value != "recall/claim-support-v1"
                 && value != "recall/requested-facts-v1"
@@ -243,6 +249,9 @@ impl Delta {
 }
 
 fn check_answer_contract(record: &RunRecord) -> Result<(), String> {
+    if record.checkpoint.as_ref().is_some_and(|cp| cp.request.images != record.request.images) {
+        return Err("checkpoint images differ from its retained generation request".into());
+    }
     if record
         .checkpoint
         .as_ref()
@@ -1580,6 +1589,60 @@ mod tests {
         unsupported.required_semantics = None;
         unsupported.record = Some(record);
         assert!(unsupported.check_semantics().is_err());
+    }
+    #[test]
+    fn a_record_with_images_keeps_size_and_hash_and_refuses_legacy_readers() {
+        use esp::infer::{Image, PixelFormat};
+        let mut record = paused();
+        let image = Image::new(320, 240, PixelFormat::Rgb, (0..320 * 240 * 3).map(|i| (i % 251) as u8).collect()).unwrap();
+        record.request.images = vec![image.clone()];
+        assert_eq!(required_semantics(&record), Some("images/v1"));
+        let mut delta = Delta {
+            required_semantics: None,
+            parent: None,
+            record: Some(record.clone()),
+            tokens: vec![],
+            text: String::new(),
+            draws: 0,
+            complete: false,
+            state: RunStateV1::Queued,
+            evidence: None,
+            evidence_schema: None,
+            answer_support: None,
+        };
+        assert!(delta.check_semantics().is_err(), "the marker must name the images");
+        delta.required_semantics = Some("images/v1".into());
+        delta.check_semantics().unwrap();
+        // The entry is the record, not the 230 KB of pixels.
+        let encoded = serde_json::to_vec(&delta).unwrap();
+        assert!(encoded.len() < 4096, "{} bytes against a 1 MiB cap", encoded.len());
+        let back: Delta = serde_json::from_slice(&encoded).unwrap();
+        let kept = &back.record.as_ref().unwrap().request.images;
+        assert_eq!(kept, &vec![image]);
+        assert!(!kept[0].has_pixels());
+        // A checkpoint whose images differ from the request's is refused.
+        let mut cut = record.clone();
+        let mut checkpoint = GenerationCheckpoint {
+            placements: Vec::new(),
+            session: None,
+            request: record.request.clone(),
+            prompt_ids: vec![1],
+            token_ids: vec![],
+            draws: 0,
+            text: String::new(),
+            complete: false,
+        };
+        checkpoint.request.images = vec![Image::new(1, 1, PixelFormat::Rgb, vec![0; 3]).unwrap()];
+        cut.checkpoint = Some(checkpoint);
+        assert!(check_answer_contract(&cut).unwrap_err().contains("images differ"));
+        // The journal carries it and reads it back.
+        let journal = journal("a");
+        journal.append(&record).unwrap();
+        let loaded = journal.load().unwrap();
+        assert_eq!(loaded[0].request.images, record.request.images);
+        assert!(!loaded[0].request.images[0].has_pixels());
+        let body = pollster::block_on(journal.operations()).unwrap()[0].body.as_ref().unwrap().to_bytes().len();
+        assert!(body < 8192, "{body} sealed bytes against the 1 MiB cap");
     }
     fn paused() -> RunRecord {
         RunRecord {

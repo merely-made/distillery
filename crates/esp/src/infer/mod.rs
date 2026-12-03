@@ -32,6 +32,7 @@ pub mod chat;
 pub mod decoder;
 #[cfg(feature = "gguf")]
 pub mod gguf;
+pub mod image;
 #[cfg(feature = "inkling")]
 pub mod inkling;
 #[cfg(all(feature = "decoder", feature = "model-session"))]
@@ -49,6 +50,7 @@ pub mod stub;
 
 #[cfg(feature = "actor")]
 pub use actor::{InferCommand, InferUpdate, spawn_inference_actor, spawn_inference_actor_fallible};
+pub use image::{Image, PixelFormat};
 pub use provider::{
     CapabilityQuery, GenerationRequest, InferError, InferenceProvider, ModelCapability,
     OutputGrammar,

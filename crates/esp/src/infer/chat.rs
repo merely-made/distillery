@@ -23,14 +23,51 @@ const FUEL: u64 = 2_000_000;
 #[serde(deny_unknown_fields)]
 pub struct ChatMessage {
     pub role: String,
-    pub content: String,
+    pub content: Content,
+}
+
+/// A message's content: one string, or a list of parts (inkling-body D35). A
+/// string reads and writes as plain JSON text, as it always did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Content {
+    Text(String),
+    Parts(Vec<Part>),
+}
+
+/// One part of a message: text, or the place of an image. An image part
+/// carries no pixels; they ride in the generation request's `images`, in the
+/// order the image parts appear.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Part {
+    Text { text: String },
+    Image {},
+}
+
+impl Content {
+    /// Image parts in this content.
+    pub fn image_count(&self) -> usize {
+        match self {
+            Self::Text(_) => 0,
+            Self::Parts(parts) => parts.iter().filter(|part| matches!(part, Part::Image {})).count(),
+        }
+    }
 }
 
 impl ChatMessage {
     pub fn new(role: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
             role: role.into(),
-            content: content.into(),
+            content: Content::Text(content.into()),
+        }
+    }
+
+    /// A message of text and image parts.
+    pub fn with_parts(role: impl Into<String>, parts: Vec<Part>) -> Self {
+        Self {
+            role: role.into(),
+            content: Content::Parts(parts),
         }
     }
 }
@@ -228,6 +265,33 @@ mod tests {
         assert!(template.render(&own, &json!({})).unwrap().starts_with("<|im_start|>system\nCite.<|im_end|>\n"));
         assert_eq!(template.source_bytes(), CHATML.as_bytes());
         assert_eq!(template.eos(), "<|im_end|>");
+    }
+
+    #[test]
+    fn content_is_a_string_or_a_list_of_parts_and_a_string_is_unchanged() {
+        let plain = ChatMessage::new("user", "hi");
+        assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"role":"user","content":"hi"}"#);
+        let back: ChatMessage = serde_json::from_str(r#"{"role":"user","content":"hi"}"#).unwrap();
+        assert_eq!(back, plain);
+        let mixed = ChatMessage::with_parts("user", vec![Part::Image {}, Part::Text { text: "what?".into() }]);
+        let json = serde_json::to_string(&mixed).unwrap();
+        assert_eq!(json, r#"{"role":"user","content":[{"type":"image"},{"type":"text","text":"what?"}]}"#);
+        assert_eq!(serde_json::from_str::<ChatMessage>(&json).unwrap(), mixed);
+        assert_eq!((plain.content.image_count(), mixed.content.image_count()), (0, 1));
+        // An image part carries no pixels, and an unknown part is refused.
+        assert!(serde_json::from_str::<ChatMessage>(r#"{"role":"user","content":[{"type":"image","data":"x"}]}"#).is_err());
+        assert!(serde_json::from_str::<ChatMessage>(r#"{"role":"user","content":[{"type":"audio"}]}"#).is_err());
+    }
+
+    #[test]
+    fn a_parts_message_reaches_the_template_as_a_list() {
+        let source = "{% for m in messages %}{% if m.content is string %}[{{ m.content }}]{% else %}{% for p in m.content %}{{ p.type }}:{{ p.text if p.text is defined else '' }};{% endfor %}{% endif %}{% endfor %}";
+        let template = ChatTemplate::from_source(source, "", "").unwrap();
+        let messages = [
+            ChatMessage::new("user", "a"),
+            ChatMessage::with_parts("user", vec![Part::Image {}, Part::Text { text: "b".into() }]),
+        ];
+        assert_eq!(template.render(&messages, &json!({})).unwrap(), "[a]image:;text:b;");
     }
 
     #[test]

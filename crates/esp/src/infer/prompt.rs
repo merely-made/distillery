@@ -176,9 +176,12 @@ impl<P: InferenceProvider> InferenceProvider for SessionProvider<P> {
     ) -> Result<super::provider::GenerationCheckpoint, InferError> {
         // Resume with the exact saved request, including seed and stops.
         let prepared = match resume {
-            Some(checkpoint) => self
-                .bound
-                .prepare(checkpoint.request.clone(), &self.template_bytes)?,
+            // The record holds no pixels: the caller's images stand in and
+            // are checked against the record where the provider resumes.
+            Some(checkpoint) => self.bound.prepare(
+                GenerationRequest { images: request.images.clone(), ..checkpoint.request.clone() },
+                &self.template_bytes,
+            )?,
             None => self.prepare(request, &request.context)?,
         };
         self.bound
