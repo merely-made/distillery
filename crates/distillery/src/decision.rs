@@ -136,7 +136,11 @@ impl From<InferError> for DecideError {
 }
 
 mod binding;
-pub use binding::{ChatPrompt, ModelDecider, chat_prompt};
+pub use binding::{ChatPrompt, ModelDecider, chat_prompt, chat_prompt_from_template};
+mod inkling;
+pub use inkling::streamed_blob_id;
+#[cfg(feature = "inference-inkling")]
+pub use inkling::inkling_gpu_decider;
 
 /// Load a decoder from its config, tokenizer and safetensors bytes onto the
 /// first discrete GPU and bind it to `render`. The rendered prompt is taken

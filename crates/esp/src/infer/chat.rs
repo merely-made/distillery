@@ -56,6 +56,37 @@ fn token(value: &serde_json::Value) -> String {
         .to_owned()
 }
 
+/// `source` as minijinja can parse it. transformers adds a statement pair,
+/// `generation` / `endgeneration`, that marks the assistant's text for
+/// training masks and changes no output; minijinja has a fixed statement
+/// list. Each becomes `if true` / `endif` in place, so the tag's whitespace
+/// control is kept (inkling-body D23). The session still binds `source`.
+fn parseable(source: &str) -> std::borrow::Cow<'_, str> {
+    if !source.contains("generation") {
+        return source.into();
+    }
+    let mut out = String::with_capacity(source.len() + 16);
+    let mut rest = source;
+    while let Some(at) = rest.find("{%") {
+        let (before, tag) = rest.split_at(at + 2);
+        out.push_str(before);
+        let lead = tag.len() - tag.trim_start_matches(['-', '+']).trim_start().len();
+        let body = &tag[lead..];
+        let word = body.len() - body.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').len();
+        let closes = body[word..].trim_start().trim_start_matches(['-', '+']).starts_with("%}");
+        let swap = match &body[..word] {
+            "generation" if closes => Some("if true"),
+            "endgeneration" if closes => Some("endif"),
+            _ => None,
+        };
+        out.push_str(&tag[..lead]);
+        out.push_str(swap.unwrap_or(&body[..word]));
+        rest = &body[word..];
+    }
+    out.push_str(rest);
+    out.into()
+}
+
 impl ChatTemplate {
     /// From template source and the special tokens it may reference.
     ///
@@ -72,7 +103,7 @@ impl ChatTemplate {
         };
         template
             .environment()
-            .template_from_str(&template.source)
+            .template_from_str(&parseable(&template.source))
             .map_err(invalid)?;
         Ok(template)
     }
@@ -139,7 +170,7 @@ impl ChatTemplate {
         context.insert("eos_token".into(), self.eos.clone().into());
         let environment = self.environment();
         environment
-            .template_from_str(&self.source)
+            .template_from_str(&parseable(&self.source))
             .and_then(|template| template.render(Value::from(minijinja::value::Serde(&context))))
             .map_err(|error| refuse(error.to_string()))
     }
@@ -148,6 +179,18 @@ impl ChatTemplate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_generation_marker_is_read_past_and_the_source_is_kept() {
+        let source = "{%- for m in messages -%}  {%- generation -%} {{ m.content }} {%+ endgeneration %}|{%- endfor -%}                      {{ 'generation' }}{% set generation = 1 %}";
+        let plain = source.replace("{%- generation -%}", "{%- if true -%}").replace("{%+ endgeneration %}", "{%+ endif %}");
+        assert_eq!(parseable(source), plain);
+        let template = ChatTemplate::from_source(source, "", "").unwrap();
+        assert_eq!(template.source_bytes(), source.as_bytes());
+        let messages = [ChatMessage::new("assistant", "a")];
+        let expected = ChatTemplate::from_source(&plain, "", "").unwrap().render(&messages, &serde_json::Value::Null);
+        assert_eq!(template.render(&messages, &serde_json::Value::Null).unwrap(), expected.unwrap());
+    }
     use serde_json::json;
 
     /// ChatML in the shape of Qwen's template: a default system turn, Python

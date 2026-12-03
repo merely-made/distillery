@@ -337,6 +337,11 @@ title = "Experts written in Burn's bytes, with a host cache (Mark, 2026-12-02)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "esp lays an expert's stored codes and scales straight into Burn's packed byte layout, and built experts are also kept in host memory under their own budget setting so a GPU miss the host holds is only an upload."
 
+[decisions."inkling-body D23"]
+title = "The chat template reader passes the generation marker (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "esp's ChatTemplate, for every model, parses a copy of the source in which the reference library's generation and endgeneration statements become an always-true if, while the session binds the hash of the source as shipped."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"

@@ -40,6 +40,22 @@ pub fn chat_prompt(
     })
 }
 
+/// A prompt renderer over a template the caller already holds, for a model
+/// whose template is not in its tokenizer configuration.
+pub fn chat_prompt_from_template(
+    template: ChatTemplate,
+    system: String,
+    ask: String,
+    variables: Value,
+) -> ChatPrompt {
+    ChatPrompt {
+        template: Arc::new(template),
+        system,
+        ask,
+        variables,
+    }
+}
+
 impl ChatPrompt {
     /// The end-of-turn token used by the selected template.
     pub fn eos(&self) -> &str {

@@ -349,6 +349,14 @@ name = "inkling_expert_layouts"
 required-features = ["inkling", "decoder-flex", "decoder-wgpu"]
 
 [[test]]
+name = "inkling_durable"
+required-features = ["inkling", "decoder-flex"]
+
+[[test]]
+name = "inkling_chat"
+required-features = ["inkling", "decoder-flex", "chat-template"]
+
+[[test]]
 name = "inkling_checkpoint"
 required-features = [
     "inkling",

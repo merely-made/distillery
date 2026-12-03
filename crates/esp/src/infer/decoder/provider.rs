@@ -298,6 +298,13 @@ impl<M: Body> DecoderProvider<M> {
         self
     }
 
+    /// Name how the weights are held, in the capability and so in the session
+    /// identity.
+    pub fn with_quantization(mut self, quantization: impl Into<String>) -> Self {
+        self.capability.quantization = Some(quantization.into());
+        self
+    }
+
     /// An exact template may declare an end-of-turn token absent from the
     /// base config (for example Qwen2's instruct generation defaults). It is
     /// session data, so finish before committing/emitting that control token.

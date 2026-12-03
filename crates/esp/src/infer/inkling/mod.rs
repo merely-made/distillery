@@ -24,6 +24,7 @@ mod names;
 mod ops;
 #[doc(hidden)]
 pub mod probe;
+mod provider;
 pub mod quant;
 mod stored;
 mod weights;
@@ -34,6 +35,9 @@ pub use experts::ExpertHold;
 pub use held::OrdinaryHold;
 pub use model::{InklingModel, InklingSettings, InklingState};
 pub use names::ExpertFormat;
+#[cfg(feature = "chat-template")]
+pub use provider::chat_template;
+pub use provider::open_provider;
 #[doc(hidden)]
 pub use stored::direct_data;
 

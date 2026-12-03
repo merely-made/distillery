@@ -77,6 +77,8 @@ decision = ["dep:esp", "esp/output-schema", "esp/chat-template", "esp/model-sess
 inference = ["dep:esp", "esp/actor", "dep:apparatus-core"]
 inference-embedding = ["inference-model", "esp/persistence", "esp/bert"]
 inference-gpu = ["inference-model", "esp/decoder-wgpu", "dep:tracing"]
+# Inkling 2 Mini as a decision provider on the discrete GPU (inkling-body P3).
+inference-inkling = ["inference-gpu", "esp/inkling", "decision"]
 inference-stages = ["inference-model", "dep:notochord", "tokio/io-util"]
 inference-wire = ["dep:eidetic"]
 inference-model = ["inference-wire","dep:eidetic-search", "inference", "esp/decoder-flex", "esp/model-session", "dep:eidetic", "dep:pollster", "dep:stickleback", "dep:murm-sync", "dep:p2panda-store", "dep:chacha20poly1305", "dep:getrandom", "dep:zeroize"]
@@ -111,6 +113,10 @@ layout-dom-api = { workspace = true }
 [[test]]
 name = "decision_turn"
 required-features = ["decision", "inference-gpu"]
+
+[[test]]
+name = "decision_inkling"
+required-features = ["decision", "inference-inkling"]
 
 [[test]]
 name = "transport_residue"

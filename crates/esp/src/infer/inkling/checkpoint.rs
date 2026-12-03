@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use safetensors::tensor::{Dtype, Metadata, TensorInfo};
 
@@ -73,9 +73,12 @@ fn finite(name: &str, values: Vec<f32>) -> Result<Vec<f32>, InferError> {
 }
 
 impl Checkpoint {
-    /// Open the single weight file `directory`'s index names and check its
-    /// tensors, by name, type and shape, against what `config` implies.
-    pub fn open(directory: &Path, config: &InklingConfig) -> Result<Self, InferError> {
+    /// The path of the single weight file `directory`'s index names.
+    ///
+    /// # Errors
+    /// When the index is unreadable, names no file or several, or names one
+    /// outside the directory.
+    pub fn weights_path(directory: &Path) -> Result<PathBuf, InferError> {
         #[derive(serde::Deserialize)]
         struct Index {
             weight_map: BTreeMap<String, String>,
@@ -90,8 +93,21 @@ impl Checkpoint {
         if name.contains(['/', '\\', ':']) || !name.ends_with(".safetensors") {
             return Err(bad_weights(format!("invalid weight file name {name:?}")));
         }
+        Ok(directory.join(name))
+    }
 
-        let mut file = File::open(directory.join(name)).map_err(bad_weights)?;
+    /// Open the single weight file `directory`'s index names and check its
+    /// tensors, by name, type and shape, against what `config` implies.
+    pub fn open(directory: &Path, config: &InklingConfig) -> Result<Self, InferError> {
+        #[derive(serde::Deserialize)]
+        struct Index {
+            weight_map: BTreeMap<String, String>,
+        }
+        let index = std::fs::read(directory.join(INDEX)).map_err(bad_weights)?;
+        let index: Index = serde_json::from_slice(&index).map_err(bad_weights)?;
+        let path = Self::weights_path(directory)?;
+
+        let mut file = File::open(path).map_err(bad_weights)?;
         let length = file.metadata().map_err(bad_weights)?.len();
         let mut prefix = [0u8; 8];
         file.read_exact(&mut prefix).map_err(bad_weights)?;

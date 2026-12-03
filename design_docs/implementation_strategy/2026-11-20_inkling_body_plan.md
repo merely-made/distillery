@@ -177,6 +177,16 @@ D22 was put on 2026-12-02 with F19's measurements.
 
   Links: summary esp lays an expert's stored codes and scales straight into Burn's packed byte layout, and built experts are also kept in host memory under their own budget setting so a GPU miss the host holds is only an upload.
 
+D23 was put on 2026-12-03 when the checkpoint's chat template would not
+parse (F21).
+
+- **D23. The chat template reader passes the generation marker (Mark,
+  2026-12-03):** "ChatTemplate reads past it (Recommended)". The other
+  options were stripping it in the Inkling loader only, keeping an edited
+  template of our own, and patching minijinja.
+
+  Links: summary esp's ChatTemplate, for every model, parses a copy of the source in which the reference library's generation and endgeneration statements become an always-true if, while the session binds the hash of the source as shipped.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -245,7 +255,8 @@ its sink, gate, clips and convolutions; the residual attention blocks; the
 The same body on wgpu within 8 GB of VRAM, wired to `InferenceProvider`.
 - Done when: the P2 parity checks pass on the GPU, peak VRAM is recorded, a
   durable request replays, and the decision driver can select the provider.
-- Needs: P2, D18, D19, D20, D21.
+- Needs: P2, D18, D19, D20, D21, D23.
+- Done 2026-12-03 (F17, F18, F21).
 
 ### P4. Vision input
 The 23-layer vision encoder and projector, and an image input path in esp.
@@ -776,6 +787,39 @@ The model run through Distillery's mesh host across two devices.
     at most 3.4e-5 apart, every greedy token the same.
   - Left in a token: about 0.7 s of reads and builds on misses and about
     1.3 s of everything else, not split.
+- **F21 (2026-12-03).** The body as a provider, and P3's done-condition.
+  - `inkling::open_provider(directory, settings, device, model_id,
+    placement)` returns `DecoderProvider<InklingModel>` with the
+    tokenizer's eos token and a literal prompt; the capability names how
+    the weights are held. `inkling::chat_template(directory)` reads
+    `chat_template.jinja`.
+  - The template did not parse: line 129 wraps the assistant's text in
+    `{% generation %}`, the reference library's training-mask marker, and
+    minijinja 3.1 has a fixed statement list (D23). `chat::parseable`
+    turns the pair into `if true` / `endif` in a copy, keeping each tag's
+    whitespace control; `source_bytes` is still the shipped file. The
+    shipped template then renders the reference's chat to the same text
+    and the same token ids as case 4 of `inkling2_mini_scores.json`
+    (`tests/inkling_chat.rs`, ignored, no weights read).
+  - Durable generation holds on this body: `tests/inkling_durable.rs`, on
+    the small model, pauses at every boundary of an 8-token run, greedy
+    and seeded, and resumes to the same tokens and text.
+  - Identity (D21): eidetic's `Hash::from_reader` already streams, so
+    `distillery::decision::streamed_blob_id` wraps it with a 16 MiB
+    buffer and gives the id `ManifestId::of_blob` gives the same bytes.
+    The 19.5 GB file hashed in 10.1 s from the OS cache; a cold read was
+    not timed.
+  - `decision::inkling_gpu_decider` (feature `inference-inkling`) binds
+    the provider with that identity. `tests/decision_inkling.rs`
+    (ignored), release, 3 GiB of experts on the GPU: hash and load 23 s;
+    a 60-token prompt and a two-answer schema decided `{"op":"keep"}` in
+    9 tokens and 57 s; replay 0.8 s; a cut record and a narrower schema
+    are refused. The grammar constraint works with this tokenizer.
+  - The template adds its own system turn, "Thinking effort level: 0.9",
+    after the caller's.
+  - Not covered: the constrained path on the small model (its tokenizer
+    is word-level), and the Qwen3 test's repeat-decision and
+    too-few-tokens checks, left out for GPU time.
 
 ## Progress
 
@@ -797,3 +841,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-02:** the body runs on the laptop GPU inside 8 GB and matches the reference on the published checkpoint (F17, F18; D19, D20). A token takes about 7 s, not yet explained.
 - **2026-12-02:** a GPU token profiled: two thirds of it is building experts that are not held (F19). D21 recorded.
 - **2026-12-02:** experts written in Burn's bytes with a host tier (D22, F20): a GPU token is about 2 s.
+- **2026-12-03:** P3 done: the body is a provider with the checkpoint's own chat template, a streamed identity, durable generation and a GPU decision that replays (F21, D23).
