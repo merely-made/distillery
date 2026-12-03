@@ -240,6 +240,37 @@ path.
 
   Links: summary the vision encoder's weights are read when the first request with an image arrives and stay loaded, and a setting can load them at open or drop them after each use.
 
+D32 to D35 were put on 2026-12-03 with the survey of the provider's
+image path: resume compares the saved request to the supplied one field
+for field, distillery's journal refuses a record over 1 MiB, esp names
+no hash crate, and five places in the decoder provider read prompt ids.
+
+- **D32. One images field, saved as size and hash (Mark, 2026-12-03):**
+  "One field; saved as size and hash (Recommended)". The other options
+  were pixels as a separate argument to the generate calls, and two
+  request types.
+
+  Links: summary GenerationRequest has one images list, a request written to a record writes each image as its width, height, format and hash and never its pixels, equality compares those four, and a request read from a record cannot run until matching images are supplied.
+
+- **D33. esp hashes images with blake3 (Mark, 2026-12-03):** "esp, with
+  blake3 always on (Recommended)". The other options were eidetic's hash
+  behind esp's persistence feature, and a hash supplied by the caller.
+
+  Links: summary esp names the blake3 crate directly and hashes an image's width, height, format and pixels when the image is made, in every build.
+
+- **D34. One Body method for a prompt with images (Mark, 2026-12-03):**
+  "One new Body method, refusing by default (Recommended)". The other
+  options were changing the existing read method, and a hook on the
+  provider.
+
+  Links: summary the Body trait gains one method that reads a prompt's ids together with its images, its default refuses any image, and the decoder provider's prompt-reading places call it.
+
+- **D35. A chat message's content is text or parts (Mark, 2026-12-03):**
+  "Content is text or a list of parts (Recommended)". The other options
+  were content as free JSON, and callers writing the image turn by hand.
+
+  Links: summary a chat message's content is either a string or a list of text and image parts, an image part carries no pixels and only marks the image's place, and the pixels ride in the request in the same order.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -315,7 +346,7 @@ The same body on wgpu within 8 GB of VRAM, wired to `InferenceProvider`.
 The 23-layer vision encoder and projector, and an image input path in esp.
 - Done when: image-and-text prompts match the reference's next-token logits
   within the P2 tolerance.
-- Needs: P3, D24 to D31.
+- Needs: P3, D24 to D35.
 
 ### P5. The multi-token-prediction head
 `mtp.safetensors` loaded and used as the reference uses it.
@@ -991,3 +1022,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-03:** P4 assessed (F22); D24 to D31 recorded.
 - **2026-12-03:** the vision encoder matches the reference on the small model (F23).
 - **2026-12-03:** image-and-text prompts on the published checkpoint match the reference on the CPU and the GPU (F24); the provider's image path is still to build.
+- **2026-12-03:** D32 to D35 recorded for the provider's image path.

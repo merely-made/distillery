@@ -382,6 +382,26 @@ title = "The encoder loads on the first image and is kept, by a setting (Mark, 2
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "the vision encoder's weights are read when the first request with an image arrives and stay loaded, and a setting can load them at open or drop them after each use."
 
+[decisions."inkling-body D32"]
+title = "One images field, saved as size and hash (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "GenerationRequest has one images list, a request written to a record writes each image as its width, height, format and hash and never its pixels, equality compares those four, and a request read from a record cannot run until matching images are supplied."
+
+[decisions."inkling-body D33"]
+title = "esp hashes images with blake3 (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "esp names the blake3 crate directly and hashes an image's width, height, format and pixels when the image is made, in every build."
+
+[decisions."inkling-body D34"]
+title = "One Body method for a prompt with images (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the Body trait gains one method that reads a prompt's ids together with its images, its default refuses any image, and the decoder provider's prompt-reading places call it."
+
+[decisions."inkling-body D35"]
+title = "A chat message's content is text or parts (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a chat message's content is either a string or a list of text and image parts, an image part carries no pixels and only marks the image's place, and the pixels ride in the request in the same order."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
