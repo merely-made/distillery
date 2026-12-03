@@ -939,6 +939,33 @@ The model run through Distillery's mesh host across two devices.
   - `inkling_durable`'s commit-failure test failed once for the lane
     under four concurrent test binaries, message not captured; it passed
     in every later run, here included. Unexplained.
+- **F24 (2026-12-03).** The published checkpoint with images, against
+  the reference. `reference_inkling_image_scores.py` runs F15's method
+  (f32, CPU, experts paged) with the reference's own processor and chat
+  template on three prompts whose images are drawn by integer formulas
+  and stored in `inkling2_mini_image_scores.json` (300 KB): RGB 160x120
+  (12 image tokens, 36 in all); RGBA 95x70 with partial alpha, padded (6,
+  32); RGB 80x80 and 120x40 in one prompt (4 and 3, 35).
+  `tests/inkling_image_scores.rs` (ignored) compares every prompt
+  position and an 8-token greedy continuation at F15's 1e-3.
+  - CPU (lane's run): scores at most 2.1e-4, 4.6e-5 and 5.0e-5 apart,
+    continuations at most 4.3e-5, every greedy token the same.
+  - GPU, 3 GiB of experts, encoder on the CPU (rerun here, 133 s): 2.0e-4,
+    3.1e-5 and 4.3e-5; continuations at most 5.2e-5; every token the
+    same. VRAM peak 7712 of 8188 MiB (lane's sample).
+  - The 12-token case is about five times further from the reference
+    than F15's worst text prompt (3.8e-5) and five times inside the
+    tolerance. Which stage adds it was not found.
+  - The reference's routing margins are thinner than F15's 2.8e-6: 7.0e-7,
+    1.5e-6 and 1.2e-7. The two-image case's is about one f32 step of a
+    router score, so its agreement has nothing to spare; the script takes
+    a variant number that redraws the pictures. Choice margins are 0.73
+    or more.
+  - Times on the GPU run: encoder 2.4 s for the first image (weights
+    load included), 0.7 to 0.9 s after; prompts of 32 to 36 tokens 18 to
+    31 s; 1.9 to 2.4 s a continuation token.
+  - P4's done-condition as written is met. The image path through the
+    provider (request, record, prompt loops, chat messages) is not built.
 
 ## Progress
 
@@ -963,3 +990,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-03:** P3 done: the body is a provider with the checkpoint's own chat template, a streamed identity, durable generation and a GPU decision that replays (F21, D23).
 - **2026-12-03:** P4 assessed (F22); D24 to D31 recorded.
 - **2026-12-03:** the vision encoder matches the reference on the small model (F23).
+- **2026-12-03:** image-and-text prompts on the published checkpoint match the reference on the CPU and the GPU (F24); the provider's image path is still to build.
