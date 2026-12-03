@@ -342,6 +342,46 @@ title = "The chat template reader passes the generation marker (Mark, 2026-12-03
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "esp's ChatTemplate, for every model, parses a copy of the source in which the reference library's generation and endgeneration statements become an always-true if, while the session binds the hash of the source as shipped."
 
+[decisions."inkling-body D24"]
+title = "esp takes raw pixels (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "esp's image type is a width, a height and 8-bit RGB or RGBA bytes, the caller decodes image files, and esp names no image decoder."
+
+[decisions."inkling-body D25"]
+title = "Pixels in the request, a hash in the record (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a generation request carries its images' pixels, the durable record keeps each image's size and a hash of its pixels, and a resume or replay is refused unless the caller supplies images that match."
+
+[decisions."inkling-body D26"]
+title = "Where the vision encoder runs is a setting (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "InklingSettings chooses whether the vision encoder is off, on the CPU or on the body's device, and the laptop GPU profile runs it on the CPU and moves its output rows to the GPU."
+
+[decisions."inkling-body D27"]
+title = "An image-size limit that refuses (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a setting caps the image tokens one image may take, an image over it is refused with the limit named, and esp never resizes an image."
+
+[decisions."inkling-body D28"]
+title = "The reference's own image processor is run (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "torchvision is installed into the local reference environment so the parity scripts run the reference's image processor itself."
+
+[decisions."inkling-body D29"]
+title = "The placeholder id is an optional config field (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "esp's config reader takes the image placeholder id and the vision encoder's position base, activation and layer-scale start as optional fields that default to the reference library's values."
+
+[decisions."inkling-body D30"]
+title = "The provider repeats the placeholder (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a prompt carries one image placeholder per image in order, the provider repeats each to its image's token count, and a prompt whose placeholders and images differ in number is refused."
+
+[decisions."inkling-body D31"]
+title = "The encoder loads on the first image and is kept, by a setting (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the vision encoder's weights are read when the first request with an image arrives and stay loaded, and a setting can load them at open or drop them after each use."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"

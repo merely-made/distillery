@@ -187,6 +187,59 @@ parse (F21).
 
   Links: summary esp's ChatTemplate, for every model, parses a copy of the source in which the reference library's generation and endgeneration statements become an always-true if, while the session binds the hash of the source as shipped.
 
+D24 to D31 were put on 2026-12-03 with F22's assessment of the vision
+path.
+
+- **D24. esp takes raw pixels (Mark, 2026-12-03):** "esp takes raw pixels
+  (Recommended)". The other options were a decoder behind an esp feature
+  and a separate stack crate that decodes.
+
+  Links: summary esp's image type is a width, a height and 8-bit RGB or RGBA bytes, the caller decodes image files, and esp names no image decoder.
+
+- **D25. Pixels in the request, a hash in the record (Mark, 2026-12-03):**
+  "Pixels in the request, hash in the record (Recommended)". The other
+  options were storing the pixels in every durable record and naming
+  images by hash with the pixels in a caller's store.
+
+  Links: summary a generation request carries its images' pixels, the durable record keeps each image's size and a hash of its pixels, and a resume or replay is refused unless the caller supplies images that match.
+
+- **D26. Where the vision encoder runs is a setting (Mark, 2026-12-03):**
+  "A setting; CPU by default here (Recommended)". The other options were
+  always the CPU, and the GPU with a smaller expert budget.
+
+  Links: summary InklingSettings chooses whether the vision encoder is off, on the CPU or on the body's device, and the laptop GPU profile runs it on the CPU and moves its output rows to the GPU.
+
+- **D27. An image-size limit that refuses (Mark, 2026-12-03):** "A limit
+  setting that refuses (Recommended)". The other options were no limit as
+  in the reference, and a limit with an optional resize.
+
+  Links: summary a setting caps the image tokens one image may take, an image over it is refused with the limit named, and esp never resizes an image.
+
+- **D28. The reference's own image processor is run (Mark, 2026-12-03):**
+  "Install torchvision in the reference env". The other options were
+  copying its arithmetic in the test script, and both.
+
+  Links: summary torchvision is installed into the local reference environment so the parity scripts run the reference's image processor itself.
+
+- **D29. The placeholder id is an optional config field (Mark,
+  2026-12-03):** "Optional config field, reference default
+  (Recommended)". The other options were a tokenizer lookup by name and a
+  constant.
+
+  Links: summary esp's config reader takes the image placeholder id and the vision encoder's position base, activation and layer-scale start as optional fields that default to the reference library's values.
+
+- **D30. The provider repeats the placeholder (Mark, 2026-12-03):** "The
+  provider (Recommended)". The other option was the caller.
+
+  Links: summary a prompt carries one image placeholder per image in order, the provider repeats each to its image's token count, and a prompt whose placeholders and images differ in number is refused.
+
+- **D31. The encoder loads on the first image and is kept, by a setting
+  (Mark, 2026-12-03):** "A setting: loaded on first image, kept
+  (Recommended)". The other options were loading at open and reading per
+  image.
+
+  Links: summary the vision encoder's weights are read when the first request with an image arrives and stay loaded, and a setting can load them at open or drop them after each use.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -262,7 +315,7 @@ The same body on wgpu within 8 GB of VRAM, wired to `InferenceProvider`.
 The 23-layer vision encoder and projector, and an image input path in esp.
 - Done when: image-and-text prompts match the reference's next-token logits
   within the P2 tolerance.
-- Needs: P3.
+- Needs: P3, D24 to D31.
 
 ### P5. The multi-token-prediction head
 `mtp.safetensors` loaded and used as the reference uses it.
@@ -820,6 +873,40 @@ The model run through Distillery's mesh host across two devices.
   - Not covered: the constrained path on the small model (its tokenizer
     is word-level), and the Qwen3 test's repeat-decision and
     too-few-tokens checks, left out for GPU time.
+- **F22 (2026-12-03).** P4 assessed by reading the reference
+  (`transformers/models/inkling2/` and `inkling2_loop/`), the checkpoint
+  header and esp. Spot-checked here: the processor's `_preprocess`, the
+  directory listing, `Body::read_embedded`, `GenerationRequest`.
+  - The reference never resizes. An image is padded right and bottom to
+    a multiple of 40 pixels (pad value -1 on the 0 to 255 scale), scaled
+    as `(v - 127.5) / 127.5`, and cut into 40x40 blocks, one image token
+    each: 320x240 is 48 tokens. RGBA is laid over an 8-pixel checkerboard
+    (204, 153) in integer arithmetic. `temporal_patch_size` is unused.
+  - Encoder: each block is four 20x20 patches through a bias-free linear
+    1200 to 1024; a 32x32 position table sampled bilinearly to the patch
+    grid; a class token; `ln_pre`; 23 pre-norm layers with layer scale,
+    16 heads, axial 2D rotary positions on queries and keys, exact GELU;
+    no final norm. The merger joins 2x2 patches (4096), linear, GELU,
+    linear to 2304, no biases.
+  - The rows replace the embeddings at every position holding id 200054,
+    after `embed_norm`. The text decoder has no image-specific path.
+  - The checkpoint holds 422 vision tensors, all bf16, 607.0 MiB, one
+    contiguous range; `Checkpoint::open` already checks them and no model
+    code reads them. The small fixture already holds a one-layer tower
+    (26 tensors).
+  - esp has no image type. `ChatMessage.content` is a string, and the
+    checkpoint's template wants a list of parts for an image. The five
+    prompt loops read ids only. A recorded prompt would show N
+    placeholders and not pin the pixels (D25).
+  - Not in `config.json`: the placeholder id (200054), rotary base
+    (10000), activation, layer-scale start (D29). No
+    `preprocessor_config.json` is in the local directory; the constants
+    above are the installed library's defaults.
+  - Burn pre.3 has `erf`, layer norm, gather and select on flex and
+    wgpu (read, not run). Unmeasured: flex `erf` against torch, the layer
+    norm's variance convention, image rows' effect on routing margins.
+  - The GPU had 470 MiB free at F18's peak; the tower does not fit there
+    beside the body at 3 GiB of experts (D26).
 
 ## Progress
 
@@ -842,3 +929,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-02:** a GPU token profiled: two thirds of it is building experts that are not held (F19). D21 recorded.
 - **2026-12-02:** experts written in Burn's bytes with a host tier (D22, F20): a GPU token is about 2 s.
 - **2026-12-03:** P3 done: the body is a provider with the checkpoint's own chat template, a streamed identity, durable generation and a GPU decision that replays (F21, D23).
+- **2026-12-03:** P4 assessed (F22); D24 to D31 recorded.
