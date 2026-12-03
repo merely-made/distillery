@@ -166,6 +166,17 @@ D21 was put on 2026-12-02.
 
   Links: summary The Inkling provider's model identity covers every byte of the weights file, read once through a streaming hash at each load.
 
+D22 was put on 2026-12-02 with F19's measurements.
+
+- **D22. Experts written in Burn's bytes, with a host cache (Mark,
+  2026-12-02):** "If threading is only possible with 4… we should
+  consider that. But 2 makes sense to me", where 2 was "Direct bytes plus
+  a host cache" and 4 "Build ahead on other threads". Threading is not
+  tied to 4: worker threads can fill the host cache under 2. Whether they
+  should is left until 2 is measured.
+
+  Links: summary esp lays an expert's stored codes and scales straight into Burn's packed byte layout, and built experts are also kept in host memory under their own budget setting so a GPU miss the host holds is only an upload.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -745,6 +756,26 @@ The model run through Distillery's mesh host across two devices.
     estimated at 0.03 to 0.1 s.
   - A token reads back from the device 50 times: the 48 router scores,
     the ids and the final scores.
+- **F20 (2026-12-02).** D22 built. `stored.rs` copies an expert's codes
+  and scales into Burn's packed bytes (codes, pad to 4 bytes, a scale
+  byte each, pad, then NVFP4's factor) and uses `try_from_bytes_vec`; the
+  file's nibble order and scale bytes are already Burn's.
+  `tests/inkling_direct_bytes.rs` holds esp to Burn's layout: at the real
+  shapes the bytes equal `TensorData::quantized`'s bit for bit, for both
+  formats and both matrices. `InklingSettings` gains
+  `expert_host_cache_bytes`, a second tier of built experts in host
+  memory.
+  - A steady GPU token: 2.04 s with no host tier, against 4.6 s (F19). A
+    file miss is about 8 ms (4 ms read, 4 ms build) against 41 ms.
+  - With a 4 GiB host tier, 2.14 s over the same 20 tokens: 38 of the 85
+    device misses a token were host hits, rising from 24 to 74 across the
+    run as the tier filled. No gain is shown at this length; a longer run
+    was not made. The machine was at full CPU load from other work during
+    both runs.
+  - The published checkpoint with both tiers still matches the reference:
+    at most 3.4e-5 apart, every greedy token the same.
+  - Left in a token: about 0.7 s of reads and builds on misses and about
+    1.3 s of everything else, not split.
 
 ## Progress
 
@@ -765,3 +796,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-02:** F9 extended with the Q8Block32 run and a correction: Q8Block32 does run on the laptop GPU.
 - **2026-12-02:** the body runs on the laptop GPU inside 8 GB and matches the reference on the published checkpoint (F17, F18; D19, D20). A token takes about 7 s, not yet explained.
 - **2026-12-02:** a GPU token profiled: two thirds of it is building experts that are not held (F19). D21 recorded.
+- **2026-12-02:** experts written in Burn's bytes with a host tier (D22, F20): a GPU token is about 2 s.

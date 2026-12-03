@@ -14,7 +14,8 @@
 //! memory (8 by default on the CPU, beside the 8 GB of other weights; 3 on
 //! the GPU). `ESP_INKLING_DEVICE=gpu` runs on the discrete GPU with the GPU
 //! settings (feature `decoder-wgpu`): half-float ordinary weights, experts as
-//! stored.
+//! stored. `ESP_INKLING_HOST_CACHE_GB` sets the host tier of built experts on
+//! the GPU (0 by default, off).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -93,12 +94,14 @@ fn the_published_checkpoint_scores_as_the_reference_scores_it() {
     };
     let gigabytes: usize = std::env::var("ESP_INKLING_EXPERT_CACHE_GB")
         .map_or(if gpu { 3 } else { 8 }, |value| value.parse().expect("a whole number"));
+    let host_gigabytes: usize =
+        std::env::var("ESP_INKLING_HOST_CACHE_GB").map_or(0, |value| value.parse().expect("a whole number"));
     let config = InklingConfig::from_json_bytes(&std::fs::read(directory.join("config.json")).unwrap()).unwrap();
     let checkpoint = Checkpoint::open(&directory, &config).unwrap();
     let device = if gpu { gpu_device() } else { Device::flex() };
     let started = Instant::now();
     let settings = if gpu {
-        InklingSettings::gpu(gigabytes << 30)
+        InklingSettings::gpu(gigabytes << 30, host_gigabytes << 30)
     } else {
         InklingSettings { expert_cache_bytes: gigabytes << 30, ..InklingSettings::default() }
     };

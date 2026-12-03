@@ -34,6 +34,8 @@ pub use experts::ExpertHold;
 pub use held::OrdinaryHold;
 pub use model::{InklingModel, InklingSettings, InklingState};
 pub use names::ExpertFormat;
+#[doc(hidden)]
+pub use stored::direct_data;
 
 use crate::infer::InferError;
 

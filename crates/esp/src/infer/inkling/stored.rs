@@ -4,18 +4,25 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! An expert as the checkpoint stores it, built into Burn's packed NVFP4 or
-//! MXFP8 tensors from the file's own codes and scales. The gate-and-up rows,
-//! stored alternating, are regrouped to every gate row, then every up row.
+//! An expert as the checkpoint stores it, laid straight into Burn's packed
+//! NVFP4 or MXFP8 byte layout (what `QuantizedBytes::new` writes) from the
+//! file's own codes and scales, with no one-byte-per-value detour. The
+//! gate-and-up rows, stored alternating, are regrouped to every gate row, then
+//! every up row. `tests/inkling_direct_bytes.rs` holds the layout to Burn's.
+//!
+//! The layout, for a `[rows, cols]` matrix packed along its rows: the codes
+//! (NVFP4 two to a byte, low nibble first, as the file has them; MXFP8 a byte
+//! each), zero padding to 4 bytes, the block scales one byte each in row-major
+//! order, padding to 4 bytes, then NVFP4's tensor factor as an f32.
 
 use burn::tensor::quantization::{QuantScheme, QuantStore, QuantValue, ScaleDtype};
-use burn::tensor::{Device, Tensor, TensorData};
+use burn::tensor::{DType, Device, Tensor, TensorData};
 
 use super::checkpoint::StoredMatrix;
 use super::experts::ExpertTensors;
 use super::names::ExpertFormat;
 use super::probe::{self, Cat};
-use super::quant::{MXFP8_BLOCK, NVFP4_BLOCK, e4m3};
+use super::quant::{MXFP8_BLOCK, NVFP4_BLOCK};
 use super::{Checkpoint, bad_weights};
 use crate::infer::InferError;
 
@@ -44,63 +51,100 @@ fn mxfp8() -> QuantScheme {
         .per_block([MXFP8_BLOCK as u8], ScaleDtype::UE8M0)
 }
 
-/// Rows stored alternating (gate, up, gate, up, ...) as every gate row, then
-/// every up row. `bytes` holds `rows` rows of `row_bytes` each.
-fn regroup(bytes: &[u8], rows: usize, row_bytes: usize) -> Vec<u8> {
-    let half = rows / 2;
-    let mut out = vec![0u8; bytes.len()];
-    for (row, values) in bytes.chunks_exact(row_bytes).enumerate() {
-        let target = (row % 2) * half + row / 2;
-        out[target * row_bytes..][..row_bytes].copy_from_slice(values);
+/// Append `rows` rows of `row_bytes` from `src`; regrouped, every even row
+/// goes in the first half and every odd row in the second (gate rows, then up
+/// rows, of rows stored alternating).
+fn append(out: &mut Vec<u8>, src: &[u8], row_bytes: usize, regrouped: bool) {
+    if !regrouped {
+        out.extend_from_slice(src);
+        return;
     }
-    out
+    let start = out.len();
+    out.resize(start + src.len(), 0);
+    let half = src.len() / row_bytes / 2;
+    for (row, values) in src.chunks_exact(row_bytes).enumerate() {
+        let target = (row % 2) * half + row / 2;
+        out[start + target * row_bytes..][..row_bytes].copy_from_slice(values);
+    }
 }
 
-fn data_of(s: &StoredMatrix, rows: usize, cols: usize, nvfp: bool, regrouped: bool) -> TensorData {
-    let (code_row, scale_row) = if nvfp { (cols / 2, cols / NVFP4_BLOCK) } else { (cols, cols / MXFP8_BLOCK) };
-    let regroup_span = probe::span(Cat::Regroup);
-    let (codes, scales) = if regrouped {
-        (regroup(&s.codes, rows, code_row), regroup(&s.scales, rows, scale_row))
-    } else {
-        (s.codes.clone(), s.scales.clone())
+fn pad(out: &mut Vec<u8>) {
+    out.resize(out.len().next_multiple_of(align_of::<f32>()), 0);
+}
+
+/// The matrix as Burn's tensor data, `[rows, cols]`, built directly from the
+/// stored codes and scales; `regrouped` regroups gate-and-up rows.
+#[doc(hidden)]
+pub fn direct_data(
+    s: &StoredMatrix,
+    rows: usize,
+    cols: usize,
+    format: ExpertFormat,
+    regrouped: bool,
+) -> Result<TensorData, InferError> {
+    let (scheme, code_row, scale_row) = match format {
+        ExpertFormat::Nvfp4 if cols.is_multiple_of(NVFP4_BLOCK) => (nvfp4(), cols / 2, cols / NVFP4_BLOCK),
+        ExpertFormat::Mxfp8 if cols.is_multiple_of(MXFP8_BLOCK) => (mxfp8(), cols, cols / MXFP8_BLOCK),
+        _ => return Err(bad_weights(format!("{format:?} rows of {cols} are not whole blocks"))),
     };
-    drop(regroup_span);
-    let unpack_span = probe::span(Cat::Unpack);
-    if nvfp {
-        // One code a byte for Burn's constructor; it packs them again.
-        let values: Vec<i8> = codes.iter().flat_map(|b| [(b & 0xF) as i8, (b >> 4) as i8]).collect();
-        let scales: Vec<f32> = scales.iter().map(|&b| e4m3(b)).collect();
-        drop(unpack_span);
-        let _span = probe::span(Cat::Quantize);
-        TensorData::quantized::<i8, _>(values, [rows, cols], nvfp4(), &scales, s.factor)
-    } else {
-        let values: Vec<i8> = codes.iter().map(|&b| b as i8).collect();
-        let power = |b: u8| f32::from_bits(if b == 0 { 1 << 22 } else { u32::from(b) << 23 });
-        let scales: Vec<f32> = scales.iter().map(|&b| power(b)).collect();
-        drop(unpack_span);
-        let _span = probe::span(Cat::Quantize);
-        TensorData::quantized::<i8, _>(values, [rows, cols], mxfp8(), &scales, None)
+    let factor = s.factor.filter(|_| matches!(format, ExpertFormat::Nvfp4));
+    if s.codes.len() != rows * code_row
+        || s.scales.len() != rows * scale_row
+        || (regrouped && !rows.is_multiple_of(2))
+        || factor.is_some() != matches!(format, ExpertFormat::Nvfp4)
+    {
+        return Err(bad_weights(format!("a stored {rows} by {cols} {format:?} matrix is the wrong size")));
+    }
+    let mut out = Vec::with_capacity(s.codes.len() + s.scales.len() + 12);
+    append(&mut out, &s.codes, code_row, regrouped);
+    pad(&mut out);
+    append(&mut out, &s.scales, scale_row, regrouped);
+    pad(&mut out);
+    if let Some(factor) = factor {
+        out.extend_from_slice(&factor.to_ne_bytes());
+    }
+    TensorData::try_from_bytes_vec(out, [rows, cols], DType::QFloat(scheme))
+        .map_err(|error| bad_weights(format!("a stored matrix does not fit Burn's layout: {error}")))
+}
+
+/// One expert as host bytes in Burn's layout, ready to upload.
+pub(super) struct HostExpert {
+    gate_up: TensorData,
+    down: TensorData,
+}
+
+impl HostExpert {
+    /// Bytes held (the two matrices' packed bytes).
+    pub(super) fn bytes(&self) -> usize {
+        self.gate_up.as_bytes().len() + self.down.as_bytes().len()
+    }
+
+    /// The expert on the device. The host bytes are copied (one memcpy of the
+    /// 4.5 or 8.2 MB), so they stay.
+    pub(super) fn upload(&self, device: &Device) -> ExpertTensors {
+        let _span = probe::span(Cat::MissUpload);
+        ExpertTensors { gate_up: to_device(self.gate_up.clone(), device), down: to_device(self.down.clone(), device) }
+    }
+
+    /// The expert on the device, consuming the host bytes (no copy).
+    pub(super) fn into_device(self, device: &Device) -> ExpertTensors {
+        let _span = probe::span(Cat::MissUpload);
+        ExpertTensors { gate_up: to_device(self.gate_up, device), down: to_device(self.down, device) }
     }
 }
 
 /// The matrix on the device as `[in, out]`.
-fn upload(data: TensorData, device: &Device) -> Tensor<2> {
+fn to_device(data: TensorData, device: &Device) -> Tensor<2> {
     let dtype = data.dtype();
     Tensor::<2>::from_data(data, (device, dtype)).transpose()
 }
 
-/// One expert of an NVFP4 or MXFP8 layer on the device, as stored.
-pub(super) fn build(
-    checkpoint: &mut Checkpoint,
-    layer: usize,
-    expert: usize,
-    device: &Device,
-) -> Result<ExpertTensors, InferError> {
+/// One expert of an NVFP4 or MXFP8 layer read from the file, as stored.
+pub(super) fn build(checkpoint: &mut Checkpoint, layer: usize, expert: usize) -> Result<HostExpert, InferError> {
     let text = &checkpoint.config().text_config;
     let (hidden, inter) = (text.hidden_size, text.intermediate_size);
-    let nvfp = match checkpoint.expert_format(layer) {
-        Some(ExpertFormat::Nvfp4) => true,
-        Some(ExpertFormat::Mxfp8) => false,
+    let format = match checkpoint.expert_format(layer) {
+        Some(format @ (ExpertFormat::Nvfp4 | ExpertFormat::Mxfp8)) => format,
         _ => return Err(bad_weights(format!("layer {layer} is not stored as NVFP4 or MXFP8"))),
     };
     let (w13, w2) = {
@@ -110,10 +154,9 @@ pub(super) fn build(
             checkpoint.stored_matrix(layer, expert, "w2_weight")?,
         )
     };
-    let (gate_up, down) = {
-        let _span = probe::span(Cat::MissBuild);
-        (data_of(&w13, 2 * inter, hidden, nvfp, true), data_of(&w2, hidden, inter, nvfp, false))
-    };
-    let _span = probe::span(Cat::MissUpload);
-    Ok(ExpertTensors { gate_up: upload(gate_up, device), down: upload(down, device) })
+    let _span = probe::span(Cat::MissBuild);
+    Ok(HostExpert {
+        gate_up: direct_data(&w13, 2 * inter, hidden, format, true)?,
+        down: direct_data(&w2, hidden, inter, format, false)?,
+    })
 }

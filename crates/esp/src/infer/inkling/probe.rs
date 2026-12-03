@@ -40,15 +40,9 @@ pub enum Cat {
     Lookup,
     /// A miss: the file's bytes read (one per miss).
     MissRead,
-    /// A miss: host conversion to the device's data layout.
+    /// A file miss: the bytes laid into Burn's packed layout (direct build).
     MissBuild,
-    /// Within a build: gate and up rows regrouped.
-    Regroup,
-    /// Within a build: codes unpacked a byte each, block scales decoded.
-    Unpack,
-    /// Within a build: Burn's `TensorData::quantized` (packs them again).
-    Quantize,
-    /// A miss: upload to the device.
+    /// A device miss: upload to the device (from the host tier or a build).
     MissUpload,
     /// Expert multiplies, row gathers and scatter-adds.
     ExpertMul,
@@ -56,10 +50,10 @@ pub enum Cat {
     Scores,
 }
 
-const N: usize = 16;
+const N: usize = 13;
 const NAMES: [&str; N] = [
     "embed", "other", "attention", "widen", "router", "topk", "masks", "lookup", "miss_read", "miss_build",
-    "regroup", "unpack", "quantize", "miss_upload", "expert_mul", "scores",
+    "miss_upload", "expert_mul", "scores",
 ];
 
 struct Totals {
@@ -69,6 +63,7 @@ struct Totals {
     count: [AtomicU64; N],
     hits: AtomicU64,
     misses: AtomicU64,
+    host_hits: AtomicU64,
     widened: AtomicU64,
 }
 
@@ -81,6 +76,7 @@ static TOTALS: Totals = Totals {
     count: [ZERO; N],
     hits: ZERO,
     misses: ZERO,
+    host_hits: ZERO,
     widened: ZERO,
 };
 static DEVICE: Mutex<Option<Device>> = Mutex::new(None);
@@ -110,6 +106,7 @@ pub fn reset() {
     }
     TOTALS.hits.store(0, Relaxed);
     TOTALS.misses.store(0, Relaxed);
+    TOTALS.host_hits.store(0, Relaxed);
     TOTALS.widened.store(0, Relaxed);
 }
 
@@ -123,6 +120,14 @@ pub fn snapshot() -> Vec<(&'static str, u64, f64)> {
 /// Expert uses served from the cache and not, since the last reset.
 pub fn hits_and_misses() -> (u64, u64) {
     (TOTALS.hits.load(Relaxed), TOTALS.misses.load(Relaxed))
+}
+
+/// Expert uses since the last reset as `(device hits, host hits, file
+/// misses)`: a device miss is a host hit or a file miss.
+pub fn tiers() -> (u64, u64, u64) {
+    let (hits, misses) = hits_and_misses();
+    let host = TOTALS.host_hits.load(Relaxed);
+    (hits, host, misses.saturating_sub(host))
 }
 
 /// Values cast from half floats to f32 since the last reset.
@@ -139,6 +144,13 @@ pub(super) fn used(layer: usize, expert: usize, hit: bool) {
     if TOTALS.on.load(Relaxed) {
         TOUCHED.lock().unwrap().insert((layer, expert));
         (if hit { &TOTALS.hits } else { &TOTALS.misses }).fetch_add(1, Relaxed);
+    }
+}
+
+/// A device miss the host tier served.
+pub(super) fn host_hit() {
+    if TOTALS.on.load(Relaxed) {
+        TOTALS.host_hits.fetch_add(1, Relaxed);
     }
 }
 

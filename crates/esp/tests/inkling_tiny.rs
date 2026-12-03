@@ -38,7 +38,7 @@ fn device() -> Device {
 /// weights, experts as stored where the file stores them so) or the CPU's.
 fn settings(cache_bytes: usize) -> InklingSettings {
     match std::env::var("ESP_INKLING_DEVICE").as_deref() {
-        Ok("gpu") => InklingSettings::gpu(cache_bytes),
+        Ok("gpu") => InklingSettings::gpu(cache_bytes, cache_bytes),
         _ => InklingSettings { expert_cache_bytes: cache_bytes, ..InklingSettings::default() },
     }
 }

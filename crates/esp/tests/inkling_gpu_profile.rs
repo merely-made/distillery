@@ -13,7 +13,8 @@
 //! `ESP_INKLING_PROFILE_SYNC` is 1 (sync the device at every span edge, so
 //! each category's time is real) or 0 (no extra syncs: the total only).
 //! `ESP_INKLING_PROFILE_TOKENS` is how many tokens to decode (20 by default),
-//! `ESP_INKLING_EXPERT_CACHE_GB` the expert budget (3).
+//! `ESP_INKLING_EXPERT_CACHE_GB` the device expert budget (3),
+//! `ESP_INKLING_HOST_CACHE_GB` the host tier of built experts (0, off).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -40,6 +41,11 @@ fn env_number(name: &str, default: usize) -> usize {
     std::env::var(name).map_or(default, |value| value.parse().expect("a whole number"))
 }
 
+/// Seconds in the category `name` of a probe table.
+fn seconds_in(table: &[(&str, u64, f64)], name: &str) -> f64 {
+    table.iter().find(|row| row.0 == name).map_or(0.0, |row| row.2)
+}
+
 fn best(row: &[f32]) -> i64 {
     let mut best = 0;
     for (index, score) in row.iter().enumerate() {
@@ -57,14 +63,15 @@ fn where_a_gpu_token_goes() {
     let sync = env_number("ESP_INKLING_PROFILE_SYNC", 1) == 1;
     let tokens = env_number("ESP_INKLING_PROFILE_TOKENS", 20);
     let gigabytes = env_number("ESP_INKLING_EXPERT_CACHE_GB", 3);
+    let host_gigabytes = env_number("ESP_INKLING_HOST_CACHE_GB", 0);
     let reference: Reference = serde_json::from_slice(include_bytes!("inkling2_mini_scores.json")).unwrap();
     let ids = reference.cases[0].ids.clone();
 
     let config = InklingConfig::from_json_bytes(&std::fs::read(directory.join("config.json")).unwrap()).unwrap();
     let checkpoint = Checkpoint::open(&directory, &config).unwrap();
     let device = Device::wgpu(DeviceKind::DiscreteGpu(0));
-    let model = InklingModel::load(checkpoint, &InklingSettings::gpu(gigabytes << 30), &device).unwrap();
-    println!("sync per span: {sync}, {tokens} tokens, {gigabytes} GiB of experts");
+    let model = InklingModel::load(checkpoint, &InklingSettings::gpu(gigabytes << 30, host_gigabytes << 30), &device).unwrap();
+    println!("sync per span: {sync}, {tokens} tokens, {gigabytes} GiB of experts on the device, {host_gigabytes} GiB on the host");
 
     // The prompt, with the counters on so its misses count toward the distinct set.
     probe::enable(&device, sync);
@@ -78,6 +85,7 @@ fn where_a_gpu_token_goes() {
 
     let mut sums: Vec<(&str, u64, f64)> = Vec::new();
     let (mut wall, mut counted, mut hit_sum, mut miss_sum, mut widened) = (0.0, 0usize, 0u64, 0u64, 0u64);
+    let mut tier_sum = (0u64, 0u64, 0u64);
     for step in 0..tokens {
         let input = Tensor::<2, Int>::from_data(TensorData::new(vec![best(&last)], [1, 1]), &device);
         probe::reset();
@@ -86,11 +94,14 @@ fn where_a_gpu_token_goes() {
         last = model.read(input, &mut state).unwrap().into_data().try_to_vec::<f32>().unwrap();
         let seconds = started.elapsed().as_secs_f64();
         let (hits, misses) = probe::hits_and_misses();
+        let (device_hits, host_hits, file_misses) = probe::tiers();
         let table = probe::snapshot();
         let accounted: f64 = table.iter().map(|row| row.2).sum();
         println!(
-            "token {step}: {seconds:.2} s, accounted {accounted:.2} s, hits {hits}, misses {misses},              build {:.2} s, distinct so far {}",
-            table[9].2,
+            "token {step}: {seconds:.2} s, accounted {accounted:.2} s, device hits {device_hits}, host hits {host_hits}, file misses {file_misses},              read {:.2} s, build {:.2} s, upload {:.2} s, distinct so far {}",
+            seconds_in(&table, "miss_read"),
+            seconds_in(&table, "miss_build"),
+            seconds_in(&table, "miss_upload"),
             probe::distinct_experts()
         );
         if step < SKIP {
@@ -100,6 +111,7 @@ fn where_a_gpu_token_goes() {
         counted += 1;
         hit_sum += hits;
         miss_sum += misses;
+        tier_sum = (tier_sum.0 + device_hits, tier_sum.1 + host_hits, tier_sum.2 + file_misses);
         widened += probe::widened_values();
         if sums.is_empty() {
             sums = table;
@@ -127,6 +139,19 @@ fn where_a_gpu_token_goes() {
         hit_sum as f64 / (hit_sum + miss_sum).max(1) as f64,
         widened as f64 / n / 1e6,
     );
+    println!(
+        "  by tier a token: device hits {:.1}, host hits {:.1}, file misses {:.1}",
+        tier_sum.0 as f64 / n,
+        tier_sum.1 as f64 / n,
+        tier_sum.2 as f64 / n,
+    );
+    let per = |name: &str, count: f64| {
+        let total = sums.iter().find(|row| row.0 == name).map_or(0.0, |row| row.2) / n;
+        println!("  {name}: {:.3} s a token, {:.1} ms each", total, 1e3 * total / count.max(1.0));
+    };
+    per("miss_read", tier_sum.2 as f64 / n);
+    per("miss_build", tier_sum.2 as f64 / n);
+    per("miss_upload", (tier_sum.1 + tier_sum.2) as f64 / n);
     println!("  distinct (layer, expert) pairs touched, prompt and tokens: {}", probe::distinct_experts());
 }
 

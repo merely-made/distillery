@@ -34,6 +34,11 @@ pub struct InklingSettings {
     /// that is not held is read from the checkpoint when a token is routed to
     /// it.
     pub expert_cache_bytes: usize,
+    /// Bytes of built experts (the packed bytes of an as-stored layer) kept in
+    /// host memory beyond the device's; a device miss the host holds is only
+    /// an upload. Least recently used go first; 0 turns the tier off. Experts
+    /// held decoded do not use it.
+    pub expert_host_cache_bytes: usize,
     /// How the weights other than experts and the input embedding are held.
     pub ordinary: OrdinaryHold,
     /// How the routed experts are held.
@@ -42,16 +47,18 @@ pub struct InklingSettings {
 
 impl InklingSettings {
     /// The settings for a GPU: half-float ordinary weights widened at use,
-    /// experts as stored, `expert_cache_bytes` of them held.
-    pub fn gpu(expert_cache_bytes: usize) -> Self {
-        Self { expert_cache_bytes, ordinary: OrdinaryHold::Half, experts: ExpertHold::AsStored }
+    /// experts as stored, `expert_cache_bytes` of them on the device and
+    /// `expert_host_cache_bytes` more in host memory.
+    pub fn gpu(expert_cache_bytes: usize, expert_host_cache_bytes: usize) -> Self {
+        Self { expert_cache_bytes, expert_host_cache_bytes, ordinary: OrdinaryHold::Half, experts: ExpertHold::AsStored }
     }
 }
 
-/// The CPU values: f32 throughout, experts decoded, 4 GiB of them held.
+/// The CPU values: f32 throughout, experts decoded, 4 GiB of them held, no
+/// host tier.
 impl Default for InklingSettings {
     fn default() -> Self {
-        Self { expert_cache_bytes: 4 << 30, ordinary: OrdinaryHold::F32, experts: ExpertHold::Decoded }
+        Self { expert_cache_bytes: 4 << 30, expert_host_cache_bytes: 0, ordinary: OrdinaryHold::F32, experts: ExpertHold::Decoded }
     }
 }
 
@@ -136,7 +143,13 @@ impl InklingModel {
         let weights = Weights::read(&mut checkpoint, device, settings.ordinary)?;
         Ok(Self {
             eos: [config.eos_token_id],
-            experts: Experts::new(checkpoint, settings.expert_cache_bytes, settings.experts, device.clone()),
+            experts: Experts::new(
+                checkpoint,
+                settings.expert_cache_bytes,
+                settings.expert_host_cache_bytes,
+                settings.experts,
+                device.clone(),
+            ),
             config,
             device: device.clone(),
             weights,

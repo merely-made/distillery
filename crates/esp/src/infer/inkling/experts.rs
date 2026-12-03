@@ -5,7 +5,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The experts a forward pass asks for, read from the checkpoint on first use
-//! and kept up to a byte budget; the least recently used go first. Held
+//! and kept up to a byte budget; the least recently used go first. A second
+//! tier keeps the built host bytes of as-stored experts under its own budget,
+//! so a device miss the host holds is only an upload. Held
 //! decoded as f32 an expert takes 31.9 MB (all of the published model's would
 //! be 98 GB); held as stored, 4.48 MB (NVFP4) or 8.21 MB (MXFP8).
 
@@ -15,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use burn::tensor::{Device, Tensor, TensorData};
 
 use super::probe::{self, Cat};
-use super::stored::{self, bytes_held};
+use super::stored::{self, HostExpert, bytes_held};
 use super::Checkpoint;
 use crate::infer::InferError;
 
@@ -49,9 +51,45 @@ struct Held {
     bytes: usize,
 }
 
+struct HostEntry {
+    expert: HostExpert,
+    used: u64,
+}
+
+#[derive(Default)]
+struct HostTier {
+    experts: HashMap<(usize, usize), HostEntry>,
+    clock: u64,
+    bytes: usize,
+}
+
+impl HostTier {
+    /// Keep `expert` if it fits `budget`, evicting the least recently used.
+    fn keep(&mut self, key: (usize, usize), expert: HostExpert, budget: usize) {
+        let bytes = expert.bytes();
+        if bytes > budget {
+            return;
+        }
+        while self.bytes + bytes > budget {
+            let Some(oldest) = self.experts.iter().min_by_key(|(_, entry)| entry.used).map(|(key, _)| *key) else {
+                break;
+            };
+            if let Some(gone) = self.experts.remove(&oldest) {
+                self.bytes -= gone.expert.bytes();
+            }
+        }
+        self.clock += 1;
+        self.bytes += bytes;
+        self.experts.insert(key, HostEntry { expert, used: self.clock });
+    }
+}
+
 pub(super) struct Experts {
     checkpoint: Mutex<Checkpoint>,
     held: Mutex<Held>,
+    host: Mutex<HostTier>,
+    /// Bytes of built experts kept in host memory; 0 keeps none.
+    host_budget: usize,
     /// Bytes of experts kept at once; at least one expert is always kept.
     budget: usize,
     hold: ExpertHold,
@@ -65,7 +103,13 @@ fn poisoned<T>(_: T) -> InferError {
 }
 
 impl Experts {
-    pub(super) fn new(checkpoint: Checkpoint, budget: usize, hold: ExpertHold, device: Device) -> Self {
+    pub(super) fn new(
+        checkpoint: Checkpoint,
+        budget: usize,
+        host_budget: usize,
+        hold: ExpertHold,
+        device: Device,
+    ) -> Self {
         let text = &checkpoint.config().text_config;
         let (hidden, intermediate) = (text.hidden_size, text.intermediate_size);
         Self {
@@ -73,6 +117,8 @@ impl Experts {
             hold,
             checkpoint: Mutex::new(checkpoint),
             held: Mutex::default(),
+            host: Mutex::default(),
+            host_budget,
             hidden,
             intermediate,
             device,
@@ -87,6 +133,27 @@ impl Experts {
             ExpertHold::Decoded => None,
         };
         stored.map_or((false, values * size_of::<f32>()), |bytes| (true, bytes))
+    }
+
+    /// An as-stored expert for the device: from the host tier if it holds it,
+    /// else read and built from the file and offered to the tier.
+    fn stored(&self, checkpoint: &mut Checkpoint, layer: usize, expert: usize) -> Result<ExpertTensors, InferError> {
+        let key = (layer, expert);
+        let mut host = self.host.lock().map_err(poisoned)?;
+        host.clock += 1;
+        let now = host.clock;
+        if let Some(entry) = host.experts.get_mut(&key) {
+            entry.used = now;
+            probe::host_hit();
+            return Ok(entry.expert.upload(&self.device));
+        }
+        let built = stored::build(checkpoint, layer, expert)?;
+        if self.host_budget == 0 {
+            return Ok(built.into_device(&self.device));
+        }
+        let tensors = built.upload(&self.device);
+        host.keep(key, built, self.host_budget);
+        Ok(tensors)
     }
 
     pub(super) fn get(&self, layer: usize, expert: usize) -> Result<Arc<ExpertTensors>, InferError> {
@@ -112,7 +179,7 @@ impl Experts {
             }
         }
         let tensors = if as_stored {
-            stored::build(&mut checkpoint, layer, expert, &self.device)?
+            self.stored(&mut checkpoint, layer, expert)?
         } else {
             let read = {
                 let _span = probe::span(Cat::MissRead);
