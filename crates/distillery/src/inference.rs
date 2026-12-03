@@ -36,6 +36,7 @@ use chirograph::{
 use esp::infer::actor::spawn_inference_actor_with_checkpoints;
 pub use esp::infer::provider::GenerationCheckpoint;
 use esp::infer::{GenerationRequest, InferCommand, InferUpdate};
+mod image_resume;
 mod observations;
 pub use observations::InferenceObservation;
 #[cfg(feature = "inference-model")]
@@ -184,6 +185,9 @@ pub enum InferenceLaneError {
     Journal(String),
     #[error("inference recall: {0}")]
     Recall(String),
+    /// The images supplied for a resume are not the run's recorded ones.
+    #[error("inference images: {0}")]
+    Images(String),
 }
 
 /// Retained host state. Journals serialize this beside Eidetic evidence;
@@ -636,6 +640,7 @@ impl InferenceLane {
                 if !record.view.state.is_terminal() {
                     if local
                         && journal.execution_permitted()
+                        && !image_resume::needs_images(&record)
                         && (record.view.state != RunStateV1::Paused
                             || record.pause_reason.as_deref() == Some("shutdown")
                             || record.pause_reason.as_deref() == Some("lock"))
@@ -1252,6 +1257,15 @@ impl InferenceLane {
 
     /// Continue a paused run from its exact retained token and draw position.
     pub fn resume(&self, run: &str, reason: &str) -> Result<(), InferenceLaneError> {
+        self.resume_run(run, reason, &[])
+    }
+
+    fn resume_run(
+        &self,
+        run: &str,
+        reason: &str,
+        images: &[esp::infer::Image],
+    ) -> Result<(), InferenceLaneError> {
         let actor = self.shared.actor.lock().unwrap();
         let actor = actor.as_ref().ok_or(InferenceLaneError::Closed)?;
         let mut table = self.shared.table();
@@ -1272,6 +1286,7 @@ impl InferenceLane {
         let journal = self.shared.journal.as_ref().ok_or_else(|| {
             InferenceLaneError::Journal("this lane has no durable token journal".into())
         })?;
+        let supplied = image_resume::supplied_request(record, images)?;
         let mut next = record.clone();
         next.continuations.push(Continuation {
             device: journal.device().into(),
@@ -1290,7 +1305,7 @@ impl InferenceLane {
         *record = next;
         if !actor.command(InferCommand::Checkpointed {
             id: record.actor_id,
-            request: record.request.clone(),
+            request: supplied.unwrap_or_else(|| record.request.clone()),
             resume: record.checkpoint.clone(),
         }) {
             // Admission can fail after the preflight check. Keep the retained
@@ -1351,6 +1366,7 @@ impl InferenceLane {
                             || matches!(record.view.state, RunStateV1::Running | RunStateV1::Queued)
                     } else {
                         record.pause_reason.as_deref() == Some("lock")
+                            && !image_resume::needs_images(record)
                     })
             })
             .map(|record| record.view.run.clone())

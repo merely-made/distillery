@@ -363,6 +363,7 @@ The 23-layer vision encoder and projector, and an image input path in esp.
 - Done when: image-and-text prompts match the reference's next-token logits
   within the P2 tolerance.
 - Needs: P3, D24 to D37.
+- Done 2026-12-03 (F22 to F26).
 
 ### P5. The multi-token-prediction head
 `mtp.safetensors` loaded and used as the reference uses it.
@@ -1048,6 +1049,27 @@ The model run through Distillery's mesh host across two devices.
   - Not exercised: the score-recovery recompute with images, the async
     generate path with images, clippy over the probe fixtures.
   - Open: the journal's own resume of an image run (D37).
+- **F26 (2026-12-03).** The journal's resume takes images (D37).
+  `InferenceLane::resume_with_images(run, reason, images)` checks the
+  caller's images against the record with `supply_images` before any
+  journal append and sends the filled request only to the actor; the run
+  table and journal keep size and hash. A mismatch gives
+  `InferenceLaneError::Images` and the run stays paused.
+  - A run reloaded with pixel-less images is no longer resumed on its own
+    at reopen or at unlock; it waits for `resume_with_images`. Plain
+    `resume` on it is refused.
+  - `tests/inference_durable_images.rs`, rerun here, 2 pass: a two-image
+    run closed mid-generation and reloaded from the redb file stays
+    paused; swapped, changed, resized, too few and no images are each
+    refused; the right images finish it with the uninterrupted run's
+    tokens; no pixel run is found in the decoded records, evidence or
+    checkpoint, with a positive control for the search. The sealed bodies
+    are ciphertext, so the search of those shows little.
+  - Not covered: the unlock skip has no test. A filled request dropped
+    because the actor's channel is closed is not wiped; the live path is
+    the same.
+  - P4 is done: the model-level done-condition (F24) and the image path
+    through the provider, decision driver and journal (F25, F26).
 
 ## Progress
 
@@ -1075,3 +1097,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-03:** image-and-text prompts on the published checkpoint match the reference on the CPU and the GPU (F24); the provider's image path is still to build.
 - **2026-12-03:** D32 to D35 recorded for the provider's image path.
 - **2026-12-03:** images go through the provider and the decision driver, and a GPU decision about an image replays only with that image (F25; D36, D37).
+- **2026-12-03:** P4 done: a journaled image run resumes with the caller's images (F26).
