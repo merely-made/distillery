@@ -14,6 +14,7 @@ use burn::tensor::{Device, Tensor, TensorData};
 use super::checkpoint::StoredMatrix;
 use super::experts::ExpertTensors;
 use super::names::ExpertFormat;
+use super::probe::{self, Cat};
 use super::quant::{MXFP8_BLOCK, NVFP4_BLOCK, e4m3};
 use super::{Checkpoint, bad_weights};
 use crate::infer::InferError;
@@ -57,20 +58,27 @@ fn regroup(bytes: &[u8], rows: usize, row_bytes: usize) -> Vec<u8> {
 
 fn data_of(s: &StoredMatrix, rows: usize, cols: usize, nvfp: bool, regrouped: bool) -> TensorData {
     let (code_row, scale_row) = if nvfp { (cols / 2, cols / NVFP4_BLOCK) } else { (cols, cols / MXFP8_BLOCK) };
+    let regroup_span = probe::span(Cat::Regroup);
     let (codes, scales) = if regrouped {
         (regroup(&s.codes, rows, code_row), regroup(&s.scales, rows, scale_row))
     } else {
         (s.codes.clone(), s.scales.clone())
     };
+    drop(regroup_span);
+    let unpack_span = probe::span(Cat::Unpack);
     if nvfp {
         // One code a byte for Burn's constructor; it packs them again.
         let values: Vec<i8> = codes.iter().flat_map(|b| [(b & 0xF) as i8, (b >> 4) as i8]).collect();
         let scales: Vec<f32> = scales.iter().map(|&b| e4m3(b)).collect();
+        drop(unpack_span);
+        let _span = probe::span(Cat::Quantize);
         TensorData::quantized::<i8, _>(values, [rows, cols], nvfp4(), &scales, s.factor)
     } else {
         let values: Vec<i8> = codes.iter().map(|&b| b as i8).collect();
         let power = |b: u8| f32::from_bits(if b == 0 { 1 << 22 } else { u32::from(b) << 23 });
         let scales: Vec<f32> = scales.iter().map(|&b| power(b)).collect();
+        drop(unpack_span);
+        let _span = probe::span(Cat::Quantize);
         TensorData::quantized::<i8, _>(values, [rows, cols], mxfp8(), &scales, None)
     }
 }
@@ -95,10 +103,17 @@ pub(super) fn build(
         Some(ExpertFormat::Mxfp8) => false,
         _ => return Err(bad_weights(format!("layer {layer} is not stored as NVFP4 or MXFP8"))),
     };
-    let w13 = checkpoint.stored_matrix(layer, expert, "w13_weight")?;
-    let w2 = checkpoint.stored_matrix(layer, expert, "w2_weight")?;
-    Ok(ExpertTensors {
-        gate_up: upload(data_of(&w13, 2 * inter, hidden, nvfp, true), device),
-        down: upload(data_of(&w2, hidden, inter, nvfp, false), device),
-    })
+    let (w13, w2) = {
+        let _span = probe::span(Cat::MissRead);
+        (
+            checkpoint.stored_matrix(layer, expert, "w13_weight")?,
+            checkpoint.stored_matrix(layer, expert, "w2_weight")?,
+        )
+    };
+    let (gate_up, down) = {
+        let _span = probe::span(Cat::MissBuild);
+        (data_of(&w13, 2 * inter, hidden, nvfp, true), data_of(&w2, hidden, inter, nvfp, false))
+    };
+    let _span = probe::span(Cat::MissUpload);
+    Ok(ExpertTensors { gate_up: upload(gate_up, device), down: upload(down, device) })
 }

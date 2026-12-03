@@ -10,6 +10,7 @@
 use burn::tensor::{DType, Device, Tensor, TensorData};
 
 use super::bad_weights;
+use super::probe::{self, Cat};
 use crate::infer::InferError;
 
 /// How the ordinary (non-expert) weights are held on the device.
@@ -69,14 +70,26 @@ impl Weight {
 
     /// The matrix as f32.
     pub(super) fn get(&self) -> Tensor<2> {
-        if self.half { self.tensor.clone().cast(DType::F32) } else { self.tensor.clone() }
+        if self.half {
+            let _span = probe::span(Cat::Widen);
+            probe::widened(self.tensor.shape().num_elements());
+            self.tensor.clone().cast(DType::F32)
+        } else {
+            self.tensor.clone()
+        }
     }
 
     /// Output columns `from..to` as f32.
     pub(super) fn columns(&self, from: usize, to: usize) -> Tensor<2> {
         let [rows, _] = self.tensor.dims();
         let part = self.tensor.clone().slice([0..rows, from..to]);
-        if self.half { part.cast(DType::F32) } else { part }
+        if self.half {
+            let _span = probe::span(Cat::Widen);
+            probe::widened(rows * (to - from));
+            part.cast(DType::F32)
+        } else {
+            part
+        }
     }
 
     pub(super) fn width(&self) -> usize {

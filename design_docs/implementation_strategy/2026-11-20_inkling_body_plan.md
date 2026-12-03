@@ -157,6 +157,15 @@ D19 and D20 were put on 2026-12-02 with F17's measurements.
 
   Links: summary Inkling's input embedding is looked up in host memory and its output embedding sits on the GPU.
 
+D21 was put on 2026-12-02.
+
+- **D21. The provider's identity hashes the whole weights file, streamed
+  (Mark, 2026-12-02):** "Hash the whole file, streamed (Recommended)",
+  over a remembered hash beside the file, over the header and config
+  only, and over a setting between these.
+
+  Links: summary The Inkling provider's model identity covers every byte of the weights file, read once through a streaming hash at each load.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -225,7 +234,7 @@ its sink, gate, clips and convolutions; the residual attention blocks; the
 The same body on wgpu within 8 GB of VRAM, wired to `InferenceProvider`.
 - Done when: the P2 parity checks pass on the GPU, peak VRAM is recorded, a
   durable request replays, and the decision driver can select the provider.
-- Needs: P2, D18, D19, D20.
+- Needs: P2, D18, D19, D20, D21.
 
 ### P4. Vision input
 The 23-layer vision encoder and projector, and an image input path in esp.
@@ -715,6 +724,27 @@ The model run through Distillery's mesh host across two devices.
   - Not measured: where a token's 7 s go. One layer application of held
     experts is about 3 ms (F17), which is 0.15 s over 48, so the rest is
     expert builds on misses, the cast at each use, or per-operation cost.
+- **F19 (2026-12-02).** Where a GPU token's time goes, by
+  `tests/inkling_gpu_profile.rs` over 17 steady tokens of the published
+  checkpoint with 3 GiB of experts (logs in
+  `Code/testing/distillery/profile_sync*.txt`).
+  - A token takes 4.6 s with no added syncs and 7.0 s with a sync at each
+    span edge; single tokens range from 3.0 to 15 s and the cause of the
+    spread is not found. F18's 6.4 to 7.9 s was not reproduced.
+  - Of the 384 expert uses in a token, 299 are held and 85 are not (hit
+    rate 0.78). The prompt and 20 tokens touched 1511 of the 3072 experts
+    and were still adding about 37 a token; 3 GiB holds about 700.
+  - An expert that is not held costs about 41 ms: 2 ms to read, 38 ms to
+    build on the host, 1 ms to upload. Of the build, Burn's
+    `TensorData::quantized` is 35 ms (17 ms a matrix): it takes one byte a
+    value and packs them again. That one call is 3.0 s of the 4.6 s token.
+    Unpacking the nibbles is 0.18 s and regrouping 0.08 s.
+  - Everything on the device (attention, expert products, widening,
+    router, norms, the output table) is about 1 s a token together and
+    does not split cleanly without syncs. Widening half floats is
+    estimated at 0.03 to 0.1 s.
+  - A token reads back from the device 50 times: the 48 router scores,
+    the ids and the final scores.
 
 ## Progress
 
@@ -734,3 +764,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-02:** D13 and D14 recorded; fork 1 restated with a Q8Block32 candidate and moved to P3; fork 2 closed (F10).
 - **2026-12-02:** F9 extended with the Q8Block32 run and a correction: Q8Block32 does run on the laptop GPU.
 - **2026-12-02:** the body runs on the laptop GPU inside 8 GB and matches the reference on the published checkpoint (F17, F18; D19, D20). A token takes about 7 s, not yet explained.
+- **2026-12-02:** a GPU token profiled: two thirds of it is building experts that are not held (F19). D21 recorded.

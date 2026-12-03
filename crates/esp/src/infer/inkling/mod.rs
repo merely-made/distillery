@@ -22,6 +22,8 @@ mod held;
 mod model;
 mod names;
 mod ops;
+#[doc(hidden)]
+pub mod probe;
 pub mod quant;
 mod stored;
 mod weights;

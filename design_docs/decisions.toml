@@ -327,6 +327,11 @@ title = "Input table on the host, output table on the GPU (Mark, 2026-12-02)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "Inkling's input embedding is looked up in host memory and its output embedding sits on the GPU."
 
+[decisions."inkling-body D21"]
+title = "The provider's identity hashes the whole weights file, streamed (Mark, 2026-12-02)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "The Inkling provider's model identity covers every byte of the weights file, read once through a streaming hash at each load."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"

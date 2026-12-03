@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use burn::tensor::{Device, Tensor, TensorData};
 
+use super::probe::{self, Cat};
 use super::stored::{self, bytes_held};
 use super::Checkpoint;
 use crate::infer::InferError;
@@ -89,13 +90,16 @@ impl Experts {
     }
 
     pub(super) fn get(&self, layer: usize, expert: usize) -> Result<Arc<ExpertTensors>, InferError> {
+        let _span = probe::span(Cat::Lookup);
         let mut held = self.held.lock().map_err(poisoned)?;
         held.clock += 1;
         let now = held.clock;
         if let Some(entry) = held.experts.get_mut(&(layer, expert)) {
             entry.used = now;
+            probe::used(layer, expert, true);
             return Ok(entry.tensors.clone());
         }
+        probe::used(layer, expert, false);
         let mut checkpoint = self.checkpoint.lock().map_err(poisoned)?;
         let (as_stored, bytes) = self.plan(&checkpoint, layer);
         // Make room before building, so the device never holds both.
@@ -110,8 +114,12 @@ impl Experts {
         let tensors = if as_stored {
             stored::build(&mut checkpoint, layer, expert, &self.device)?
         } else {
-            let read = checkpoint.expert(layer, expert)?;
+            let read = {
+                let _span = probe::span(Cat::MissRead);
+                checkpoint.expert(layer, expert)?
+            };
             let (h, i) = (self.hidden, self.intermediate);
+            let _span = probe::span(Cat::MissUpload);
             ExpertTensors {
                 gate_up: Tensor::<2>::from_data(TensorData::new(read.gate_up, [2 * i, h]), &self.device)
                     .swap_dims(0, 1),

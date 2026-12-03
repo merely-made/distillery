@@ -337,6 +337,10 @@ name = "inkling_gpu_probe"
 required-features = ["inkling", "decoder-flex", "decoder-wgpu"]
 
 [[test]]
+name = "inkling_gpu_profile"
+required-features = ["inkling", "decoder-flex", "decoder-wgpu"]
+
+[[test]]
 name = "inkling_expert_layouts"
 required-features = ["inkling", "decoder-flex", "decoder-wgpu"]
 

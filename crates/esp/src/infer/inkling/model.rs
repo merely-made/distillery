@@ -19,6 +19,7 @@ use burn::tensor::{Bool, Device, IndexingUpdateOp, Int, Tensor, TensorData};
 
 use super::experts::{ExpertHold, Experts};
 use super::held::{OrdinaryHold, Weight};
+use super::probe::{self, Cat};
 use super::ops::{self, l2_clip, mix, norm, pick, rms, softcap};
 use super::weights::{Attention, InputNorms, KeyValueConv, Layer, MessageGate, Weights};
 use super::{Checkpoint, InklingConfig};
@@ -160,6 +161,7 @@ impl InklingModel {
     /// # Panics
     /// On an id outside the vocabulary.
     pub fn embed_row(&self, ids: Tensor<1, Int>) -> Tensor<2> {
+        let _span = probe::span(Cat::Embed);
         let ids = ids.into_data().convert::<i64>().try_to_vec::<i64>().expect("token ids read back");
         let hidden = self.config.text_config.hidden_size;
         let mut rows = Vec::with_capacity(ids.len() * hidden);
@@ -173,6 +175,7 @@ impl InklingModel {
     /// Read `input` (`[tokens, hidden]`) into `state` and return the final
     /// hidden state of each new token, `[tokens, hidden]`.
     pub fn read_row(&self, input: Tensor<2>, state: &mut InklingState) -> Result<Tensor<2>, InferError> {
+        let _span = probe::span(Cat::Other);
         let text = &self.config.text_config;
         let [tokens, hidden] = input.dims();
         if tokens == 0 || hidden != text.hidden_size {
@@ -244,6 +247,7 @@ impl InklingModel {
 
     /// Scores over the vocabulary for final hidden states, `[tokens, vocab]`.
     pub fn scores(&self, hidden: Tensor<2>) -> Tensor<2> {
+        let _span = probe::span(Cat::Scores);
         // Widened a slice of the vocabulary at a time, so the f32 copy stays small.
         let unembed: &Weight = &self.weights.unembed;
         let width = unembed.width();
@@ -297,7 +301,10 @@ impl InklingModel {
             }
         };
 
-        let attended = self.attention(&w.attention, inputs, slot, step);
+        let attended = {
+            let _span = probe::span(Cat::Attention);
+            self.attention(&w.attention, inputs, slot, step)
+        };
         let attended = ops::conv(attended, &w.attention_conv, &mut slot.tails[2]);
         // A layer that opens a block drops its input from the stream and
         // leaves it among the saved inputs instead.
@@ -349,8 +356,10 @@ impl InklingModel {
 
         let window = a.sliding.then_some(text.sliding_window_size);
         let position = step.position;
-        let reach = step.reach[usize::from(a.sliding)]
-            .get_or_insert_with(|| Reach::new(position, tokens, seen, a.extent, window, &self.device));
+        let reach = step.reach[usize::from(a.sliding)].get_or_insert_with(|| {
+            let _span = probe::span(Cat::Masks);
+            Reach::new(position, tokens, seen, a.extent, window, &self.device)
+        });
         let shape = [heads, tokens, seen];
         let per_query_head = |x: Tensor<3>| match heads / kv_heads {
             1 => x,
@@ -397,7 +406,10 @@ impl InklingModel {
         let w = &self.weights.layers[layer];
         let [tokens, hidden] = x.dims();
         let (experts, chosen, intermediate) = (text.n_routed_experts, text.num_experts_per_tok, text.intermediate_size);
+        let router = probe::span(Cat::Router);
         let scores = sigmoid(x.clone().matmul(w.router.get())).into_data().try_to_vec::<f32>().map_err(backend)?;
+        drop(router);
+        let topk = probe::span(Cat::TopK);
         // Per expert: the tokens routed to it and each one's weight.
         let mut routed: BTreeMap<usize, (Vec<i64>, Vec<f32>)> = BTreeMap::new();
         for token in 0..tokens {
@@ -411,6 +423,8 @@ impl InklingModel {
                 entry.1.push(row[expert] / (total + 1e-20) * text.route_scale as f32);
             }
         }
+        drop(topk);
+        let _span = probe::span(Cat::ExpertMul);
         let mut out = Tensor::<2>::zeros([tokens, hidden], &self.device);
         for (expert, (tokens_of, weights)) in routed {
             let held = self.experts.get(layer, expert)?;
