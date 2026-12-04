@@ -27,7 +27,8 @@ impl InklingModel {
             return end;
         }
         let drop = end - position;
-        if position > 0 && drop <= self.spare && self.cut_state(state, drop).is_ok() {
+        // Staged layers cut first; if they cannot, the run starts over.
+        if position > 0 && drop <= self.spare && self.cut_stages(state, position).is_ok() && self.cut_state(state, drop).is_ok() {
             state.position = position;
             return position;
         }

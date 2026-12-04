@@ -541,6 +541,34 @@ source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 title = "Past the draft head's position limit (Mark, 2026-12-04)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 
+[decisions."inkling-body D65"]
+title = "A host's identity source (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D66"]
+title = "A fixed listen port (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D67"]
+title = "The library row for a body in pieces (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D68"]
+title = "What holds the pieces (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D69"]
+title = "Where the drafter runs in a split (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D70"]
+title = "A rewind that fails on a remote stage (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D71"]
+title = "P6 is cut back to the two-device run (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"

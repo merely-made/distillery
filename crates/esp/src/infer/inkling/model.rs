@@ -19,8 +19,9 @@
 pub(super) mod drafting;
 mod rewind;
 mod route;
+pub(crate) mod stack;
+mod staged;
 
-use burn::tensor::activation::{sigmoid, softmax};
 use burn::tensor::{Device, IndexingUpdateOp, Int, Tensor, TensorData};
 
 use super::draft::{Draft, DraftState, Drafter};
@@ -29,19 +30,26 @@ use super::experts::Experts;
 use super::held::Weight;
 use super::image::Image;
 use super::probe::{self, Cat};
-use super::reach::Reach;
-use super::ops::{self, l2_clip, mix, norm, pick, rms, softcap};
-use super::weights::{Attention, InputNorms, KeyValueConv, Layer, Weights};
+use super::ops::{norm, softcap};
+use super::stage::{InklingStages, StagePass};
+use super::weights::{Span, Weights};
 use super::vision_hold::Vision;
 use super::{Checkpoint, InklingConfig, InklingSettings};
 use crate::infer::InferError;
-use route::admit;
 use crate::infer::decoder::body::{Body, ImageSlot};
+use stack::{Slot, Stack, Step};
+
+/// Where the layers run: here, or in stages a host holds (inkling-body P6).
+enum Layers {
+    Local(Stack),
+    Staged(Box<dyn InklingStages>),
+}
 
 pub struct InklingModel {
     config: InklingConfig,
     device: Device,
     weights: Weights,
+    layers: Layers,
     experts: Experts,
     vision: Vision,
     drafter: Option<Drafter>,
@@ -51,34 +59,15 @@ pub struct InklingModel {
     counters: std::sync::Arc<drafting::Counters>,
 }
 
-/// What one application of a layer keeps between reads.
-#[derive(Clone, Default)]
-struct Slot {
-    /// `[kv heads, positions, width]`; a sliding layer keeps `window - 1 + spare`.
-    keys: Option<Tensor<3>>,
-    values: Option<Tensor<3>>,
-    /// Key, value, post-attention and post-MLP convolution inputs, the newest
-    /// `taps - 1 + spare`.
-    tails: [Option<Tensor<2>>; 4],
-}
-
 #[derive(Clone)]
 pub struct InklingState {
     position: usize,
+    /// Empty when the layers are staged: the stages keep their own.
     slots: Vec<Slot>,
     /// The prediction head's context, when drafting is on.
     draft: Option<DraftState>,
-}
-
-/// What every layer shares during one read.
-struct Step {
-    position: usize,
-    tokens: usize,
-    /// `[tokens, 1, 1]`: the scale full-attention layers put on queries.
-    log_scale: Tensor<3>,
-    /// For full and for sliding layers.
-    reach: [Option<Reach>; 2],
-    spare: usize,
+    /// Which run a staged state is, so a stage refuses another's reads.
+    run: u64,
 }
 
 /// Vocabulary columns widened to f32 at once in [`InklingModel::scores`].
@@ -90,9 +79,26 @@ pub(super) fn backend(error: impl std::fmt::Debug) -> InferError {
 
 impl InklingModel {
     /// Read every weight but the experts into memory on `device`.
-    pub fn load(mut checkpoint: Checkpoint, settings: &InklingSettings, device: &Device) -> Result<Self, InferError> {
+    pub fn load(checkpoint: Checkpoint, settings: &InklingSettings, device: &Device) -> Result<Self, InferError> {
+        Self::open(checkpoint, settings, device, None)
+    }
+
+    fn open(
+        mut checkpoint: Checkpoint,
+        settings: &InklingSettings,
+        device: &Device,
+        stages: Option<Box<dyn InklingStages>>,
+    ) -> Result<Self, InferError> {
         let config = checkpoint.config().clone();
         let spare = settings.rewind_depth.unwrap_or_else(|| config.mtp_config.as_ref().map_or(0, |head| head.block_size));
+        let layers = match stages {
+            Some(stages) => Layers::Staged(stages),
+            None => {
+                let range = 0..config.text_config.num_hidden_layers;
+                let weights = Span::read(&mut checkpoint, device, settings.ordinary, range)?;
+                Layers::Local(Stack { config: config.clone(), device: device.clone(), weights, spare })
+            }
+        };
         let weights = Weights::read(&mut checkpoint, device, settings.ordinary)?;
         let drafter = Drafter::open(&mut checkpoint, settings, spare, device)?;
         let experts = Experts::new(
@@ -105,19 +111,11 @@ impl InklingModel {
         let vision = Vision::new(settings, &config, device);
         vision.open(&experts)?;
         let counters = Default::default();
-        Ok(Self { eos: [config.eos_token_id], experts, vision, drafter, config, device: device.clone(), weights, spare, counters })
+        Ok(Self { eos: [config.eos_token_id], experts, vision, drafter, config, device: device.clone(), weights, layers, spare, counters })
     }
 
     pub fn config(&self) -> &InklingConfig {
         &self.config
-    }
-
-    fn slot(&self, layer: usize, pass: usize) -> usize {
-        let text = &self.config.text_config;
-        match pass {
-            0 => layer,
-            _ => text.num_hidden_layers + (pass - 1) * text.loop_layers() + layer - text.loop_config.core_start,
-        }
     }
 
     /// Token ids as input vectors, `[tokens, hidden]`. The rows come from the
@@ -233,77 +231,25 @@ impl InklingModel {
             return Err(InferError::InvalidRequest("inkling: past the context window".into()));
         }
         let _counted = self.count_read(tokens);
-        let log_scale: Vec<f32> = (0..tokens)
-            .map(|token| {
-                let ratio = (state.position + token + 1) as f64 / text.log_scaling_n_floor as f64;
-                (1.0 + text.log_scaling_alpha * ratio.max(1.0).ln()) as f32
-            })
-            .collect();
-        let mut step = Step {
-            position: state.position,
-            tokens,
-            log_scale: Tensor::from_data(TensorData::new(log_scale, [tokens, 1, 1]), &self.device),
-            reach: [None, None],
-            spare: self.spare,
-        };
-        let (start, end) = (text.loop_config.core_start, text.loop_config.core_end);
         let first = state.position;
         let wanted = match (&self.drafter, &state.draft) {
             (Some(drafter), Some(_)) => drafter.captured_visits(),
             _ => &[],
         };
-        // The running state before each wanted layer visit, loop passes counted.
-        let (mut visit, mut captured) = (0usize, Vec::with_capacity(wanted.len() + 1));
-
-        let mut x = input;
-        // The inputs of the layers that open a block, in order.
-        let mut saved: Vec<Tensor<2>> = Vec::new();
-        let mut run = |layer: usize,
-                       pass: usize,
-                       messages: Option<Tensor<3>>,
-                       x: &mut Tensor<2>,
-                       saved: &mut Vec<Tensor<2>>|
-         -> Result<(), InferError> {
-            if wanted.contains(&visit) {
-                captured.push(x.clone());
+        let pass = StagePass { hidden: input, saved: Vec::new(), captured: Vec::new(), finished: false };
+        let pass = match &self.layers {
+            Layers::Local(stack) => {
+                let mut step = Step::new(text, first, tokens, self.spare, &self.device);
+                stack.run(&self.experts, pass, &mut state.slots, &mut step, wanted)?
             }
-            visit += 1;
-            let slot = &mut state.slots[self.slot(layer, pass)];
-            let next = self.layer(layer, x.clone(), saved, messages, slot, &mut step)?;
-            if self.weights.layers[layer].boundary {
-                saved.push(x.clone());
-            }
-            *x = next;
-            Ok(())
+            Layers::Staged(stages) => self.staged_read(stages.as_ref(), pass, state, !wanted.is_empty())?,
         };
-
-        for layer in 0..start {
-            run(layer, 0, None, &mut x, &mut saved)?;
-        }
-        let (entry, entry_saved) = (x.clone(), saved.clone());
-        for layer in start..end {
-            run(layer, 0, None, &mut x, &mut saved)?;
-        }
-        for pass in 1..text.loop_config.num_passes {
-            // What the pass before left: the inputs it saved after its first,
-            // then its last hidden state.
-            let mut before: Vec<Tensor<2>> = saved[entry_saved.len() + 1..].to_vec();
-            before.push(x);
-            x = entry.clone();
-            saved = entry_saved.clone();
-            for layer in start..end {
-                let messages = mix(&before, &self.weights.message_queries[layer - start]);
-                run(layer, pass, Some(messages), &mut x, &mut saved)?;
-            }
-        }
-        for layer in end..text.num_hidden_layers {
-            run(layer, 0, None, &mut x, &mut saved)?;
+        if !pass.finished || pass.captured.len() != wanted.len() || pass.hidden.dims() != [tokens, hidden] {
+            return Err(InferError::Backend("inkling: the layers answered with a different shape".into()));
         }
         state.position += tokens;
 
-        saved.push(x);
-        let out = pick(&mix(&saved, &self.weights.output_query), 0);
-        let out = norm(out, &self.weights.norm, text.rms_norm_eps);
+        let (out, mut captured) = (pass.hidden, pass.captured);
         let features = match (&self.drafter, &mut state.draft) {
             (Some(drafter), Some(draft)) => {
                 captured.push(out.clone());
@@ -374,152 +320,6 @@ impl InklingModel {
             .collect();
         Tensor::cat(parts, 1)
     }
-
-    fn layer(
-        &self,
-        index: usize,
-        x: Tensor<2>,
-        saved: &[Tensor<2>],
-        messages: Option<Tensor<3>>,
-        slot: &mut Slot,
-        step: &mut Step,
-    ) -> Result<Tensor<2>, InferError> {
-        let w: &Layer = &self.weights.layers[index];
-        let epsilon = self.config.text_config.rms_norm_eps;
-        let with = |last: &Tensor<2>| -> Vec<Tensor<2>> {
-            saved.iter().cloned().chain([last.clone()]).collect()
-        };
-        // A message is admitted through its gate; without one the input passes.
-        let admit = |gate: usize, x: Tensor<2>| -> Tensor<2> {
-            match (&messages, &w.gates) {
-                (Some(messages), Some(gates)) => admit(&gates[gate], x, pick(messages, gate), epsilon),
-                _ => x,
-            }
-        };
-
-        let mixed = w.attention_queries.as_ref().map(|queries| mix(&with(&x), queries));
-        let inputs = match &w.input_norms {
-            InputNorms::Shared(weight) => {
-                let input = mixed.as_ref().map_or_else(|| x.clone(), |mixed| pick(mixed, 0));
-                if messages.is_some() {
-                    [0, 1, 2].map(|gate| norm(admit(gate, input.clone()), weight, epsilon))
-                } else {
-                    let input = norm(input, weight, epsilon);
-                    [input.clone(), input.clone(), input]
-                }
-            }
-            InputNorms::Each { query, key, value } => {
-                let input = |index: usize| mixed.as_ref().map_or_else(|| x.clone(), |mixed| pick(mixed, index));
-                [
-                    norm(admit(0, input(0)), query, epsilon),
-                    norm(admit(1, input(1)), key, epsilon),
-                    norm(admit(2, input(2)), value, epsilon),
-                ]
-            }
-        };
-
-        let attended = {
-            let _span = probe::span(Cat::Attention);
-            self.attention(&w.attention, inputs, slot, step)
-        };
-        let attended = ops::conv(attended, &w.attention_conv, &mut slot.tails[2], step.spare);
-        // A layer that opens a block drops its input from the stream and
-        // leaves it among the saved inputs instead.
-        let (stream, states) = if w.boundary {
-            let mut states = with(&x);
-            states.push(attended.clone());
-            (attended, states)
-        } else {
-            let stream = x + attended;
-            (stream.clone(), with(&stream))
-        };
-        let input = admit(3, pick(&mix(&states, &w.mlp_query), 0));
-        let routed = self.experts_of(index, norm(input, &w.mlp_norm, epsilon))?;
-        Ok(stream + ops::conv(routed, &w.mlp_conv, &mut slot.tails[3], step.spare))
-    }
-
-    fn attention(&self, a: &Attention, inputs: [Tensor<2>; 3], slot: &mut Slot, step: &mut Step) -> Tensor<2> {
-        let text = &self.config.text_config;
-        let [query_input, key_input, value_input] = inputs;
-        let (tokens, heads, kv_heads, width) = (step.tokens, a.heads, a.kv_heads, a.width);
-        let log_scale = step.log_scale.clone();
-        let positioned = |x: Tensor<3>| if a.sliding { x } else { x * log_scale.clone() };
-
-        let query = query_input.clone().matmul(a.query.get()).reshape([tokens, heads, width]);
-        let query = positioned(l2_clip(query * a.query_scale.clone(), text.qk_l2_clip_threshold)).swap_dims(0, 1);
-        let spare = step.spare;
-        let project = |input: Tensor<2>, weight: &Weight, conv: &KeyValueConv, tail: &mut Option<Tensor<2>>| {
-            let projected = input.clone().matmul(weight.get());
-            let projected = match conv {
-                KeyValueConv::Fixed(taps) => ops::conv(projected, taps, tail, spare),
-                KeyValueConv::Varying { fixed, project } => {
-                    let [taps, _] = fixed.dims();
-                    let varying = input.matmul(project.get()).reshape([tokens, kv_heads, taps]);
-                    ops::varying_conv(projected, fixed, varying, tail, spare)
-                }
-            };
-            projected.reshape([tokens, kv_heads, width])
-        };
-        let [key_tail, value_tail, ..] = &mut slot.tails;
-        let key = project(key_input, &a.key, &a.key_conv, key_tail);
-        let key = l2_clip(key, text.qk_l2_clip_threshold).swap_dims(0, 1);
-        let value = project(value_input, &a.value, &a.value_conv, value_tail);
-        let value = rms(value, text.rms_norm_eps).swap_dims(0, 1);
-        let after = |past: Option<Tensor<3>>, new: Tensor<3>| match past {
-            Some(past) => Tensor::cat(vec![past, new], 1),
-            None => new,
-        };
-        let (held_keys, held_values) = (after(slot.keys.take(), key), after(slot.values.take(), value));
-        let [_, held, _] = held_keys.dims();
-        let window = a.sliding.then_some(text.sliding_window_size);
-        // The spare rows behind the window are kept for a rewind, not read.
-        let seen = window.map_or(held, |window| held.min(window - 1 + tokens));
-        let newest = |x: &Tensor<3>, count: usize| x.clone().slice([0..kv_heads, held - count..held, 0..width]);
-        let (keys, values) = (newest(&held_keys, seen), newest(&held_values, seen));
-
-        let position = step.position;
-        let reach = step.reach[usize::from(a.sliding)].get_or_insert_with(|| {
-            let _span = probe::span(Cat::Masks);
-            Reach::new(position, tokens, seen, a.extent, window, &self.device)
-        });
-        let shape = [heads, tokens, seen];
-        let per_query_head = |x: Tensor<3>| match heads / kv_heads {
-            1 => x,
-            repeats => x
-                .reshape([kv_heads, 1, seen, width])
-                .expand([kv_heads, repeats, seen, width])
-                .reshape([heads, seen, width]),
-        };
-
-        let scores = query
-            .matmul(per_query_head(keys.clone()).swap_dims(1, 2))
-            .mul_scalar((width as f64).powf(-0.5));
-        // Each token mixes the trained bias-by-distance profiles per head.
-        let relative = query_input.clone().matmul(a.relative.get()).reshape([tokens, heads, text.d_rel]);
-        let relative = positioned(l2_clip(relative * a.relative_scale.clone(), text.rel_l2_clip_threshold));
-        let bias = relative
-            .reshape([tokens * heads, text.d_rel])
-            .matmul(a.relative_profiles.clone())
-            .reshape([tokens, heads, a.extent])
-            .swap_dims(0, 1)
-            .gather(2, reach.distance.clone().expand(shape))
-            .mask_fill(reach.unbiased.clone().expand(shape), 0.0);
-        let scores = (scores + bias).mask_fill(reach.hidden.clone().expand(shape), f32::NEG_INFINITY);
-        // The sink is one more place to look, holding nothing.
-        let sink = query_input.clone().matmul(a.sink.get()).swap_dims(0, 1).reshape([heads, tokens, 1]);
-        let weights = softmax(Tensor::cat(vec![scores, sink], 2), 2).slice([0..heads, 0..tokens, 0..seen]);
-        let mixed = weights
-            .matmul(per_query_head(values.clone()))
-            .swap_dims(0, 1)
-            .reshape([tokens, heads * width]);
-        let out = (mixed * sigmoid(query_input.matmul(a.gate.get()))).matmul(a.output.get());
-
-        let keep = window.map_or(held, |window| held.min(window - 1 + spare));
-        if keep > 0 {
-            (slot.keys, slot.values) = (Some(newest(&held_keys, keep)), Some(newest(&held_values, keep)));
-        }
-        out
-    }
 }
 
 impl Body for InklingModel {
@@ -538,12 +338,15 @@ impl Body for InklingModel {
         &self.eos
     }
     fn new_state(&self) -> InklingState {
-        let text = &self.config.text_config;
-        let slots = text.num_hidden_layers + (text.loop_config.num_passes - 1) * text.loop_layers();
+        let slots = match &self.layers {
+            Layers::Local(stack) => stack.slots(),
+            Layers::Staged(_) => 0,
+        };
         InklingState {
             position: 0,
             slots: vec![Slot::default(); slots],
             draft: self.drafter.as_ref().map(Drafter::new_state),
+            run: staged::next_run(),
         }
     }
     fn position(&self, state: &InklingState) -> usize {

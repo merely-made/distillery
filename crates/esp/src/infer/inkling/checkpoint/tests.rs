@@ -59,7 +59,7 @@ pub(crate) fn tiny_config() -> InklingConfig {
 }
 
 /// Layers 0..6 NVFP4, 6..12 MXFP8, then one of each float type.
-fn formats() -> Vec<ExpertFormat> {
+pub(crate) fn formats() -> Vec<ExpertFormat> {
     (0..18)
         .map(|layer| match layer {
             0..6 => ExpertFormat::Nvfp4,
@@ -71,7 +71,7 @@ fn formats() -> Vec<ExpertFormat> {
 }
 
 /// Zeroed data for `table`, with every NVFP4 factor made 2 / 1.
-fn data(table: &Table) -> BTreeMap<String, Vec<u8>> {
+pub(crate) fn data(table: &Table) -> BTreeMap<String, Vec<u8>> {
     table
         .iter()
         .map(|(name, (dtype, shape))| {
@@ -88,7 +88,7 @@ fn data(table: &Table) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-fn write(directory: &Path, table: &Table, data: &BTreeMap<String, Vec<u8>>) {
+pub(crate) fn write(directory: &Path, table: &Table, data: &BTreeMap<String, Vec<u8>>) {
     let views: Vec<(&str, TensorView)> = table
         .iter()
         .map(|(name, (dtype, shape))| {

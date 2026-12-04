@@ -30,7 +30,6 @@ use burn::tensor::{Device, Tensor, TensorData};
 
 use super::draft_block::{DraftLayer, Rotation, Shape};
 use super::draft_config::DraftConfig;
-use super::draft_file::DraftFile;
 use super::draft_markov::MarkovHead;
 use super::ops::{cut, norm};
 use super::vision_hold::cpu;
@@ -152,7 +151,7 @@ impl Drafter {
         };
         let started = std::time::Instant::now();
         let config = checkpoint.config().clone();
-        let mut file = DraftFile::open(checkpoint.directory(), &config)?;
+        let mut file = checkpoint.draft_file()?;
         let draft = config.mtp_config.clone().expect("DraftFile::open checks mtp_config");
         let hold = settings.ordinary;
         let layers: Vec<DraftLayer> =

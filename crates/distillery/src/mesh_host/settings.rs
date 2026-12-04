@@ -1,0 +1,367 @@
+// Copyright 2026 Mark Alan Boykin
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// SPDX-License-Identifier: MPL-2.0
+
+//! The settings file a person writes for `distillery-host` (P6, D61, D62).
+//!
+//! TOML, because a person authors and reviews it. Unknown keys are refused.
+//! Nothing here opens a socket or a vault: parsing and validating are the
+//! whole job, so `--check` can print the effective settings on any machine.
+
+use std::collections::BTreeSet;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use mesh::{DevicePolicy, LeasePolicy, NetworkClass, ResourceId};
+use serde::Deserialize;
+
+use crate::mesh_host::delivery::DeliverySettings;
+
+/// A settings failure, in words a person can act on.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("settings file {path}: {message}")]
+    File { path: String, message: String },
+    #[error("settings: {0}")]
+    Invalid(String),
+}
+
+/// Everything `distillery-host` reads.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostSettings {
+    /// Where this host keeps its private state.
+    pub data_root: PathBuf,
+    /// The mesh to join: 64 hex characters, the same on every device.
+    pub mesh_id: String,
+    /// `"wildcard"` (every interface) or `"loopback"` (this machine only).
+    #[serde(default = "default_bind")]
+    pub bind: String,
+    pub identity: IdentitySettings,
+    #[serde(default)]
+    pub discovery: DiscoverySettings,
+    #[serde(default)]
+    pub courier: CourierSettings,
+    #[serde(default)]
+    pub lease: LeaseSettings,
+    #[serde(default)]
+    pub device: DeviceSettings,
+    #[serde(default)]
+    pub resident: ResidentToml,
+}
+
+fn default_bind() -> String {
+    "wildcard".into()
+}
+
+/// Where the host's identity comes from.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdentitySettings {
+    /// The Personae profile name this installation speaks as.
+    pub profile: String,
+    /// Only `"seed-file"`: a person-made file of 64 hex characters, a master
+    /// seed kept on this disk.
+    pub source: String,
+    /// The seed file.
+    pub path: Option<PathBuf>,
+}
+
+impl IdentitySettings {
+    fn validate(&self) -> Result<(), SettingsError> {
+        let bad = |m: &str| Err(SettingsError::Invalid(m.into()));
+        if self.profile.trim().is_empty() {
+            return bad("identity.profile is empty");
+        }
+        match self.source.as_str() {
+            "seed-file" if self.path.is_none() => bad("identity.path is needed for a seed-file"),
+            "seed-file" => Ok(()),
+            other => Err(SettingsError::Invalid(format!(
+                "identity.source {other:?} is not \"seed-file\""
+            ))),
+        }
+    }
+}
+
+/// D62: peer finding is a setting.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoverySettings {
+    /// Look for peers on the local network.
+    #[serde(default = "yes")]
+    pub mdns: bool,
+    /// Known peers, by transport key and address.
+    #[serde(default)]
+    pub peers: Vec<ListedPeer>,
+}
+
+impl Default for DiscoverySettings {
+    fn default() -> Self {
+        Self {
+            mdns: true,
+            peers: Vec::new(),
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// One peer a person listed.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListedPeer {
+    /// The peer's transport key: 64 hex characters, printed by its `--check`.
+    pub key: String,
+    /// `host:port`, printed by its start-up line.
+    pub addr: SocketAddr,
+}
+
+/// D57: how a delivery may run.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CourierSettings {
+    pub timeout_secs: u64,
+    pub retries: u32,
+    pub retry_wait_ms: u64,
+    pub cancel_poll_ms: u64,
+}
+
+impl Default for CourierSettings {
+    fn default() -> Self {
+        let d = DeliverySettings::default();
+        Self {
+            timeout_secs: d.timeout.as_secs(),
+            retries: d.retries,
+            retry_wait_ms: d.retry_wait.as_millis() as u64,
+            cancel_poll_ms: d.cancel_poll.as_millis() as u64,
+        }
+    }
+}
+
+impl CourierSettings {
+    pub fn delivery(&self) -> DeliverySettings {
+        DeliverySettings {
+            timeout: Duration::from_secs(self.timeout_secs),
+            retries: self.retries,
+            retry_wait: Duration::from_millis(self.retry_wait_ms),
+            cancel_poll: Duration::from_millis(self.cancel_poll_ms),
+        }
+    }
+}
+
+/// Lease terms this host applies when it reads other devices' leases.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LeaseSettings {
+    /// Clock disagreement tolerated between devices, in milliseconds.
+    pub max_skew_ms: u64,
+}
+
+impl Default for LeaseSettings {
+    fn default() -> Self {
+        Self {
+            max_skew_ms: LeasePolicy::default().max_skew_ms,
+        }
+    }
+}
+
+/// The budget and the lending rules.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DeviceSettings {
+    /// Memory this host offers to jobs, in MiB.
+    pub memory_mib: u32,
+    /// Whether this host offers a GPU.
+    pub gpu: bool,
+    pub max_concurrent_jobs: u32,
+    pub min_idle_ms: u64,
+    pub min_battery_pct: u8,
+    pub max_thermal_c: u16,
+    /// `"offline"`, `"metered"`, `"wifi"` or `"wired"`.
+    pub min_network: String,
+    pub reclaim_grace_ms: u64,
+    /// Resource ids this host will run. Empty means every registered one.
+    pub allowed_resources: Vec<String>,
+}
+
+impl Default for DeviceSettings {
+    fn default() -> Self {
+        Self {
+            memory_mib: 4096,
+            gpu: false,
+            max_concurrent_jobs: 1,
+            min_idle_ms: 0,
+            min_battery_pct: 0,
+            max_thermal_c: 0,
+            min_network: "offline".into(),
+            reclaim_grace_ms: 0,
+            allowed_resources: Vec::new(),
+        }
+    }
+}
+
+impl DeviceSettings {
+    pub fn policy(&self) -> Result<DevicePolicy, SettingsError> {
+        let min_network = match self.min_network.as_str() {
+            "offline" => NetworkClass::Offline,
+            "metered" => NetworkClass::Metered,
+            "wifi" => NetworkClass::Wifi,
+            "wired" => NetworkClass::Wired,
+            other => return Err(SettingsError::Invalid(format!("device.min_network {other:?}"))),
+        };
+        let mut allowed = BTreeSet::new();
+        for raw in &self.allowed_resources {
+            allowed.insert(ResourceId::parse(raw).map_err(|e| {
+                SettingsError::Invalid(format!("device.allowed_resources {raw:?}: {e}"))
+            })?);
+        }
+        Ok(DevicePolicy {
+            min_idle_ms: self.min_idle_ms,
+            min_battery_pct: self.min_battery_pct,
+            max_thermal_c: self.max_thermal_c,
+            min_network,
+            max_concurrent_jobs: self.max_concurrent_jobs,
+            allowed_resources: allowed,
+            reclaim_grace_ms: self.reclaim_grace_ms,
+            ..DevicePolicy::permissive()
+        })
+    }
+}
+
+/// The resident loop's cadences.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ResidentToml {
+    pub tick_ms: u64,
+    /// Checkpoint cadence in seconds; `0` leaves maintenance manual.
+    pub maintenance_secs: u64,
+    pub blob_gc_secs: u64,
+    pub collect_after_checkpoint: bool,
+}
+
+impl Default for ResidentToml {
+    fn default() -> Self {
+        Self {
+            tick_ms: 250,
+            maintenance_secs: 60,
+            blob_gc_secs: 60,
+            collect_after_checkpoint: false,
+        }
+    }
+}
+
+impl HostSettings {
+    /// Read and validate a settings file.
+    pub fn load(path: &Path) -> Result<Self, SettingsError> {
+        let file = |message: String| SettingsError::File {
+            path: path.display().to_string(),
+            message,
+        };
+        let text = std::fs::read_to_string(path).map_err(|e| file(e.to_string()))?;
+        let settings: Self = toml::from_str(&text).map_err(|e| file(e.to_string()))?;
+        settings.validate()?;
+        Ok(settings)
+    }
+
+    /// Check every value that has a rule, so a bad file fails before anything
+    /// binds.
+    pub fn validate(&self) -> Result<(), SettingsError> {
+        let bad = |m: String| Err(SettingsError::Invalid(m));
+        hex32(&self.mesh_id, "mesh_id")?;
+        if self.bind != "wildcard" && self.bind != "loopback" {
+            return bad(format!("bind {:?} is not \"wildcard\" or \"loopback\"", self.bind));
+        }
+        self.identity.validate()?;
+        for peer in &self.discovery.peers {
+            hex32(&peer.key, "discovery.peers key")?;
+        }
+        self.courier.delivery().validate().map_err(|m| SettingsError::Invalid(m.into()))?;
+        if self.resident.tick_ms == 0 || self.resident.blob_gc_secs == 0 {
+            return bad("resident.tick_ms and resident.blob_gc_secs must be above zero".into());
+        }
+        self.device.policy()?;
+        Ok(())
+    }
+
+    pub fn mesh_id_bytes(&self) -> Result<[u8; 32], SettingsError> {
+        hex32(&self.mesh_id, "mesh_id")
+    }
+
+    pub fn loopback(&self) -> bool {
+        self.bind == "loopback"
+    }
+}
+
+/// 64 hex characters to 32 bytes.
+pub fn hex32(text: &str, what: &str) -> Result<[u8; 32], SettingsError> {
+    let text = text.trim();
+    let bad = || SettingsError::Invalid(format!("{what} must be 64 hex characters"));
+    if text.len() != 64 || !text.is_ascii() {
+        return Err(bad());
+    }
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
+    }
+    Ok(out)
+}
+
+pub fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: &str = r#"
+data_root = "/tmp/x"
+mesh_id = "0101010101010101010101010101010101010101010101010101010101010101"
+[identity]
+profile = "p"
+source = "seed-file"
+path = "seed.hex"
+"#;
+
+    fn parse(text: &str) -> Result<HostSettings, SettingsError> {
+        let s: HostSettings =
+            toml::from_str(text).map_err(|e| SettingsError::Invalid(e.to_string()))?;
+        s.validate()?;
+        Ok(s)
+    }
+
+    #[test]
+    fn a_minimal_file_gets_mdns_on_and_the_courier_defaults() {
+        let s = parse(MIN).unwrap();
+        assert!(s.discovery.mdns && s.discovery.peers.is_empty());
+        assert_eq!(s.courier.delivery(), DeliverySettings::default());
+        assert!(!s.loopback());
+    }
+
+    #[test]
+    fn unknown_keys_are_refused_at_every_level() {
+        assert!(parse(&format!("{MIN}\nsurprise = 1")).is_err());
+        assert!(parse(&format!("{MIN}\n[courier]\ntimeout_secs = 5\nretries = 1\nretry_wait_ms = 1\ncancel_poll_ms = 1\nextra = 2")).is_err());
+        assert!(parse(&MIN.replace("source = \"seed-file\"", "source = \"seed-file\"\nnope = 1")).is_err());
+    }
+
+    #[test]
+    fn bad_values_fail_before_anything_binds() {
+        assert!(parse(&MIN.replace("0101", "zz01")).is_err());
+        assert!(parse(&format!("{MIN}\n[discovery]\npeers = [{{ key = \"ab\", addr = \"127.0.0.1:1\" }}]")).is_err());
+        assert!(parse(&MIN.replace("path = \"seed.hex\"\n", "")).is_err());
+    }
+
+    #[test]
+    fn only_the_seed_file_source_is_accepted() {
+        assert!(parse(&MIN.replace("seed-file", "custodian")).is_err());
+        assert!(parse(&MIN.replace("seed-file", "vault")).is_err());
+        assert!(parse(&MIN.replace("path = \"seed.hex\"", "path = \"seed.hex\"\napp = \"x\"")).is_err());
+        assert!(parse(&MIN.replace("path = \"seed.hex\"", "path = \"seed.hex\"\ntimeout_ms = 5")).is_err());
+    }
+}

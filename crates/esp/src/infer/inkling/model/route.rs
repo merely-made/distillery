@@ -13,15 +13,17 @@ use burn::tensor::{IndexingUpdateOp, Int, Tensor, TensorData};
 
 use super::super::ops::{rms, softcap};
 use super::super::probe::{self, Cat};
+use super::super::experts::Experts;
 use super::super::weights::MessageGate;
-use super::{InklingModel, backend};
+use super::backend;
+use super::stack::Stack;
 use crate::infer::InferError;
 
-impl InklingModel {
+impl Stack {
     /// The routed experts' answer for each token of `x`.
-    pub(super) fn experts_of(&self, layer: usize, x: Tensor<2>) -> Result<Tensor<2>, InferError> {
+    pub(super) fn experts_of(&self, bank: &Experts, layer: usize, x: Tensor<2>) -> Result<Tensor<2>, InferError> {
         let text = &self.config.text_config;
-        let w = &self.weights.layers[layer];
+        let w = self.weights.layer(layer);
         let [tokens, hidden] = x.dims();
         let (experts, chosen, intermediate) = (text.n_routed_experts, text.num_experts_per_tok, text.intermediate_size);
         let router = probe::span(Cat::Router);
@@ -45,7 +47,7 @@ impl InklingModel {
         let _span = probe::span(Cat::ExpertMul);
         let mut out = Tensor::<2>::zeros([tokens, hidden], &self.device);
         for (expert, (tokens_of, weights)) in routed {
-            let held = self.experts.get(layer, expert)?;
+            let held = bank.get(layer, expert)?;
             let count = tokens_of.len();
             let rows = Tensor::<1, Int>::from_data(TensorData::new(tokens_of, [count]), &self.device);
             let both = x.clone().select(0, rows.clone()).matmul(held.gate_up.clone());

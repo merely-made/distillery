@@ -47,13 +47,23 @@
 //! [mesh host lanes plan](https://github.com/merely-made/mere/blob/main/design_docs/mere_docs/implementation_strategy/2026-08-09_mesh_host_lanes_plan.md).
 
 pub mod courier;
+pub mod app;
+pub mod config;
+pub mod deliver;
+pub mod delivery;
+pub mod discovery;
 pub mod host;
 pub mod inflight;
+pub mod runs;
 pub mod sense;
+pub mod settings;
+pub mod step;
 
 pub use courier::{
-    BlobCourier, CourierError, NoCourier, TransportBlobSpace, TransportCourier, deliver_inputs,
+    BlobCourier, CourierError, NoCourier, TransportBlobSpace, TransportCourier,
 };
+pub use deliver::{PIECES_INPUT, deliver_inputs};
+pub use delivery::{Delivery, DeliveryLog, DeliveryOutcome, DeliverySettings, FetchReport};
 pub use host::{BlobSpace, HostConfig, HostError, MeshHost, Step};
 pub use inflight::{RunOutcome, still_held};
 pub use sense::{Clock, ConditionSource, ManualClock, ObservedConditions, SystemClock};

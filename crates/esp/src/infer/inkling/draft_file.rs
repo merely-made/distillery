@@ -11,19 +11,16 @@
 //! vLLM's `Inkling2DSparkModel.load_weights` takes (all bf16).
 
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
 
-use safetensors::tensor::{Dtype, Metadata, TensorInfo};
+use safetensors::tensor::Dtype;
 
 use super::InklingConfig;
 use super::bad_weights;
 use super::draft_config::DraftConfig;
+use super::source::{TensorSource, Tensors};
 use crate::infer::InferError;
 
 pub(super) const FILE: &str = "mtp.safetensors";
-const HEADER_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// Every tensor the file must hold, with its shape; all are bf16.
 pub(super) fn expected(draft: &DraftConfig, padded_vocab: usize) -> BTreeMap<String, Vec<usize>> {
@@ -64,50 +61,21 @@ pub(super) fn expected(draft: &DraftConfig, padded_vocab: usize) -> BTreeMap<Str
 }
 
 pub(super) struct DraftFile {
-    file: File,
-    data_start: u64,
-    tensors: BTreeMap<String, TensorInfo>,
+    source: Box<dyn TensorSource>,
+    tensors: Tensors,
 }
 
 impl DraftFile {
-    /// Open `directory`'s head file and check it against `config`.
-    pub(super) fn open(directory: &Path, config: &InklingConfig) -> Result<Self, InferError> {
+    /// The head's tensors from any source, checked against `config`.
+    pub(super) fn from_source(
+        source: Box<dyn TensorSource>,
+        tensors: Tensors,
+        config: &InklingConfig,
+    ) -> Result<Self, InferError> {
         let draft = config
             .mtp_config
             .as_ref()
             .ok_or_else(|| bad_weights("drafting is on but config.json has no mtp_config"))?;
-        let path = directory.join(FILE);
-        let mut file = File::open(&path).map_err(|error| bad_weights(format!("{}: {error}", path.display())))?;
-        let length = file.metadata().map_err(bad_weights)?.len();
-        let mut prefix = [0u8; 8];
-        file.read_exact(&mut prefix).map_err(bad_weights)?;
-        let header_length = u64::from_le_bytes(prefix);
-        if header_length > HEADER_LIMIT || header_length.checked_add(8).is_none_or(|n| n > length) {
-            return Err(bad_weights(format!("{FILE}: invalid header length")));
-        }
-        let mut header = vec![0; header_length as usize];
-        file.read_exact(&mut header).map_err(bad_weights)?;
-        let metadata: Metadata = serde_json::from_slice(&header).map_err(bad_weights)?;
-        let mut infos: Vec<(String, TensorInfo)> =
-            metadata.tensors().into_iter().map(|(name, info)| (name, info.clone())).collect();
-        infos.sort_by_key(|(_, info)| info.data_offsets);
-        let mut next = 0usize;
-        for (name, info) in &infos {
-            let bytes = info
-                .shape
-                .iter()
-                .try_fold(1usize, |n, &d| n.checked_mul(d))
-                .and_then(|n| n.checked_mul(info.dtype.bitsize()))
-                .map(|bits| bits.div_ceil(8));
-            if info.data_offsets.0 != next || bytes != info.data_offsets.1.checked_sub(next) {
-                return Err(bad_weights(format!("{FILE}: invalid tensor offsets: {name}")));
-            }
-            next = info.data_offsets.1;
-        }
-        if next as u64 != length - 8 - header_length {
-            return Err(bad_weights(format!("{FILE}: data size disagrees with the header")));
-        }
-        let tensors: BTreeMap<String, TensorInfo> = infos.into_iter().collect();
         let table = expected(draft, config.text_config.vocab_size);
         if let Some(name) = tensors.keys().find(|name| !table.contains_key(*name)) {
             return Err(bad_weights(format!("{FILE}: unexpected tensor {name}")));
@@ -121,16 +89,30 @@ impl DraftFile {
                 )));
             }
         }
-        Ok(Self { file, data_start: 8 + header_length, tensors })
+        Ok(Self { source, tensors })
+    }
+
+    /// Every tensor's name and table entry.
+    pub(super) fn tensors(&self) -> &Tensors {
+        &self.tensors
+    }
+
+    /// Bytes `range` of a tensor as stored, into `out`.
+    pub(super) fn read_into(&mut self, name: &str, range: std::ops::Range<usize>, out: &mut [u8]) -> Result<(), InferError> {
+        let info = self.tensors.get(name).ok_or_else(|| bad_weights(format!("{FILE}: no tensor {name}")))?.clone();
+        let (start, end) = info.data_offsets;
+        if range.end > end - start || range.len() != out.len() {
+            return Err(bad_weights(format!("{FILE}: range outside {name}")));
+        }
+        self.source.read_into(name, &info, range, out)
     }
 
     /// A tensor as stored.
     pub(super) fn bf16(&mut self, name: &str) -> Result<Vec<half::bf16>, InferError> {
         let info = self.tensors.get(name).ok_or_else(|| bad_weights(format!("{FILE}: no tensor {name}")))?;
         let (start, end) = info.data_offsets;
-        self.file.seek(SeekFrom::Start(self.data_start + start as u64)).map_err(bad_weights)?;
         let mut bytes = vec![0; end - start];
-        self.file.read_exact(&mut bytes).map_err(bad_weights)?;
+        self.read_into(name, 0..end - start, &mut bytes)?;
         let values: Vec<half::bf16> = bytes.as_chunks::<2>().0.iter().map(|b| half::bf16::from_le_bytes(*b)).collect();
         if values.iter().any(|v| !v.is_finite()) {
             return Err(bad_weights(format!("{FILE}: non-finite value in {name}")));

@@ -23,15 +23,15 @@
 //! keys and does the obvious thing with them.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 
 use mesh::{
-    BlobRef, BlobSink, BlobSource, JobControl, JobSpec, LeaseActivity, NamespaceError,
-    namespace::BoxFuture,
+    BlobRef, BlobSink, BlobSource, Digest, DigestAlg, NamespaceError, namespace::BoxFuture,
 };
-use transport::{BlobHash, BlobStore, P2pandaTransport, PeerID};
+use transport::{BlobError, BlobHash, BlobStore, P2pandaTransport, PeerID};
 
-use crate::mesh_host::host::BlobSpace;
+use crate::mesh_host::delivery::{DeliverySettings, FetchReport};
 
 /// Why a fetch could not happen. A blob nobody served is **not** an error here:
 /// that is `Ok(false)`, and the run will fail with `MissingBlob`, which the
@@ -55,6 +55,29 @@ pub trait BlobCourier: Send + Sync {
         blob: &'a BlobRef,
         from: &'a [[u8; 32]],
     ) -> BoxFuture<'a, Result<bool, CourierError>>;
+
+    /// Whether the blob is already here, asked of the store and never by
+    /// reading the bytes. A courier with no store says no.
+    fn holds<'a>(&'a self, _blob: &'a BlobRef) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
+
+    /// [`fetch`](Self::fetch) with the account of how it went. A courier that
+    /// makes no attempts reports zero, which the supervisor does not record.
+    fn fetch_reported<'a>(
+        &'a self,
+        blob: &'a BlobRef,
+        from: &'a [[u8; 32]],
+    ) -> BoxFuture<'a, Result<FetchReport, CourierError>> {
+        Box::pin(async move {
+            let served = self.fetch(blob, from).await?;
+            Ok(FetchReport {
+                served_by: None,
+                attempts: u32::from(served),
+                last_error: None,
+            })
+        })
+    }
 }
 
 /// A host with no delivery lane. Every job must already hold its own inputs.
@@ -135,6 +158,77 @@ impl TransportBlobSpace {
         self.blobs.has(hash).await.unwrap_or(false)
     }
 
+    /// Import a file by path. The store streams it from disk, so a model
+    /// larger than memory never passes through a `Vec`.
+    pub async fn put_path(&self, path: &Path) -> Result<BlobRef, NamespaceError> {
+        let backend = |err: String| NamespaceError::Backend(err);
+        let byte_len = std::fs::metadata(path)
+            .map_err(|err| backend(format!("{}: {err}", path.display())))?
+            .len();
+        let add = self.blobs.store().blobs().add_path(path);
+        let hash = if self.mesh_id.is_some() {
+            // Hold the bytes with a temporary tag while the mesh tag lands.
+            let held = add
+                .temp_tag()
+                .await
+                .map_err(|err| backend(format!("import {}: {err:?}", path.display())))?;
+            let hash = BlobHash::from(held.hash());
+            let blob = Self::ref_of(hash, byte_len);
+            if let Some(tag) = self.tag(&blob) {
+                self.blobs
+                    .pin(tag, hash)
+                    .await
+                    .map_err(|err| backend(err.to_string()))?;
+            }
+            hash
+        } else {
+            let found = add
+                .with_tag()
+                .await
+                .map_err(|err| backend(format!("import {}: {err:?}", path.display())))?;
+            BlobHash::from(found.hash)
+        };
+        Ok(Self::ref_of(hash, byte_len))
+    }
+
+    fn ref_of(hash: BlobHash, byte_len: u64) -> BlobRef {
+        BlobRef {
+            digest: Digest {
+                alg: DigestAlg::Blake3,
+                bytes: hash.to_bytes().to_vec(),
+            },
+            byte_len,
+        }
+    }
+
+    /// Write a held blob out to a file, streamed.
+    pub async fn export_path(&self, blob: &BlobRef, path: &Path) -> Result<(), NamespaceError> {
+        let hash = blob_hash(blob).map_err(|err| NamespaceError::Backend(err.to_string()))?;
+        self.blobs
+            .store()
+            .blobs()
+            .export(hash, path)
+            .await
+            .map(|_| ())
+            .map_err(|err| NamespaceError::Backend(format!("export: {err:?}")))
+    }
+
+    /// Up to `length` bytes from `offset`, and the blob's total length.
+    pub async fn read_range(
+        &self,
+        blob: &BlobRef,
+        offset: u64,
+        length: usize,
+    ) -> Result<(Vec<u8>, u64), NamespaceError> {
+        let hash = blob_hash(blob).map_err(|err| NamespaceError::Backend(err.to_string()))?;
+        let (bytes, total) = self
+            .blobs
+            .read_range(hash, offset, length)
+            .await
+            .map_err(|err| NamespaceError::Backend(err.to_string()))?;
+        Ok((bytes.to_vec(), total))
+    }
+
     /// Release this mesh's custody claims for settled blobs.
     ///
     /// The backing store may still hold a hash because another mesh or
@@ -176,6 +270,9 @@ impl TransportBlobSpace {
 }
 
 impl BlobSource for TransportBlobSpace {
+    /// The namespace's read returns the blob whole, so this is a `Vec` by
+    /// contract. Read big blobs with [`read_range`](TransportBlobSpace::read_range)
+    /// or [`export_path`](TransportBlobSpace::export_path) instead.
     fn fetch<'a>(
         &'a self,
         blob: &'a BlobRef,
@@ -184,20 +281,12 @@ impl BlobSource for TransportBlobSpace {
             let Ok(hash) = blob_hash(blob) else {
                 return Ok(None);
             };
-            if !self
-                .blobs
-                .has(hash)
-                .await
-                .map_err(|err| NamespaceError::Backend(err.to_string()))?
-            {
-                return Ok(None);
+            // `get_bytes` checks presence itself and says NotFound.
+            match self.blobs.get_bytes(hash).await {
+                Ok(bytes) => Ok(Some(bytes.to_vec())),
+                Err(BlobError::NotFound(_)) => Ok(None),
+                Err(err) => Err(NamespaceError::Backend(err.to_string())),
             }
-            let bytes = self
-                .blobs
-                .get_bytes(hash)
-                .await
-                .map_err(|err| NamespaceError::Backend(err.to_string()))?;
-            Ok(Some(bytes.to_vec()))
         })
     }
 }
@@ -213,6 +302,7 @@ pub struct TransportCourier {
     transport: Arc<P2pandaTransport>,
     blobs: Arc<BlobStore>,
     mesh_id: Option<[u8; 32]>,
+    settings: DeliverySettings,
 }
 
 impl TransportCourier {
@@ -221,6 +311,7 @@ impl TransportCourier {
             transport,
             blobs,
             mesh_id: None,
+            settings: DeliverySettings::default(),
         }
     }
 
@@ -234,6 +325,29 @@ impl TransportCourier {
             transport,
             blobs,
             mesh_id: Some(mesh_id),
+            settings: DeliverySettings::default(),
+        }
+    }
+
+    /// Take the owner's timeout and retry settings.
+    pub fn with_settings(mut self, settings: DeliverySettings) -> Self {
+        self.settings = settings;
+        self
+    }
+
+    async fn fetch_once(&self, peer: PeerID, hash: BlobHash) -> Result<(), BlobError> {
+        // iroh-blobs verifies the BLAKE3 tree as it transfers, so a peer
+        // that sends the wrong bytes fails here rather than handing the
+        // namespace something it would have to catch later. Over a store on
+        // disk it asks only for the ranges still missing.
+        match self.mesh_id {
+            Some(mesh_id) => {
+                let tag = mesh_blob_tag(mesh_id, hash.to_bytes());
+                self.blobs
+                    .fetch_from_named(&self.transport, peer, hash, tag)
+                    .await
+            },
+            None => self.blobs.fetch_from(&self.transport, peer, hash).await,
         }
     }
 }
@@ -244,58 +358,53 @@ impl BlobCourier for TransportCourier {
         blob: &'a BlobRef,
         from: &'a [[u8; 32]],
     ) -> BoxFuture<'a, Result<bool, CourierError>> {
+        Box::pin(async move { Ok(self.fetch_reported(blob, from).await?.served_by.is_some()) })
+    }
+
+    fn holds<'a>(&'a self, blob: &'a BlobRef) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            match blob_hash(blob) {
+                Ok(hash) => self.blobs.has(hash).await.unwrap_or(false),
+                Err(_) => false,
+            }
+        })
+    }
+
+    fn fetch_reported<'a>(
+        &'a self,
+        blob: &'a BlobRef,
+        from: &'a [[u8; 32]],
+    ) -> BoxFuture<'a, Result<FetchReport, CourierError>> {
         Box::pin(async move {
             let hash = blob_hash(blob)?;
+            let mut report = FetchReport::default();
             for author in from {
                 let Ok(peer) = PeerID::from_bytes(author) else {
                     continue;
                 };
-                // iroh-blobs verifies the BLAKE3 tree as it transfers, so a peer
-                // that sends the wrong bytes fails here rather than handing the
-                // namespace something it would have to catch later.
-                let fetched = match self.mesh_id {
-                    Some(mesh_id) => {
-                        let tag = mesh_blob_tag(mesh_id, hash.to_bytes());
-                        self.blobs
-                            .fetch_from_named(&self.transport, peer, hash, tag)
-                            .await
-                    },
-                    None => self.blobs.fetch_from(&self.transport, peer, hash).await,
-                };
-                if fetched.is_ok() {
-                    return Ok(true);
+                for attempt in 0..=self.settings.retries {
+                    if attempt > 0 {
+                        tokio::time::sleep(self.settings.retry_wait).await;
+                    }
+                    report.attempts += 1;
+                    match tokio::time::timeout(self.settings.timeout, self.fetch_once(peer, hash))
+                        .await
+                    {
+                        Ok(Ok(())) => {
+                            report.served_by = Some(*author);
+                            return Ok(report);
+                        },
+                        Ok(Err(err)) => report.last_error = Some(err.to_string()),
+                        Err(_) => {
+                            report.last_error =
+                                Some(format!("no finish within {:?}", self.settings.timeout));
+                        },
+                    }
                 }
             }
-            Ok(false)
+            Ok(report)
         })
     }
-}
-
-/// Bring every input a job names onto this device, then say so.
-///
-/// Called **inside** the spawned run, after the lease is granted: fetching
-/// before the grant spends bandwidth on races the device may lose. Transfer
-/// time is therefore lease time, which is exactly why the run reports
-/// [`LeaseActivity::Fetching`] while it happens — a downloading device and a
-/// stalled one must not look the same to the ring.
-pub async fn deliver_inputs(
-    spec: &JobSpec,
-    blobs: &dyn BlobSpace,
-    courier: &dyn BlobCourier,
-    from: &[[u8; 32]],
-    control: &JobControl,
-) {
-    control.set_activity(LeaseActivity::Fetching);
-    for input in &spec.inputs {
-        let held = matches!(blobs.as_source().fetch(&input.blob).await, Ok(Some(_)));
-        if held {
-            continue;
-        }
-        // A failure here is deliberately not fatal: `run_job` will fail on the
-        // missing input with the error that says so precisely.
-        let _ = courier.fetch(&input.blob, from).await;
-    }
-    control.set_activity(LeaseActivity::Preparing);
 }
 
 #[cfg(test)]

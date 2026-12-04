@@ -298,6 +298,13 @@ required-features = [
 ]
 
 [[example]]
+name = "inkling_library"
+required-features = [
+    "inkling",
+    "model-session",
+]
+
+[[example]]
 name = "qualify_inference_model"
 required-features = [
     "decoder",
@@ -346,6 +353,10 @@ name = "inkling_tiny_drafting"
 required-features = ["inkling", "decoder-flex"]
 
 [[test]]
+name = "inkling_tiny_stages"
+required-features = ["inkling", "decoder-flex"]
+
+[[test]]
 name = "inkling_draft_scores"
 required-features = ["inkling", "decoder-flex"]
 
@@ -384,6 +395,10 @@ required-features = ["inkling", "decoder-flex", "decoder-wgpu"]
 [[test]]
 name = "inkling_durable"
 required-features = ["inkling", "decoder-flex"]
+
+[[test]]
+name = "inkling_library"
+required-features = ["inkling", "decoder-flex", "model-session"]
 
 [[test]]
 name = "inkling_chat"

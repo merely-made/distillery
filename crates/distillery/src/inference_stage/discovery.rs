@@ -206,15 +206,16 @@ pub(super) async fn query(
             credential: Vec::new(),
             request,
             start: 0,
+            run: 0,
+            capture: false,
+            to: 0,
             operation,
         })
         .map_err(|e| e.to_string())?;
         notochord::write_frame(&mut stream, &bytes, CONTROL_BYTES as u32)
             .await
             .map_err(|e| e.to_string())?;
-        notochord::read_frame(&mut stream, CONTROL_BYTES as u32)
-            .await
-            .map_err(|e| e.to_string())
+        super::chain::read_reply(&mut stream, CONTROL_BYTES).await
     })
     .await
     .map_err(|_| "stage discovery timed out".to_string())?

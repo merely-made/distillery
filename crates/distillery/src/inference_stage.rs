@@ -18,18 +18,22 @@ pub use lane::{
 mod discovery;
 pub use discovery::{StageCatalog, StageOffer, library_stage_catalog};
 pub mod automatic;
+mod chain;
+pub use chain::{StageChain, StagePeer, StageShape, StageTraffic};
+#[cfg(feature = "inference-inkling")]
+mod inkling;
+#[cfg(feature = "inference-inkling")]
+pub use inkling::{InklingChain, inkling_directory_stage_factory};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use esp::infer::decoder::stage::{
-    DecoderStage, LayerRange, StageExecutor, StageHidden, decode_hidden, encode_hidden,
-};
+use esp::infer::decoder::stage::{LayerRange, ServedStage, WireCall};
 use esp::infer::{
     InferError,
-    decoder::{DecoderDevice, WeightFormat},
+    decoder::DecoderDevice,
 };
 use mesh::{
     JobBoard, JobControl, JobId, LeaseId, LeasePolicy, MeshResource, Prepared, RemoteAdmission,
@@ -43,8 +47,9 @@ use crate::authority::RemoteSessionProjection;
 use crate::gpu::{GpuAccess, GpuGuard};
 use crate::mesh_host::Clock;
 
-/// Protocol on the resident's existing authenticated iroh endpoint.
-pub const STAGE_ALPN: &str = "mere/inference-stage/v1";
+/// Protocol on the resident's existing authenticated iroh endpoint: v2, a
+/// named list of tensors for every body (inkling-body D53).
+pub const STAGE_ALPN: &str = "mere/inference-stage/v2";
 const CONTROL_BYTES: usize = 16 * 1024;
 
 /// Device-addressed resource offers prevent another host claiming a range
@@ -99,7 +104,7 @@ impl StageSettings {
 /// Returned by the owner factory inside the supervised run. Guard outlives
 /// tensor drain and destruction, including cancellation during model load.
 pub struct StageRuntime {
-    stage: Option<DecoderStage>,
+    stage: Option<Box<dyn ServedStage>>,
     guard: Option<GpuGuard>,
     busy: Option<BusyPermit>,
     loading_device: Option<DecoderDevice>,
@@ -114,18 +119,18 @@ impl Drop for BusyPermit {
 
 impl StageRuntime {
     /// A CPU stage without a GPU ownership guard.
-    pub fn cpu(stage: DecoderStage) -> Self {
+    pub fn cpu(stage: impl ServedStage + 'static) -> Self {
         Self {
-            stage: Some(stage),
+            stage: Some(Box::new(stage)),
             guard: None,
             busy: None,
             loading_device: None,
         }
     }
     /// A stage whose hardware remains owned through drain and destruction.
-    pub fn guarded(stage: DecoderStage, guard: GpuGuard) -> Self {
+    pub fn guarded(stage: impl ServedStage + 'static, guard: GpuGuard) -> Self {
         Self {
-            stage: Some(stage),
+            stage: Some(Box::new(stage)),
             guard: Some(guard),
             busy: None,
             loading_device: None,
@@ -135,7 +140,7 @@ impl StageRuntime {
         let mut result = self
             .stage
             .as_ref()
-            .map(DecoderStage::drain)
+            .map(|stage| stage.drain())
             .transpose()
             .map_err(|e| e.to_string());
         if self.stage.is_none() {
@@ -236,7 +241,7 @@ pub fn library_stage_factory<B: eidetic::Store + Send + 'static>(
         let stage = resolved
             .load_stage(&device, &loader, request.range, &guarded_source)
             .map_err(|e| e.to_string())?;
-        runtime.stage = Some(stage);
+        runtime.stage = Some(Box::new(stage));
         control.check().map_err(|e| e.to_string())?;
         Ok(runtime)
     })
@@ -311,7 +316,7 @@ impl StageService {
         let service = Arc::new(Self {
             descriptor: ResourceDescriptor {
                 resource: stage_resource(author),
-                implementation: mesh::ImplementationId::parse("distillery.inference-stage/v1")
+                implementation: mesh::ImplementationId::parse("distillery.inference-stage/v2")
                     .unwrap(),
                 requires: settings.requires,
                 verification: mesh::VerificationClass::ProducerOnly,
@@ -568,6 +573,9 @@ impl StageService {
             stream.shutdown().await.map_err(|e| e.to_string())?;
             return Ok(());
         }
+        if call.operation == StageOperation::Rewind {
+            return self.serve_rewind(run, call, &claim, peer, &mut stream).await;
+        }
         let hidden = zeroize::Zeroizing::new(
             notochord::read_frame(&mut stream, self.settings.max_hidden_bytes as u32)
                 .await
@@ -588,7 +596,7 @@ impl StageService {
             }
             let stage = runtime.stage.as_mut().ok_or("stage runtime closed")?;
             let output = stage
-                .forward_bytes(&hidden, call.start, limit)
+                .forward_wire(call.wire(), &hidden, limit)
                 .map_err(|e| e.to_string())?;
             work.control
                 .report(work.control.progress().done.saturating_add(1), 0);
@@ -598,6 +606,39 @@ impl StageService {
         .map_err(|e| e.to_string())??;
         self.admit(&claim, peer)?;
         notochord::write_frame(&mut stream, &output, self.settings.max_hidden_bytes as u32)
+            .await
+            .map_err(|e| e.to_string())?;
+        stream.shutdown().await.map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    async fn serve_rewind(
+        &self,
+        run: Arc<ActiveRun>,
+        call: StageCall,
+        claim: &RemoteSessionClaim,
+        peer: [u8; 32],
+        stream: &mut transport::P2pandaStream,
+    ) -> Result<(), String> {
+        tokio::task::spawn_blocking(move || {
+            let runtime = run
+                .runtime
+                .lock()
+                .map_err(|_| "stage runtime poisoned".to_string())?;
+            if run.closed.load(Ordering::SeqCst)
+                || run.control.signal() != mesh::ControlSignal::Continue
+            {
+                return Err("stage reclaimed".to_string());
+            }
+            let stage = runtime.stage.as_ref().ok_or("stage runtime closed")?;
+            stage
+                .rewind(call.wire(), call.to)
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        self.admit(claim, peer)?;
+        notochord::write_frame(stream, b"rewound", CONTROL_BYTES as u32)
             .await
             .map_err(|e| e.to_string())?;
         stream.shutdown().await.map_err(|e| e.to_string())?;
@@ -859,6 +900,7 @@ enum StageOperation {
     ReleaseReservation,
     Probe,
     Forward,
+    Rewind,
     Finish,
 }
 
@@ -868,309 +910,25 @@ struct StageCall {
     credential: Vec<u8>,
     request: StageRequest,
     start: usize,
+    /// The run a stage's state belongs to; a forward at 0 begins it.
+    #[serde(default)]
+    run: u64,
+    /// Return the states a draft head reads (Inkling).
+    #[serde(default)]
+    capture: bool,
+    /// Where a rewind lands.
+    #[serde(default)]
+    to: usize,
     operation: StageOperation,
 }
 
-/// A single assigned lease. Credentials are signed by the job poster; the
-/// server rechecks them on every forward, after input, and before output.
-#[derive(Clone)]
-pub struct StagePeer {
-    /// Authenticated worker transport address.
-    pub peer: PeerID,
-    /// The poster's signed claim for this exact live lease.
-    pub credential: Vec<u8>,
-    /// Exact content-addressed job input checked again by the worker.
-    pub request: StageRequest,
-}
-
-/// Completed tensor transfers. Wire framing, QUIC overhead and incomplete
-/// failed calls are excluded; a partial chain's completed hops still count.
-#[derive(Clone, Debug, Default, Serialize)]
-pub struct StageTraffic {
-    /// Complete chain passes, including prefill and a terminating EOS pass.
-    pub forwards: u64,
-    /// Completed hidden-state request payload bytes.
-    pub payload_bytes_sent: u64,
-    /// Completed hidden-state or final-logits reply payload bytes.
-    pub payload_bytes_received: u64,
-    /// Wall time in complete chain passes; includes their device readback.
-    pub elapsed_seconds: f64,
-}
-
-/// Dimensions bound to the selected model. The final worker returns exactly
-/// one f32 vocabulary row; intermediate workers retain the hidden width.
-#[derive(Clone, Copy, Debug)]
-pub struct StageShape {
-    /// Intermediate tensor width.
-    pub hidden: usize,
-    /// Final f32 logits width.
-    pub vocab: usize,
-    /// Absolute model context limit.
-    pub context: usize,
-    /// Total layers the assignments must cover once.
-    pub layers: usize,
-}
-
-/// Ordered disjoint stages, relayed by the coordinator. Only hidden states
-/// move; no individual Burn operations or remote weight downloads occur.
-pub struct StageChain {
-    transport: Arc<P2pandaTransport>,
-    runtime: tokio::runtime::Handle,
-    peers: Vec<StagePeer>,
-    settings: StageSettings,
-    format: WeightFormat,
-    width: usize,
-    vocab: usize,
-    max_seq: usize,
-    traffic: Arc<Mutex<StageTraffic>>,
-    peers_permitted: Arc<dyn Fn(PeerID) -> bool + Send + Sync>,
-    cleanup_timeout: Duration,
-    finished: AtomicBool,
-}
-impl std::fmt::Debug for StageChain {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("StageChain")
-            .field("stages", &self.peers.len())
-            .finish()
-    }
-}
-impl StageChain {
-    /// Validate distinct devices and a complete, ordered session-bound cover.
-    pub fn new(
-        transport: Arc<P2pandaTransport>,
-        runtime: tokio::runtime::Handle,
-        peers: Vec<StagePeer>,
-        settings: StageSettings,
-        format: WeightFormat,
-        shape: StageShape,
-        peers_permitted: Arc<dyn Fn(PeerID) -> bool + Send + Sync>,
-    ) -> Result<Self, String> {
-        settings.validate()?;
-        let StageShape {
-            hidden: width,
-            vocab,
-            context: max_seq,
-            layers,
-        } = shape;
-        if peers.len() < 2 || width == 0 || max_seq == 0 || vocab == 0 {
-            return Err("stage chain needs two devices and valid hidden dimensions".into());
+impl StageCall {
+    fn wire(&self) -> WireCall {
+        WireCall {
+            run: self.run,
+            start: self.start,
+            capture: self.capture,
         }
-        let session = &peers[0].request.session;
-        let mut end = 0;
-        for (i, peer) in peers.iter().enumerate() {
-            peer.request
-                .range
-                .validate(layers)
-                .map_err(|e| e.to_string())?;
-            if peer.request.range.first != end
-                || peer.request.session != *session
-                || peer.request.row != peers[0].request.row
-                || peer.request.loader != peers[0].request.loader
-                || peers[..i].iter().any(|p| p.peer == peer.peer)
-            {
-                return Err("stage chain gap, overlap, repeated device or session mismatch".into());
-            }
-            end = peer.request.range.end;
-        }
-        if end != layers {
-            return Err("stage chain does not cover all layers".into());
-        }
-        Ok(Self {
-            transport,
-            runtime,
-            peers,
-            cleanup_timeout: settings.call_timeout,
-            settings,
-            format,
-            width,
-            vocab,
-            max_seq,
-            traffic: Arc::new(Mutex::new(StageTraffic::default())),
-            finished: AtomicBool::new(false),
-            peers_permitted,
-        })
-    }
-    /// Shared counters survive the scoped decoder provider.
-    pub fn traffic(&self) -> Arc<Mutex<StageTraffic>> {
-        self.traffic.clone()
-    }
-
-    /// Bound the entire best-effort close, independently of a compute call.
-    pub fn with_cleanup_timeout(mut self, timeout: Duration) -> Result<Self, String> {
-        if timeout.is_zero() {
-            return Err("stage cleanup timeout must be positive".into());
-        }
-        self.cleanup_timeout = timeout;
-        Ok(self)
-    }
-    /// Compact compute provenance for the coordinator's sealed checkpoint.
-    /// Device ids are transport authors; their roots remain in the mesh directory.
-    pub fn placement_description(&self) -> String {
-        let workers = self
-            .peers
-            .iter()
-            .map(|peer| {
-                let id: String = peer
-                    .peer
-                    .to_bytes()
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect();
-                format!(
-                    "{id} layers {}..{}",
-                    peer.request.range.first, peer.request.range.end
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-        format!("layer stages: {workers}")
-    }
-    async fn call(
-        &self,
-        peer: &StagePeer,
-        start: usize,
-        hidden: &[u8],
-        operation: StageOperation,
-    ) -> Result<Vec<u8>, String> {
-        tokio::time::timeout(self.settings.call_timeout, async {
-            if !(self.peers_permitted)(peer.peer) {
-                return Err("stage peer no longer has personal graph read authority".into());
-            }
-            let mut stream = self
-                .transport
-                .connect(peer.peer, Alpn::new(STAGE_ALPN))
-                .await
-                .map_err(|e| e.to_string())?;
-            let call = serde_json::to_vec(&StageCall {
-                credential: peer.credential.clone(),
-                request: peer.request.clone(),
-                start,
-                operation,
-            })
-            .map_err(|e| e.to_string())?;
-            notochord::write_frame(&mut stream, &call, CONTROL_BYTES as u32)
-                .await
-                .map_err(|e| e.to_string())?;
-            if !(self.peers_permitted)(peer.peer) {
-                return Err("stage peer read authority changed".into());
-            }
-            if operation == StageOperation::Forward {
-                notochord::write_frame(&mut stream, hidden, self.settings.max_hidden_bytes as u32)
-                    .await
-                    .map_err(|e| e.to_string())?;
-            }
-            let limit = if operation == StageOperation::Forward {
-                self.settings.max_hidden_bytes
-            } else {
-                CONTROL_BYTES
-            };
-            notochord::read_frame(&mut stream, limit as u32)
-                .await
-                .map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|_| "stage call timed out".to_string())?
-    }
-    /// Wait for tensor preparation without sending a prompt or hidden state.
-    /// A bound deadline turns an unavailable plan into the streamed fallback.
-    pub fn wait_ready(&self) -> Result<(), InferError> {
-        self.runtime
-            .block_on(async {
-                tokio::time::timeout(self.settings.call_timeout, async {
-                    loop {
-                        let mut ready = true;
-                        for peer in &self.peers {
-                            if !(self.peers_permitted)(peer.peer) {
-                                return Err(
-                                    "stage peer no longer has graph read authority".to_string()
-                                );
-                            }
-                            match self.call(peer, 0, &[], StageOperation::Probe).await {
-                                Ok(reply) if reply == b"ready" => {},
-                                _ => ready = false,
-                            }
-                        }
-                        if ready {
-                            return Ok(());
-                        }
-                        tokio::time::sleep(Duration::from_millis(25)).await;
-                    }
-                })
-                .await
-                .map_err(|_| "stage preparation deadline expired".to_string())?
-            })
-            .map_err(InferError::StageUnavailable)
-    }
-    /// Best-effort lease-session completion on the actor thread. Unreachable
-    /// workers remain subject to their host's cancellation/lease expiry.
-    pub fn finish(&self) {
-        if self.finished.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        self.runtime.block_on(async {
-            let _ = tokio::time::timeout(self.cleanup_timeout, async {
-                for peer in &self.peers {
-                    let _ = self.call(peer, 0, &[], StageOperation::Finish).await;
-                    let _ = discovery::query(
-                        &self.transport,
-                        peer.peer,
-                        peer.request.clone(),
-                        StageOperation::ReleaseReservation,
-                        self.cleanup_timeout,
-                    )
-                    .await;
-                }
-            })
-            .await;
-        });
-    }
-}
-impl StageExecutor for StageChain {
-    fn returns_logits(&self) -> bool {
-        true
-    }
-    fn session_id(&self) -> Option<&str> {
-        Some(&self.peers[0].request.session)
-    }
-    fn forward(&self, hidden: StageHidden, start: usize) -> Result<StageHidden, InferError> {
-        if self.finished.load(Ordering::SeqCst) {
-            return Err(InferError::StageUnavailable(
-                "stage placement retired".into(),
-            ));
-        }
-        let [batch, seq, width] = hidden.dims();
-        if batch != 1
-            || width != self.width
-            || hidden.dtype() != self.format.activation_dtype()
-            || start.checked_add(seq).is_none_or(|end| end > self.max_seq)
-        {
-            return Err(InferError::InvalidRequest(
-                "stage chain hidden dimensions, dtype or context".into(),
-            ));
-        }
-        let device = hidden.device();
-        let now = std::time::Instant::now();
-        let mut bytes = zeroize::Zeroizing::new(
-            encode_hidden(hidden, self.settings.max_hidden_bytes).map_err(|e| {
-                InferError::StageUnavailable(format!("stage prefill is unavailable: {e}"))
-            })?,
-        );
-        for peer in &self.peers {
-            let sent = bytes.len() as u64;
-            bytes = zeroize::Zeroizing::new(
-                self.runtime
-                    .block_on(self.call(peer, start, &bytes, StageOperation::Forward))
-                    .map_err(|e| InferError::StageUnavailable(e))?,
-            );
-            let mut traffic = self.traffic.lock().unwrap();
-            traffic.payload_bytes_sent += sent;
-            traffic.payload_bytes_received += bytes.len() as u64;
-        }
-        let result = decode_hidden(&bytes, self.vocab, 1, WeightFormat::F32, &device)?;
-        let mut traffic = self.traffic.lock().unwrap();
-        traffic.forwards += 1;
-        traffic.elapsed_seconds += now.elapsed().as_secs_f64();
-        Ok(result)
     }
 }
 

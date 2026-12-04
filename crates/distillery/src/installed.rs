@@ -15,6 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::mesh_host::discovery::DiscoveryPlan;
 use crate::mesh_host::{HostConfig, MeshHost};
 use insigne::DerivedKeyAttestation;
 use mesh::{MESH_AUTHOR_SALT, MeshStore, SyncedMesh};
@@ -22,6 +23,7 @@ use muniment::Backend;
 use personae::vault::ProfileId;
 use personae::{DerivedKeypair, Ed25519Keypair, IdentityError, IdentityProvider};
 use serde::{Deserialize, Serialize};
+use transport::p2panda_transport::MdnsDiscoveryMode;
 use transport::{P2pandaTransport, TransportError};
 
 use crate::{ResidentAuthority, ResidentError, ResidentSettings, ResidentStorage};
@@ -323,23 +325,51 @@ impl InstalledAuthority {
         B: Backend + Clone + Send + Sync + 'static,
         F: FnOnce(Arc<crate::mesh_host::TransportBlobSpace>) -> HostConfig,
     {
+        self.bind_resident_discovering(
+            mesh_id,
+            store,
+            settings,
+            DiscoveryPlan::off(),
+            |space, _transport| host_config(space),
+        )
+        .await
+    }
+
+    /// [`bind_resident`](Self::bind_resident) with peer finding (D62): mDNS
+    /// when the plan says so, and each listed peer introduced to the
+    /// transport before the mesh joins. `host_config` also receives the bound
+    /// transport, which a courier needs to fetch over.
+    pub async fn bind_resident_discovering<B, F>(
+        self,
+        mesh_id: [u8; 32],
+        store: MeshStore<B>,
+        settings: ResidentSettings,
+        discovery: DiscoveryPlan,
+        host_config: F,
+    ) -> Result<ResidentAuthority<B>, InstalledError>
+    where
+        B: Backend + Clone + Send + Sync + 'static,
+        F: FnOnce(Arc<crate::mesh_host::TransportBlobSpace>, Arc<P2pandaTransport>) -> HostConfig,
+    {
         let paths = self.paths(mesh_id);
         let storage =
             ResidentStorage::open(paths.blob_store_root(), mesh_id, settings.blob_gc_every).await?;
         let blobs = storage.blobs();
-        let transport = Arc::new(
-            P2pandaTransport::builder_for(&self.transport_identity()?)
-                .gossip()
-                .blobs(&blobs)
-                .bind_ips(settings.bind)
-                .bind()
-                .await?,
-        );
+        let mut builder = P2pandaTransport::builder_for(&self.transport_identity()?)
+            .gossip()
+            .blobs(&blobs)
+            .bind_ips(settings.bind);
+        if discovery.mdns {
+            builder = builder.mdns(MdnsDiscoveryMode::Active);
+        }
+        let transport = Arc::new(builder.bind().await?);
+        discovery.introduce(&transport, mesh_id).await?;
         let (endpoint, gossip) = transport
             .sync_parts()
             .ok_or(InstalledError::MissingGossip)?;
         let synced = SyncedMesh::join(endpoint, gossip, store, mesh_id).await?;
-        let host = MeshHost::new(synced, self.mesh_author()?, host_config(storage.space()));
+        let config = host_config(storage.space(), transport.clone());
+        let host = MeshHost::new(synced, self.mesh_author()?, config);
         Ok(ResidentAuthority::new(host, transport, storage, settings)?)
     }
 }

@@ -30,10 +30,6 @@ path = "crates/esp/src/infer/decoder/provider.rs"
 reason = "[DecoderProvider] — the decoder body behind the [InferenceProvider] seam. Existing source-size debt; a responsibility split must preserve ScoreHealth, ScoreCounters, DecoderProvider and existing module visibility."
 
 [[exception]]
-path = "crates/esp/src/infer/decoder/stage.rs"
-reason = "Contiguous resident decoder stages. Existing source-size debt; a responsibility split must preserve LayerRange, StageCapacity, StageAssignment and existing module visibility."
-
-[[exception]]
 path = "crates/esp/src/infer/decoder/train.rs"
 reason = "Deterministic PEFT LoRA training for the llama-family decoder (v0). Existing source-size debt; a responsibility split must preserve TrainingCase, LoraTrainerSettings, TrainedLoraAdapter and existing module visibility."
 
@@ -116,10 +112,6 @@ reason = "Version-checked lexical recall; source owners retain storage and autho
 [[exception]]
 path = "crates/distillery/src/inference_stage.rs"
 reason = "Layer-stage work on the resident's shared iroh endpoint. Existing source-size debt; a responsibility split must preserve StageRequest, StageSettings, StageRuntime and existing module visibility."
-
-[[exception]]
-path = "crates/distillery/src/mesh_host/host.rs"
-reason = "The supervisor: one tick, and everything it is allowed to do. Existing source-size debt; a responsibility split must preserve BlobSpace, HostConfig, Step and existing module visibility."
 
 [[exception]]
 path = "crates/distillery/src/remote.rs"

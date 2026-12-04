@@ -7,6 +7,10 @@
 #![cfg(feature = "inference-stages")]
 use esp_test_support::decoder as fixture;
 
+#[cfg(feature = "inference-inkling")]
+#[path = "inference_stages/inkling.rs"]
+mod inkling;
+
 use distillery::inference_stage::*;
 use distillery::mesh_host::{HostConfig, ManualClock, MeshHost, ObservedConditions, Step};
 use eidetic::{ManifestId, PrivacyClass, ProvenanceRecord, Timestamp, TrustEnvelope};
@@ -463,7 +467,7 @@ async fn exercise(
     let settings = StageSettings {
         max_hidden_bytes: 16 << 20,
         call_timeout: if matches!(profile.departure, Departure::Idle) {
-            Duration::from_secs(1)
+            Duration::from_secs(3)
         } else {
             Duration::from_secs(60)
         },

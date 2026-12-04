@@ -9,17 +9,16 @@
 //! read whole; one expert is one seek per tensor.
 
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use safetensors::tensor::{Dtype, Metadata, TensorInfo};
+use safetensors::tensor::{Dtype, TensorInfo};
 
+use super::draft_file::DraftFile;
 use super::names::{ExpertFormat, FloatType, TEXT, expected};
+use super::source::{TensorSource, Tensors, open_safetensors};
 use super::{InklingConfig, bad_weights, quant};
 use crate::infer::InferError;
 
-const HEADER_LIMIT: u64 = 16 * 1024 * 1024;
 const INDEX: &str = "model.safetensors.index.json";
 
 /// One expert's weights as `f32`, row-major.
@@ -42,9 +41,8 @@ pub struct StoredMatrix {
 }
 
 pub struct Checkpoint {
-    file: File,
-    data_start: u64,
-    tensors: BTreeMap<String, TensorInfo>,
+    source: Box<dyn TensorSource>,
+    tensors: Tensors,
     formats: Vec<ExpertFormat>,
     config: InklingConfig,
     bytes_read: u64,
@@ -107,43 +105,25 @@ impl Checkpoint {
         let index = std::fs::read(directory.join(INDEX)).map_err(bad_weights)?;
         let index: Index = serde_json::from_slice(&index).map_err(bad_weights)?;
         let path = Self::weights_path(directory)?;
-
-        let mut file = File::open(path).map_err(bad_weights)?;
-        let length = file.metadata().map_err(bad_weights)?.len();
-        let mut prefix = [0u8; 8];
-        file.read_exact(&mut prefix).map_err(bad_weights)?;
-        let header_length = u64::from_le_bytes(prefix);
-        if header_length > HEADER_LIMIT || header_length.checked_add(8).is_none_or(|n| n > length) {
-            return Err(bad_weights("invalid safetensors header length"));
-        }
-        let mut header = vec![0; header_length as usize];
-        file.read_exact(&mut header).map_err(bad_weights)?;
-        let metadata: Metadata = serde_json::from_slice(&header).map_err(bad_weights)?;
-        let mut infos: Vec<(String, TensorInfo)> =
-            metadata.tensors().into_iter().map(|(name, info)| (name, info.clone())).collect();
-        infos.sort_by_key(|(_, info)| info.data_offsets);
-        // The data is one gapless run of the tensors, each its declared size.
-        let mut next = 0usize;
-        for (name, info) in &infos {
-            let bytes = info
-                .shape
-                .iter()
-                .try_fold(1usize, |n, &d| n.checked_mul(d))
-                .and_then(|n| n.checked_mul(info.dtype.bitsize()))
-                .map(|bits| bits.div_ceil(8));
-            if info.data_offsets.0 != next || bytes != info.data_offsets.1.checked_sub(next) {
-                return Err(bad_weights(format!("invalid tensor offsets: {name}")));
-            }
-            next = info.data_offsets.1;
-        }
-        if next as u64 != length - 8 - header_length {
-            return Err(bad_weights("data size disagrees with the header"));
-        }
-        let tensors: BTreeMap<String, TensorInfo> = infos.into_iter().collect();
+        let (source, tensors) = open_safetensors(&path, Some(directory), "checkpoint")?;
         if tensors.len() != index.weight_map.len() || tensors.keys().any(|k| !index.weight_map.contains_key(k)) {
             return Err(bad_weights("the weight index and the file name different tensors"));
         }
 
+        let header = source.header_bytes();
+        let mut checkpoint = Self::from_source(Box::new(source), tensors, config)?;
+        checkpoint.directory = directory.to_path_buf();
+        checkpoint.bytes_read = header;
+        Ok(checkpoint)
+    }
+
+    /// A checkpoint over any source of tensor bytes, its table checked by
+    /// name, type and shape against what `config` implies.
+    pub(super) fn from_source(
+        source: Box<dyn TensorSource>,
+        tensors: Tensors,
+        config: &InklingConfig,
+    ) -> Result<Self, InferError> {
         let formats = (0..config.text_config.num_hidden_layers)
             .map(|layer| {
                 let name = format!("{TEXT}layers.{layer}.mlp.experts.w13_weight");
@@ -165,22 +145,25 @@ impl Checkpoint {
                 )));
             }
         }
-        Ok(Self {
-            file,
-            data_start: 8 + header_length,
-            tensors,
-            formats,
-            config: config.clone(),
-            bytes_read: 8 + header_length,
-            directory: directory.to_path_buf(),
-        })
+        Ok(Self { source, tensors, formats, config: config.clone(), bytes_read: 0, directory: PathBuf::new() })
+    }
+
+    /// The prediction head's file, from wherever this checkpoint's bytes come.
+    pub(super) fn draft_file(&mut self) -> Result<DraftFile, InferError> {
+        let (source, tensors) = self.source.draft()?;
+        DraftFile::from_source(source, tensors, &self.config)
     }
 
     pub fn config(&self) -> &InklingConfig {
         &self.config
     }
 
-    /// The directory the checkpoint was opened from.
+    /// Every tensor's table entry.
+    pub(super) fn table(&self) -> &Tensors {
+        &self.tensors
+    }
+
+    /// The directory the checkpoint was opened from; empty for a library row.
     pub fn directory(&self) -> &Path {
         &self.directory
     }
@@ -210,19 +193,37 @@ impl Checkpoint {
 
     /// `count` items of `size` bytes from item `first` of a tensor.
     fn read(&mut self, name: &str, first: usize, count: usize, size: usize) -> Result<Vec<u8>, InferError> {
-        let info = self.info(name)?;
-        let (start, end) = info.data_offsets;
         let range = first
             .checked_mul(size)
-            .and_then(|from| Some((from, from.checked_add(count.checked_mul(size)?)?)))
-            .filter(|&(_, to)| to <= end - start)
+            .and_then(|from| Some(from..from.checked_add(count.checked_mul(size)?)?))
             .ok_or_else(|| bad_weights(format!("range outside {name}")))?;
-        let at = self.data_start + (start + range.0) as u64;
-        self.file.seek(SeekFrom::Start(at)).map_err(bad_weights)?;
-        let mut bytes = vec![0; range.1 - range.0];
-        self.file.read_exact(&mut bytes).map_err(bad_weights)?;
-        self.bytes_read += bytes.len() as u64;
+        let mut bytes = vec![0; range.len()];
+        self.read_into(name, range, &mut bytes)?;
         Ok(bytes)
+    }
+
+    /// Bytes `range` of a tensor as stored, into `out`.
+    pub(super) fn read_into(
+        &mut self,
+        name: &str,
+        range: std::ops::Range<usize>,
+        out: &mut [u8],
+    ) -> Result<(), InferError> {
+        let info = self.info(name)?;
+        let (start, end) = info.data_offsets;
+        if range.end > end - start || range.start > range.end || out.len() != range.len() {
+            return Err(bad_weights(format!("range outside {name}")));
+        }
+        let info = info.clone();
+        self.source.read_into(name, &info, range, out)?;
+        self.bytes_read += out.len() as u64;
+        Ok(())
+    }
+
+    /// A whole tensor's bytes as stored.
+    pub fn tensor_bytes(&mut self, name: &str) -> Result<Vec<u8>, InferError> {
+        let (start, end) = self.info(name)?.data_offsets;
+        self.read(name, 0, end - start, 1)
     }
 
     /// A whole bf16 or f32 tensor, by its name in the file, of at most
@@ -345,4 +346,4 @@ impl Checkpoint {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

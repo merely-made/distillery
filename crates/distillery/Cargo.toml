@@ -17,7 +17,7 @@ stickleback = { workspace = true, optional = true }
 p2panda-store = { package = "p2mere-store", version = "0.12.1", default-features = false, optional = true }
 chacha20poly1305 = { version = "0.11", optional = true }
 getrandom = { version = "0.4", optional = true }
-zeroize = { version = "1", optional = true }
+zeroize = "1"
 insigne.workspace = true
 mesh = { workspace = true, features = ["admitted-ingress"] }
 incipit.workspace = true
@@ -44,7 +44,8 @@ mere-surface-api = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+toml = "1"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 p2panda-core = { package = "p2mere-core", version = "0.12.1" }
 transport.workspace = true
 burn-backend = { version = "=0.23.0-pre.3", optional = true }
@@ -81,7 +82,7 @@ inference-gpu = ["inference-model", "esp/decoder-wgpu", "dep:tracing"]
 inference-inkling = ["inference-gpu", "esp/inkling", "decision"]
 inference-stages = ["inference-model", "dep:notochord", "tokio/io-util"]
 inference-wire = ["dep:eidetic"]
-inference-model = ["inference-wire","dep:eidetic-search", "inference", "esp/decoder-flex", "esp/model-session", "dep:eidetic", "dep:pollster", "dep:stickleback", "dep:murm-sync", "dep:p2panda-store", "dep:chacha20poly1305", "dep:getrandom", "dep:zeroize"]
+inference-model = ["inference-wire","dep:eidetic-search", "inference", "esp/decoder-flex", "esp/model-session", "dep:eidetic", "dep:pollster", "dep:stickleback", "dep:murm-sync", "dep:p2panda-store", "dep:chacha20poly1305", "dep:getrandom"]
 
 [dev-dependencies]
 sha2 = { workspace = true }
@@ -110,6 +111,11 @@ layout-dom-api = { workspace = true }
 # Personae's tracking allocator owns this binary's heap, so it runs without
 # libtest (vault lock rulings 44 and 92).
 # One real model decision turn (decision-driver P1); ignored without the checkpoint.
+# The resident host a person starts from a TOML settings file (inkling body P6, D61).
+[[bin]]
+name = "distillery-host"
+path = "src/bin/distillery-host.rs"
+
 [[test]]
 name = "decision_turn"
 required-features = ["decision", "inference-gpu"]

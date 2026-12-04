@@ -1,0 +1,67 @@
+# Settings for distillery-host. Every key shown is optional unless marked
+# required. Unknown keys are refused. Check a file with:
+#   distillery-host --settings host.toml --check
+
+# required. Where this host keeps its private state (mesh store, blob store).
+data_root = "D:/distillery-host"
+
+# required. The mesh to join: 64 hex characters, identical on every device.
+mesh_id = "0000000000000000000000000000000000000000000000000000000000000000"
+
+# "wildcard" binds every interface (a real run); "loopback" stays on this machine.
+bind = "wildcard"
+
+[identity]
+# required. The Personae profile name this installation speaks as.
+profile = "inkling-host"
+# required. Only "seed-file": a file a person made, holding 64 hex characters
+# from a secure random source (a master seed kept on this disk).
+source = "seed-file"
+# required. A relative path is read under data_root.
+path = "identity.seed"
+
+[discovery]
+# Look for peers on the local network.
+mdns = true
+# Known peers: the key their --check prints, and an address from their
+# "listening" line. The port changes on every restart of that host.
+peers = [
+  # { key = "64 hex characters", addr = "192.168.1.20:41234" },
+]
+
+[courier]
+# One attempt against one peer may run this long. Bytes already verified stay
+# in the store, so the next attempt asks only for what is missing.
+timeout_secs = 600
+# Extra attempts per peer after the first.
+retries = 3
+retry_wait_ms = 2000
+# How often a running fetch looks for an owner reclaim.
+cancel_poll_ms = 250
+
+[lease]
+# Clock disagreement tolerated between devices.
+max_skew_ms = 5000
+
+[device]
+# The budget this host offers to jobs.
+memory_mib = 8192
+gpu = false
+max_concurrent_jobs = 1
+min_idle_ms = 0
+min_battery_pct = 0
+max_thermal_c = 0
+# "offline", "metered", "wifi" or "wired".
+min_network = "offline"
+reclaim_grace_ms = 0
+# Resource ids this host will run; empty means every registered one.
+allowed_resources = []
+
+[resident]
+tick_ms = 250
+# Checkpoint cadence in seconds; 0 leaves maintenance manual.
+maintenance_secs = 60
+blob_gc_secs = 60
+# Release delivered blobs after a checkpoint settles them. Leave off while
+# model pieces must stay on disk.
+collect_after_checkpoint = false

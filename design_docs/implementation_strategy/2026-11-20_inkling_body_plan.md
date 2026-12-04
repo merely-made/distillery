@@ -493,6 +493,72 @@ back built (F25).
 
   Links: refines D42; summary past the draft head's position limit the body drafts nothing and generation continues.
 
+- **D65. A host's identity source (Mark, 2026-12-04):** "Add the custodian
+  source now". `distillery-host` takes its mesh identity from djinn's
+  custodian as well as from a seed file on disk; the settings key names
+  the source. The other options were a seed file now with the custodian
+  later, and a seed file only.
+
+  Links: refines D61; summary the host binary reads its mesh identity from a seed file or from djinn's custodian, chosen in the settings file.
+
+- **D66. A fixed listen port (Mark, 2026-12-04):** "Add a bind-port
+  setting in murm (Recommended)". murm's transport gains a port setting
+  and the host's settings file a port key, so a listed peer address
+  (D62) stays valid across a restart. This widens the work into the murm
+  repository. The other options were to rely on mDNS and re-listing, and
+  to ledger the gap for murm.
+
+  Links: refines D62; summary murm's transport gains a bind-port setting and the host settings file a port key so listed peer addresses survive restarts.
+
+- **D67. The library row for a body in pieces (Mark, 2026-12-04):** "A
+  general named-pieces format (Recommended)": one row format any body
+  can use, a list of named pieces with sizes and digests and the body
+  kind. Inkling is its first user; llama rows stay as they are. The other
+  options were an Inkling-only format and a second version of the expert
+  format with named parts.
+
+  Links: refines D60; summary a general named-pieces row format records a body's pieces in the layer library, with Inkling as its first user.
+
+- **D68. What holds the pieces (Mark, 2026-12-04):** "Muniment's
+  directory store, measured first (Recommended)", after the redb library
+  took 32.1 GB for 20.16 GB of pieces. Its size and import time are
+  measured on the published model before the switch; the redb copy is
+  then removed. The other options were keeping redb and packing bigger
+  pieces to suit it.
+
+  Links: refines D60; summary the piece library moves to muniment's directory store once its size and import time are measured on the published model.
+
+- **D69. Where the drafter runs in a split (Mark, 2026-12-04):** "On the
+  coordinator, as built (Recommended)". The coordinator keeps the
+  embedding, output head and draft head (about 2.49 GB); the captured
+  states come back to it each read, and D41's setting picks its device
+  there. The other options were a setting naming any stage holder, and
+  the last stage's device.
+
+  Links: refines D54; summary in a split run the output head and the draft head stay on the coordinator.
+
+- **D70. A rewind that fails on a remote stage (Mark, 2026-12-04):**
+  "Start over, and record it (Recommended)". The coordinator rebuilds the
+  run from the first token and the run's placements record the restart.
+  The other options were to fail the request, and a setting.
+
+  Links: refines D54; summary a failed staged rewind restarts the run from the first token and is recorded in the placements.
+
+- **D71. P6 is cut back to the two-device run (Mark, 2026-12-04):** "Cut
+  the cruft", after asking whether the effort was necessary or contrived:
+  "I'm not trying to create burn. I'm not trying to make claude code or
+  cursor." Kept, because they are the two-device run itself: stage
+  protocol v2 and the Inkling stages (D52 to D54), the stream-end fix,
+  the courier fixes and the host binary with a seed-file identity (D57,
+  D59, D61, D62), and the piece import as built. Withdrawn: the custodian
+  identity source (D65), the murm bind port (D66), the named-pieces row
+  format (D67), the directory store (D68), and a separate idle-window
+  setting for stages. The custodian code was removed before commit; the
+  murm change is kept only as a patch under `Code/testing/murm/`. The
+  draft head (P5) stays as built and off.
+
+  Links: contradicts D65; contradicts D66; contradicts D67; contradicts D68; summary P6 is cut back to what the two-device run needs; the custodian source, murm bind port, named-pieces row format and directory store are withdrawn.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -578,7 +644,7 @@ The 23-layer vision encoder and projector, and an image input path in esp.
 The model run through Distillery's mesh host across two devices.
 - Done when: a two-device run produces the same tokens as the single-device
   run, receipted.
-- Needs: P3, P5's rewind and drafting (F29), D52 to D62.
+- Needs: P3, P5's rewind and drafting (F29), D52 to D62, D69 to D71.
 
 ## Findings
 
@@ -1547,6 +1613,41 @@ The model run through Distillery's mesh host across two devices.
     readings came from vLLM's code.
   - Drafting stays off by default (D41). Past the head's position limit
     the body drafts nothing and the run goes on (D64).
+- **F34 (2026-12-04).** P6 as built on one machine, after D71's cut.
+  - **Stage protocol v2** (`decoder/stage/wire.rs`): one frame, a named
+    list of f32 tensors, refusing non-finite values, unknown names and
+    oversized frames. Llama stages use it; ALPN `mere/inference-stage/v2`.
+  - **Inkling stages** (`inkling/stage.rs`, `model/stack.rs`,
+    `model/staged.rs`): cuts at layers 6 and 18 only. On the small model
+    the splits 0..6|6..24, 0..18|18..24 and 0..6|6..18|18..24 equal the
+    whole body on all rows and on all 48 drafts; rewind is exact; tokens
+    through the provider are equal, greedy and seeded
+    (`inkling_tiny_stages`, 6 tests). The output head and draft head stay
+    on the coordinator (D69); a failed staged rewind restarts the run
+    (D70; the placement record for it is not written yet).
+  - **Two endpoints on one machine** chain layers 0..6 and 6..24 through
+    distillery's stage service and commit the whole body's tokens. A flaky
+    failure there was the client dropping each stream without reading its
+    end, so the service's close sometimes saw a stop before the
+    acknowledgement; `read_reply` now reads to the end. The older
+    idle-stage test raced its own 1 s timeout against stage loading and
+    now uses 3 s; the stage file passed 8 runs in a row.
+  - **Pieces** (`inkling/pieces.rs`, `library.rs`): the checkpoint imports
+    as 3,101 pieces, 20,163,766,520 bytes; a model loaded from them is
+    bit-equal to one loaded from the directory. Stage 0..6 needs
+    4,694,000,424 bytes, 6..18 7,592,455,752, 18..24 6,604,945,480; the
+    vision tower 636,563,480 and the draft head 635,801,384. The piece
+    list is a JSON file beside the library, not a row (D67 withdrawn),
+    and the redb library takes 32.1 GB for those pieces.
+  - **Courier and host** (`mesh_host/`): the held check asks the store;
+    fetches have a timeout and retries from settings; deliveries are Step
+    records; pieces can ride as job inputs; `distillery-host` starts a
+    host from a TOML file with a seed-file identity, listed peers and
+    mDNS. A 160 MiB file crossed between two hosts and resumed. mDNS is
+    untested between two machines, and a listed address goes stale when a
+    host restarts (D66 withdrawn).
+  - **Not built:** the stage service loading from library pieces, the
+    host binary mounting a stage service, and the two-machine run.
 
 ## Progress
 
@@ -1582,3 +1683,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-04:** P6 opened: the stage path and the fleet surveyed (F30); D52 to D59 recorded.
 - **2026-12-04:** the courier and host read (F31); D60 to D62 recorded.
 - **2026-12-04:** P5 done: the published head matches the transcription, drafting and rejection sampling run in every loop with equal tokens, and the laptop measurement shows no reliable gain (F33); D63, D64 recorded. P6 assessed (F30 to F32) and ruled (D52 to D62).
+- **2026-12-04:** P6 on one machine: stage protocol v2, Inkling stages, piece import, courier fixes and the host binary (F34); D65 to D70 recorded, then D71 cut P6 back to the two-device run.
