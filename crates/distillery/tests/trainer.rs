@@ -47,7 +47,7 @@ use distillery::mesh_host::{HostConfig, ManualClock, MeshHost, Step, TransportBl
 use personae::{IdentityProvider, InMemoryProvider};
 use safetensors::tensor::{Dtype, TensorView};
 use tokio::sync::Mutex;
-use transport::{BlobStore, P2pandaTransport};
+use transport::{BlobStore, IrohTransport};
 
 /// One mesh id and identity seed per arm. The two receipts run in the same
 /// test binary and therefore at the same time; sharing a topic would let each
@@ -260,10 +260,15 @@ async fn run_trainer_job(
     let author = provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
     let authority = author.public_key().to_bytes();
     let blobs = Arc::new(BlobStore::new_collecting(Duration::from_millis(10)));
-    let transport = P2pandaTransport::builder_for(&provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+    let transport = murm_sync::IrohOverlay::builder()
         .gossip()
-        .blobs(&blobs)
-        .bind()
+        .mount(Arc::new(
+            IrohTransport::builder_for(&provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                .blobs(&blobs)
+                .bind()
+                .await
+                .expect("bind transport"),
+        ))
         .await
         .expect("bind transport");
     let (endpoint, gossip) = transport.sync_parts().expect("sync parts");

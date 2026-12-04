@@ -33,7 +33,7 @@ struct PostStages {
 }
 
 struct Reservations {
-    transport: Arc<P2pandaTransport>,
+    transport: Arc<IrohTransport>,
     runtime: tokio::runtime::Handle,
     timeout: Duration,
     peers: Vec<(PeerID, StageRequest)>,
@@ -65,7 +65,7 @@ impl Drop for Reservations {
 /// Kept by the authority and inference actor. The snapshot is read-only; only
 /// `drive_posts` authors operations, from the authority's serialized tick.
 pub struct StagePlanner {
-    transport: Arc<P2pandaTransport>,
+    transport: Arc<IrohTransport>,
     mesh: [u8; 32],
     signer: personae::Ed25519Keypair,
     clock: Arc<dyn Clock>,
@@ -88,7 +88,7 @@ impl RemoteSessionProjection for StagePlanner {
 
 impl StagePlanner {
     pub fn new(
-        transport: Arc<P2pandaTransport>,
+        transport: Arc<IrohTransport>,
         mesh: [u8; 32],
         signer: personae::Ed25519Keypair,
         clock: Arc<dyn Clock>,

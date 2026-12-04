@@ -17,7 +17,7 @@ use esp::infer::decoder::stage::{
     HIDDEN, SCORES, StageExecutor, StageHidden, WireCall, decode_hidden, encode_hidden,
 };
 use serde::Serialize;
-use transport::{Alpn, P2pandaTransport, PeerID, Transport};
+use transport::{Alpn, IrohTransport, PeerID, Transport};
 
 use super::{
     CONTROL_BYTES, STAGE_ALPN, StageCall, StageOperation, StageRequest, StageSettings, discovery,
@@ -84,7 +84,7 @@ pub struct StageShape {
 /// Ordered disjoint stages, relayed by the coordinator. Only hidden states
 /// move; no individual Burn operations or remote weight downloads occur.
 pub struct StageChain {
-    transport: Arc<P2pandaTransport>,
+    transport: Arc<IrohTransport>,
     pub(super) runtime: tokio::runtime::Handle,
     pub(super) peers: Vec<StagePeer>,
     pub(super) settings: StageSettings,
@@ -107,7 +107,7 @@ impl std::fmt::Debug for StageChain {
 impl StageChain {
     /// Validate distinct devices and a complete, ordered session-bound cover.
     pub fn new(
-        transport: Arc<P2pandaTransport>,
+        transport: Arc<IrohTransport>,
         runtime: tokio::runtime::Handle,
         peers: Vec<StagePeer>,
         settings: StageSettings,

@@ -23,7 +23,7 @@ serde_json = { version = "1", optional = true }
 insigne = { workspace = true, features = ["verify"] }
 # The operation/signing substrate the job ops ride (the same signed
 # Operation<Ext> wire as Standing and Murm posts; mirrors Gemot's pin).
-p2panda-core = { package = "p2mere-core", version = "0.12.1" }
+p2panda-core = { package = "p2mere-core", version = ">=0.13.0" }
 # Persona-derived signing keys (the same identity flow Standing's wire uses).
 identity = { workspace = true }
 serde = { version = "1", features = ["derive"] }
@@ -35,13 +35,13 @@ proofs.workspace = true
 # `stickleback`'s `MunimentStore`, not p2panda-store's bundled SQLite
 # backend. (This said "the mooting adapter" until 2026-07-26; mooting stopped
 # being a mesh dependency when the shared store moved to stickleback.)
-p2panda-store = { package = "p2mere-store", version = "0.12.1", default-features = false }
+p2panda-store = { package = "p2mere-store", version = ">=0.13.0", default-features = false }
 # Shared validated operation store; live sync belongs to murm-sync.
 stickleback = { workspace = true }
 muniment = { workspace = true, features = ["redb"] }
 # The sync lane uses murm-sync's JoinedSpace over the domain store and
-# host-injected Endpoint/Gossip handles. It creates no endpoint and declares
-# no p2panda-net features. `rt` runs sessions; `time` bounds manual resync.
+# host-injected CarrierHandle/Gossip handles. It creates no endpoint and declares
+# no overlay features. `rt` runs sessions; `time` bounds manual resync.
 tokio = { version = "1", features = ["rt", "time"] }
 # The embedding behaviour behind `esp.embed.lexical/v1`. Default features: the
 # lexical provider is pure Rust, so the mesh pulls in no Burn, GPU, weights, or
@@ -49,7 +49,7 @@ tokio = { version = "1", features = ["rt", "time"] }
 esp = { workspace = true }
 
 [dev-dependencies]
-# `transport` builds the real p2panda-net peers for
+# `transport` builds the real iroh peers for
 # the two-peer convergence test and the `mesh-peer` example bin. `macros` +
 # `rt-multi-thread` run the async tests; `io-std`/`io-util` read pasted peer
 # tickets in the example; tempfile backs the file-store reopen test.

@@ -22,9 +22,9 @@
 //! module keeps only the mesh-specific parts: the domain admission policy and
 //! addressed-mesh guard, the authoring path, and the [`JobBoard`] fold.
 //!
-//! It is **endpoint-decoupled**: `join` takes the raw p2panda-net
-//! [`Endpoint`] and [`Gossip`] (the host pulls them from its
-//! `P2pandaTransport` via `sync_parts`), so the lib never builds a transport.
+//! It is **endpoint-decoupled**: `join` takes the overlay's
+//! [`CarrierHandle`] and [`Gossip`] (the host pulls them from its
+//! `IrohOverlay` via `sync_parts`), so the lib never builds a transport.
 //! The mesh id is the LogSync topic (and the operation's signed addressing
 //! extension), so a session syncs exactly that mesh's log.
 
@@ -32,7 +32,7 @@ use identity::Ed25519Keypair;
 use muniment::Backend;
 use p2panda_core::{Operation, SigningKey};
 use murm_sync::JoinedSpace;
-use murm_sync::{Endpoint, Gossip};
+use murm_sync::{CarrierHandle, Gossip};
 
 use crate::board::JobBoard;
 use crate::retention::RetentionCheckpoint;
@@ -68,14 +68,14 @@ pub struct SyncedMesh<B: Backend + Clone + Send + 'static> {
 
 impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
     /// Join a mesh's LogSync session over `store`, driven by the host's
-    /// `endpoint` + `gossip` (from its transport's `sync_parts`).
+    /// `endpoint` + `gossip` (from its overlay's `sync_parts`).
     ///
     /// Spawns a background task that reconciles the mesh's log and drains
     /// each received operation into the store (verifying the signature and
     /// the addressed mesh, idempotent on the hash). The session syncs the
     /// topic `Topic::from(mesh_id)` in live mode.
     pub async fn join(
-        endpoint: Endpoint,
+        endpoint: CarrierHandle,
         gossip: Gossip,
         store: MeshStore<B>,
         mesh_id: [u8; 32],
@@ -259,30 +259,32 @@ mod tests {
     use muniment::MemoryBackend;
     use std::sync::Arc as StdArc;
     use std::time::Duration;
-    use transport::P2pandaTransport;
+    use murm_sync::IrohOverlay;
+    use transport::IrohTransport;
 
     const MESH: [u8; 32] = [0x77; 32];
 
     /// Two bound transports tagged with each other on the mesh's overlay
     /// topic (the Standing two-peer bootstrap, verbatim).
-    async fn two_peers() -> (P2pandaTransport, P2pandaTransport) {
+    async fn gossiping(key: &identity::Ed25519Keypair) -> IrohOverlay {
+        let carrier = IrohTransport::builder(key).bind().await.expect("bind");
+        IrohOverlay::builder()
+            .gossip()
+            .mount(StdArc::new(carrier))
+            .await
+            .expect("mount")
+    }
+
+    async fn two_peers() -> (IrohOverlay, IrohOverlay) {
         let alice_provider = StdArc::new(InMemoryProvider::from_seed([60; 32]));
         let bob_provider = StdArc::new(InMemoryProvider::from_seed([61; 32]));
         let alice_id = transport::PeerID::from_public_key(alice_provider.master_public_key());
         let bob_id = transport::PeerID::from_public_key(bob_provider.master_public_key());
 
-        let alice_t = P2pandaTransport::builder(alice_provider.master_keypair())
-            .gossip()
-            .bind()
-            .await
-            .expect("bind alice");
-        let bob_t = P2pandaTransport::builder(bob_provider.master_keypair())
-            .gossip()
-            .bind()
-            .await
-            .expect("bind bob");
+        let alice_t = gossiping(alice_provider.master_keypair()).await;
+        let bob_t = gossiping(bob_provider.master_keypair()).await;
 
-        let overlay = transport::sync_overlay_topic(MESH);
+        let overlay = murm_sync::sync_overlay_topic(MESH);
         alice_t
             .add_peer(bob_t.endpoint_addr().await.unwrap())
             .await
@@ -296,7 +298,7 @@ mod tests {
         (alice_t, bob_t)
     }
 
-    async fn join(t: &P2pandaTransport) -> SyncedMesh<MemoryBackend> {
+    async fn join(t: &IrohOverlay) -> SyncedMesh<MemoryBackend> {
         let (ep, gossip) = t.sync_parts().expect("sync parts");
         let store = MeshStore::in_memory();
         SyncedMesh::join(ep, gossip, store, MESH)

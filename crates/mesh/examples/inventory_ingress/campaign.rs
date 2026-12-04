@@ -22,7 +22,7 @@ use stickleback::inventory::{
 };
 use stickleback::{DropRecord, operation_record};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use transport::{P2pandaTransport, Transport};
+use transport::{IrohTransport, Transport};
 
 fn originals() -> Vec<Operation<mesh::MeshExt>> {
     let provider = InMemoryProvider::from_seed([23; 32]);
@@ -147,7 +147,7 @@ pub async fn run(peer: &Path) -> Result<Value> {
     let database = directory.path().join("ingress.redb");
     let store = MeshStore::at_path(&database)?;
     let server = Arc::new(
-        P2pandaTransport::builder_from_seed_ref(&[22; 32])
+        IrohTransport::builder_from_seed_ref(&[22; 32])
             .bind()
             .await?,
     );

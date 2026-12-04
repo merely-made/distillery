@@ -15,7 +15,7 @@ use stickleback::{ObjectStreamError, ObjectStreamLimits, read_object, write_obje
 use tokio::io::AsyncWriteExt;
 use tokio::time::{Instant, timeout, timeout_at};
 use transport::{
-    Alpn, P2pandaStream, P2pandaTransport, PeerAddr, Transport, TransportKind, decode_peer_ticket,
+    Alpn, IrohStream, IrohTransport, PeerAddr, Transport, TransportKind, decode_peer_ticket,
     encode_peer_ticket,
 };
 
@@ -48,8 +48,8 @@ impl Fault {
 }
 
 pub struct Carrier {
-    sender: P2pandaTransport,
-    receiver: P2pandaTransport,
+    sender: IrohTransport,
+    receiver: IrohTransport,
     routes: Value,
     deadline: Instant,
     attempts: usize,
@@ -59,7 +59,7 @@ pub struct Carrier {
 }
 
 struct Received {
-    stream: P2pandaStream,
+    stream: IrohStream,
     owner: Option<Value>,
     object: Option<Vec<u8>>,
     ack: Option<Value>,
@@ -71,11 +71,11 @@ impl Carrier {
     pub async fn bind(author: &[u8; 32]) -> Result<Self> {
         timeout(Duration::from_secs(20), async {
             let alpn = Alpn::new(ALPN);
-            let sender = P2pandaTransport::builder_from_seed_ref(&[0x41; 32])
+            let sender = IrohTransport::builder_from_seed_ref(&[0x41; 32])
                 .alpns(vec![alpn.clone()])
                 .bind()
                 .await?;
-            let receiver = P2pandaTransport::builder_from_seed_ref(&[0x42; 32])
+            let receiver = IrohTransport::builder_from_seed_ref(&[0x42; 32])
                 .alpns(vec![alpn])
                 .bind()
                 .await?;
@@ -260,7 +260,7 @@ impl Carrier {
         &self,
         bytes: &[u8],
         fault: Option<Fault>,
-    ) -> Result<(P2pandaStream, Option<Value>)> {
+    ) -> Result<(IrohStream, Option<Value>)> {
         let mut stream = timeout(
             Duration::from_secs(IO_SECONDS),
             self.sender
@@ -315,7 +315,7 @@ impl Carrier {
         require(
             session.protocol == Alpn::new(ALPN)
                 && session.peer == Some(self.sender.local_peer_id())
-                && session.ingress.transport == TransportKind::P2panda,
+                && session.ingress.transport == TransportKind::Iroh,
             "unexpected accepted ALPN or authenticated peer",
         )?;
         let mut stream = session.stream;
@@ -451,7 +451,7 @@ impl Carrier {
     }
 }
 
-async fn loopback_ticket(local: &P2pandaTransport) -> Result<(String, Value)> {
+async fn loopback_ticket(local: &IrohTransport) -> Result<(String, Value)> {
     let (peer, routes) = decode_peer_ticket(&local.ticket().await?)?;
     require(peer == local.local_peer_id(), "local ticket identity")?;
     let routes: Vec<_> = routes

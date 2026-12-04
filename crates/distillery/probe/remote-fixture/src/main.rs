@@ -30,7 +30,8 @@ use mesh::{
 use muniment::MemoryBackend;
 use serde::Serialize;
 use serde_json::{Value, json};
-use transport::P2pandaTransport;
+use murm_sync::IrohOverlay;
+use transport::IrohTransport;
 
 const MESH: [u8; 32] = [0x72; 32];
 const NOW_MS: u64 = 5_000;
@@ -357,8 +358,8 @@ async fn await_lease_lost(
 }
 
 async fn remote_provider(
-    client: &P2pandaTransport,
-    server: &P2pandaTransport,
+    client: &IrohTransport,
+    server: &IrohTransport,
     service: &RemoteSessionService<Wgpu>,
     poster_key: &identity::Ed25519Keypair,
     run: &ActiveRun,
@@ -375,11 +376,7 @@ async fn remote_provider(
     )
     .encode()
     .map_err(|error| error.to_string())?;
-    let endpoint = client
-        .protocol_endpoint()
-        .endpoint()
-        .await
-        .map_err(|error| error.to_string())?;
+    let endpoint = client.endpoint().clone();
     let server_addr = server
         .endpoint_addr()
         .await
@@ -554,34 +551,30 @@ async fn run_remote(
     let poster_author = poster_provider
         .derived_keypair(MESH_AUTHOR_SALT)
         .map_err(|error| error.to_string())?;
-    let server_transport = Arc::new(
-        P2pandaTransport::builder_for(&server_author)
-            .gossip()
-            .bind()
-            .await
-            .map_err(|error| error.to_string())?,
-    );
-    let client_transport = P2pandaTransport::builder_for(&poster_author)
+    let server_carrier = IrohTransport::builder_for(&server_author)
         .bind()
         .await
         .map_err(|error| error.to_string())?;
-    let server_endpoint = server_transport
-        .protocol_endpoint()
-        .endpoint()
+    let server_transport = Arc::new(
+        IrohOverlay::builder()
+            .gossip()
+            .mount(Arc::new(server_carrier))
+            .await
+            .map_err(|error| error.to_string())?,
+    );
+    let client_transport = IrohTransport::builder_for(&poster_author)
+        .bind()
         .await
         .map_err(|error| error.to_string())?;
-    let client_endpoint = client_transport
-        .protocol_endpoint()
-        .endpoint()
-        .await
-        .map_err(|error| error.to_string())?;
+    let server_endpoint = server_transport.carrier().endpoint().clone();
+    let client_endpoint = client_transport.endpoint().clone();
     if server_endpoint.id() == client_endpoint.id() {
-        return Err("the remote receipt requires two distinct p2panda peers".into());
+        return Err("the remote receipt requires two distinct iroh peers".into());
     }
 
     let clock = Arc::new(ManualClock::at(NOW_MS));
     let service = RemoteSessionService::<Wgpu>::mount(
-        &server_transport,
+        server_transport.carrier(),
         vec![cubecl::Device::Wgpu(server_device.clone())],
         MESH,
         server_key.public_key().to_bytes(),
@@ -686,7 +679,7 @@ async fn run_remote(
 
     let (remote, remote_load_ms, _) = remote_provider(
         &client_transport,
-        &server_transport,
+        server_transport.carrier(),
         &service,
         &poster_key,
         &first_run,
@@ -767,7 +760,7 @@ async fn run_remote(
     }
     let (recovered, recovery_load_ms, _) = remote_provider(
         &client_transport,
-        &server_transport,
+        server_transport.carrier(),
         &service,
         &poster_key,
         &recovery_run,
@@ -821,7 +814,7 @@ async fn run_remote(
     let kept_run = await_run(&mut works, &service, kept_job, 0).await?;
     let (kept, kept_load_ms, kept_device) = remote_provider(
         &client_transport,
-        &server_transport,
+        server_transport.carrier(),
         &service,
         &poster_key,
         &kept_run,
@@ -858,7 +851,7 @@ async fn run_remote(
     let closed_run = await_run(&mut works, &service, closed_job, 0).await?;
     let (closed, closed_load_ms, _) = remote_provider(
         &client_transport,
-        &server_transport,
+        server_transport.carrier(),
         &service,
         &poster_key,
         &closed_run,

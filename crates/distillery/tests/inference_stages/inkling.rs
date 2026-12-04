@@ -41,9 +41,14 @@ async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() 
     let mut transports = Vec::new();
     for identity in &identities {
         transports.push(Arc::new(
-            P2pandaTransport::builder_for(&identity.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+            murm_sync::IrohOverlay::builder()
                 .gossip()
-                .bind()
+                .mount(Arc::new(
+                    IrohTransport::builder_for(&identity.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                        .bind()
+                        .await
+                        .unwrap(),
+                ))
                 .await
                 .unwrap(),
         ));
@@ -52,7 +57,7 @@ async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() 
         for (j, b) in transports.iter().enumerate() {
             if i != j {
                 a.add_peer(b.endpoint_addr().await.unwrap()).await.unwrap();
-                a.set_topics(b.local_peer_id(), &[transport::sync_overlay_topic(MESH)]).await.unwrap();
+                a.set_topics(b.local_peer_id(), &[murm_sync::sync_overlay_topic(MESH)]).await.unwrap();
             }
         }
     }
@@ -83,7 +88,7 @@ async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() 
             None,
         );
         let service = StageService::mount(
-            transports[i].clone(),
+            transports[i].carrier().clone(),
             MESH,
             keys[i].public_key().to_bytes(),
             clock.clone(),
@@ -175,7 +180,7 @@ async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() 
             request: requests[i].clone(),
         })
         .collect();
-    let (network, handle) = (transports[0].clone(), tokio::runtime::Handle::current());
+    let (network, handle) = (transports[0].carrier().clone(), tokio::runtime::Handle::current());
     let result = tokio::task::spawn_blocking(move || {
         let text = config().text_config;
         let shape = StageShape { hidden: text.hidden_size, vocab: text.unpadded_vocab_size, context: text.model_max_length, layers: text.num_hidden_layers };

@@ -131,6 +131,7 @@ async fn run(dir_a: &Path, dir_b: &Path) {
     let key_a = a.authority().host().me();
     let port = a
         .transport()
+        .carrier()
         .bound_sockets()
         .into_iter()
         .find(|s| s.is_ipv4())
@@ -158,7 +159,7 @@ async fn run(dir_a: &Path, dir_b: &Path) {
 
     // Windows of 100 ms, many retries: a fetch that restarted from nothing
     // each time could never finish a blob that takes longer than one window.
-    let courier = TransportCourier::for_mesh(b.transport().clone(), b.storage().blobs(), MESH)
+    let courier = TransportCourier::for_mesh(b.transport().carrier().clone(), b.storage().blobs(), MESH)
         .with_settings(DeliverySettings {
             timeout: Duration::from_millis(100),
             retries: 400,
@@ -272,6 +273,7 @@ allowed_resources = [\"mesh.echo/v1\"]",
     let key_a = a.authority().host().me();
     let port = a
         .transport()
+        .carrier()
         .bound_sockets()
         .into_iter()
         .find(|s| s.is_ipv4())
@@ -371,7 +373,7 @@ async fn mdns_finds_a_peer_with_no_listing() {
     let b = app::start(&on(dir_b.path(), 0xb4)).await.expect("b");
     let key_a = a.authority().host().me();
     let blob = a.storage().space().put(b"found by mdns").await.unwrap();
-    let courier = TransportCourier::for_mesh(b.transport().clone(), b.storage().blobs(), MESH)
+    let courier = TransportCourier::for_mesh(b.transport().carrier().clone(), b.storage().blobs(), MESH)
         .with_settings(DeliverySettings {
             timeout: Duration::from_secs(3),
             retries: 10,

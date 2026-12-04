@@ -21,7 +21,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
-use transport::{P2pandaTransport, Transport};
+use transport::{IrohTransport, Transport};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const MESH: [u8; 32] = [0x4d; 32];
@@ -52,10 +52,14 @@ async fn resident_ingress_preserves_owner_expiry_and_shutdown() -> Result<()> {
     let provider = InMemoryProvider::from_seed([31; 32]);
     let author = provider.derive_keypair(MESH_AUTHOR_SALT)?;
     let endpoint = Arc::new(
-        P2pandaTransport::builder_for(&provider.derived_keypair(MESH_AUTHOR_SALT)?)
+        murm_sync::IrohOverlay::builder()
             .gossip()
-            .blobs(&storage.blobs())
-            .bind()
+            .mount(Arc::new(
+                IrohTransport::builder_for(&provider.derived_keypair(MESH_AUTHOR_SALT)?)
+                    .blobs(&storage.blobs())
+                    .bind()
+                    .await?,
+            ))
             .await?,
     );
     let peer_before = endpoint.local_peer_id();
@@ -84,7 +88,7 @@ async fn resident_ingress_preserves_owner_expiry_and_shutdown() -> Result<()> {
             .await
             .is_err()
     );
-    let mut client = network::Client::bind(&endpoint).await?;
+    let mut client = network::Client::bind(endpoint.carrier()).await?;
     let spec = JobSpec::simple(
         ResourceId::parse("mesh.echo/v1")?,
         "payload",

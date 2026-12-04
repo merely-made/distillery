@@ -18,7 +18,7 @@ use notochord::{
 use std::sync::Arc;
 use std::time::Duration;
 use transport::{
-    Alpn, P2pandaStream, P2pandaTransport, PeerAddr, PeerID, Transport, decode_peer_ticket,
+    Alpn, IrohStream, IrohTransport, PeerAddr, PeerID, Transport, decode_peer_ticket,
     encode_peer_ticket,
 };
 
@@ -57,17 +57,17 @@ pub fn config() -> IngressConfig {
 }
 
 pub struct Client {
-    pub transport: Arc<P2pandaTransport>,
+    pub transport: Arc<IrohTransport>,
     provider: InMemoryProvider,
     server: PeerID,
     nonce: u64,
 }
 
 impl Client {
-    pub async fn bind(server: &P2pandaTransport) -> Result<Self> {
+    pub async fn bind(server: &IrohTransport) -> Result<Self> {
         let provider = InMemoryProvider::from_seed([21; 32]);
         let transport = Arc::new(
-            P2pandaTransport::builder_from_seed_ref(&[21; 32])
+            IrohTransport::builder_from_seed_ref(&[21; 32])
                 .bind()
                 .await?,
         );
@@ -131,7 +131,7 @@ impl Client {
         )?)
     }
 
-    pub async fn connect(&self) -> Result<P2pandaStream> {
+    pub async fn connect(&self) -> Result<IrohStream> {
         Ok(tokio::time::timeout(
             CALL,
             self.transport.connect(self.server, Alpn::new(INGRESS_ALPN)),

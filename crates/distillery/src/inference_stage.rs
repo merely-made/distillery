@@ -41,7 +41,7 @@ use mesh::{
 };
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
-use transport::{Alpn, P2pandaTransport, PeerID, Transport};
+use transport::{Alpn, IrohTransport, PeerID, Transport};
 
 use crate::authority::RemoteSessionProjection;
 use crate::gpu::{GpuAccess, GpuGuard};
@@ -272,7 +272,7 @@ struct AdmissionState {
 /// Service lifetime is explicit: close stage calls and drain all workers
 /// before shutting down the library or shared transport.
 pub struct StageService {
-    transport: Arc<P2pandaTransport>,
+    transport: Arc<IrohTransport>,
     mesh: [u8; 32],
     author: [u8; 32],
     clock: Arc<dyn Clock>,
@@ -296,7 +296,7 @@ impl StageService {
     /// Mount one bounded, serial stage service. Admission remains closed until
     /// the owner projects a board and its supervised resource becomes active.
     pub async fn mount(
-        transport: Arc<P2pandaTransport>,
+        transport: Arc<IrohTransport>,
         mesh: [u8; 32],
         author: [u8; 32],
         clock: Arc<dyn Clock>,
@@ -311,7 +311,6 @@ impl StageService {
         }
         transport
             .register_bounded_alpn(Alpn::new(STAGE_ALPN), 4, settings.call_timeout)
-            .await
             .map_err(|e| e.to_string())?;
         let service = Arc::new(Self {
             descriptor: ResourceDescriptor {
@@ -500,7 +499,7 @@ impl StageService {
 
     async fn serve(
         &self,
-        accepted: transport::AcceptedSession<transport::P2pandaStream>,
+        accepted: transport::AcceptedSession<transport::IrohStream>,
     ) -> Result<(), String> {
         if !accepted.is_transport_authenticated() || accepted.protocol != Alpn::new(STAGE_ALPN) {
             return Err("stage carrier identity".into());
@@ -618,7 +617,7 @@ impl StageService {
         call: StageCall,
         claim: &RemoteSessionClaim,
         peer: [u8; 32],
-        stream: &mut transport::P2pandaStream,
+        stream: &mut transport::IrohStream,
     ) -> Result<(), String> {
         tokio::task::spawn_blocking(move || {
             let runtime = run
@@ -941,7 +940,7 @@ mod tests {
     async fn aborted_registration_removes_admission_before_detached_work_releases_the_guard() {
         let identity = InMemoryProvider::from_seed([121; 32]);
         let key = identity.derived_keypair(mesh::MESH_AUTHOR_SALT).unwrap();
-        let network = Arc::new(P2pandaTransport::builder_for(&key).bind().await.unwrap());
+        let network = Arc::new(IrohTransport::builder_for(&key).bind().await.unwrap());
         let service = StageService::mount(
             network.clone(),
             [1; 32],

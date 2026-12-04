@@ -23,8 +23,9 @@ use muniment::Backend;
 use personae::vault::ProfileId;
 use personae::{DerivedKeypair, Ed25519Keypair, IdentityError, IdentityProvider};
 use serde::{Deserialize, Serialize};
-use transport::p2panda_transport::MdnsDiscoveryMode;
-use transport::{P2pandaTransport, TransportError};
+use murm_sync::IrohOverlay;
+use murm_sync::overlay::MdnsDiscoveryMode;
+use transport::{IrohTransport, TransportError};
 
 use crate::{ResidentAuthority, ResidentError, ResidentSettings, ResidentStorage};
 
@@ -349,26 +350,27 @@ impl InstalledAuthority {
     ) -> Result<ResidentAuthority<B>, InstalledError>
     where
         B: Backend + Clone + Send + Sync + 'static,
-        F: FnOnce(Arc<crate::mesh_host::TransportBlobSpace>, Arc<P2pandaTransport>) -> HostConfig,
+        F: FnOnce(Arc<crate::mesh_host::TransportBlobSpace>, Arc<IrohTransport>) -> HostConfig,
     {
         let paths = self.paths(mesh_id);
         let storage =
             ResidentStorage::open(paths.blob_store_root(), mesh_id, settings.blob_gc_every).await?;
         let blobs = storage.blobs();
-        let mut builder = P2pandaTransport::builder_for(&self.transport_identity()?)
-            .gossip()
+        let carrier = IrohTransport::builder_for(&self.transport_identity()?)
             .blobs(&blobs)
-            .bind_ips(settings.bind);
+            .bind_ips(settings.bind)            .bind()
+            .await?;
+        let mut overlay = IrohOverlay::builder().gossip();
         if discovery.mdns {
-            builder = builder.mdns(MdnsDiscoveryMode::Active);
+            overlay = overlay.mdns(MdnsDiscoveryMode::Active);
         }
-        let transport = Arc::new(builder.bind().await?);
+        let transport = Arc::new(overlay.mount(Arc::new(carrier)).await?);
         discovery.introduce(&transport, mesh_id).await?;
         let (endpoint, gossip) = transport
             .sync_parts()
             .ok_or(InstalledError::MissingGossip)?;
         let synced = SyncedMesh::join(endpoint, gossip, store, mesh_id).await?;
-        let config = host_config(storage.space(), transport.clone());
+        let config = host_config(storage.space(), transport.carrier().clone());
         let host = MeshHost::new(synced, self.mesh_author()?, config);
         Ok(ResidentAuthority::new(host, transport, storage, settings)?)
     }
@@ -563,7 +565,7 @@ mod tests {
             .await
             .unwrap();
         // The settings' loopback bind reaches the endpoint (long-runs L2).
-        let sockets = resident.transport().bound_sockets();
+        let sockets = resident.transport().carrier().bound_sockets();
         assert!(
             !sockets.is_empty() && sockets.iter().all(|s| s.ip().is_loopback()),
             "a loopback resident holds {sockets:?}"

@@ -35,7 +35,7 @@ use distillery::mesh_host::{
 use muniment::MemoryBackend;
 use proofs::BlobRef;
 use std::collections::BTreeSet;
-use transport::{BlobStore, P2pandaTransport};
+use transport::{BlobStore, IrohTransport};
 
 const MESH: [u8; 32] = [0x4d; 32];
 const UNITS: u64 = 8;
@@ -48,7 +48,7 @@ struct Device {
     provider: InMemoryProvider,
     keypair: Ed25519Keypair,
     blobs: Arc<BlobStore>,
-    transport: Arc<P2pandaTransport>,
+    transport: Arc<murm_sync::IrohOverlay>,
 }
 
 impl Device {
@@ -56,10 +56,15 @@ impl Device {
         let provider = InMemoryProvider::from_seed([seed; 32]);
         let keypair = provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
         let blobs = Arc::new(BlobStore::new());
-        let transport = P2pandaTransport::builder_for(&provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+        let transport = murm_sync::IrohOverlay::builder()
             .gossip()
-            .blobs(&blobs)
-            .bind()
+            .mount(Arc::new(
+                IrohTransport::builder_for(&provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                    .blobs(&blobs)
+                    .bind()
+                    .await
+                    .expect("bind"),
+            ))
             .await
             .expect("bind");
         Self {
@@ -90,7 +95,7 @@ impl Device {
         let space = Arc::new(TransportBlobSpace::for_mesh(self.blobs.clone(), MESH));
         let mut config = HostConfig::supervised(space.clone());
         config.registry = registry();
-        config.courier = Arc::new(TransportCourier::for_mesh(self.transport, self.blobs, MESH));
+        config.courier = Arc::new(TransportCourier::for_mesh(self.transport.carrier().clone(), self.blobs, MESH));
         config.clock = clock;
         config.conditions = Arc::new(ObservedConditions::spare());
         config.facts = HostFacts::cpu(4096);
@@ -160,7 +165,7 @@ async fn a_worker_runs_a_job_whose_inputs_it_never_held() {
 
     // Cross-register so each transport can dial the other.
     let (alice_peer, bob_peer) = (alice_device.peer_id(), bob_device.peer_id());
-    let overlay = transport::sync_overlay_topic(MESH);
+    let overlay = murm_sync::sync_overlay_topic(MESH);
     alice_device
         .transport
         .add_peer(bob_device.transport.endpoint_addr().await.unwrap())

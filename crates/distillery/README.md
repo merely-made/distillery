@@ -111,7 +111,7 @@ session identity. The native I6 receipt qualifies a model exceeding GPU memory
 and bounded long prefill; the plan records its exact measurement scope.
 
 `PersonaRunJournal` stores signed, encrypted per-device logs through muniment
-and joins the caller's existing p2panda endpoint. Token entries contain only new
+and joins the caller's existing overlay endpoint. Token entries contain only new
 IDs and text. A fork is reported rather than silently choosing a continuation.
 A host can bind a journal to its existing encryption group through
 `RunGroupProtection`. Djinn uses the personal graph's live keyring and membership,

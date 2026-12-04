@@ -8,7 +8,8 @@
 
 use std::net::SocketAddr;
 
-use transport::{P2pandaTransport, PeerAddr, PeerID, TransportError};
+use murm_sync::IrohOverlay;
+use transport::{PeerAddr, PeerID, TransportError};
 
 /// A peer a person listed: its transport key and where to reach it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,14 +35,14 @@ impl DiscoveryPlan {
         }
     }
 
-    /// Hand each listed peer to the transport and tag it for the mesh's
-    /// overlay, so gossip dials it without waiting on discovery.
+    /// Hand each listed peer to the overlay's address book and tag it for the
+    /// mesh's gossip overlay, so gossip dials it without waiting on discovery.
     pub async fn introduce(
         &self,
-        transport: &P2pandaTransport,
+        transport: &IrohOverlay,
         mesh_id: [u8; 32],
     ) -> Result<(), TransportError> {
-        let overlay = transport::sync_overlay_topic(mesh_id);
+        let overlay = murm_sync::sync_overlay_topic(mesh_id);
         for listed in &self.peers {
             let peer = PeerID::from_bytes(&listed.key)
                 .map_err(|e| TransportError::Backend(format!("listed peer key: {e}")))?;

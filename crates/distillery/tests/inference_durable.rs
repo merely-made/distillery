@@ -19,7 +19,7 @@ use personae::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use transport::P2pandaTransport;
+use transport::IrohTransport;
 
 fn provider(changed: bool) -> Box<dyn InferenceProvider> {
     let decoder = DecoderProvider::from_bytes(
@@ -297,19 +297,29 @@ fn changed_session_refuses_before_another_token() {
 async fn checkpoint_log_syncs_on_existing_transport_and_continues_on_device_b() {
     let pa = InMemoryProvider::from_seed([1; 32]);
     let pb = InMemoryProvider::from_seed([2; 32]);
-    let a = P2pandaTransport::builder_for(&pa.derived_keypair(b"transport").unwrap())
+    let a = murm_sync::IrohOverlay::builder()
         .gossip()
-        .bind()
+        .mount(Arc::new(
+            IrohTransport::builder_for(&pa.derived_keypair(b"transport").unwrap())
+                .bind()
+                .await
+                .unwrap(),
+        ))
         .await
         .unwrap();
-    let b = P2pandaTransport::builder_for(&pb.derived_keypair(b"transport").unwrap())
+    let b = murm_sync::IrohOverlay::builder()
         .gossip()
-        .bind()
+        .mount(Arc::new(
+            IrohTransport::builder_for(&pb.derived_keypair(b"transport").unwrap())
+                .bind()
+                .await
+                .unwrap(),
+        ))
         .await
         .unwrap();
     a.add_peer(b.endpoint_addr().await.unwrap()).await.unwrap();
     b.add_peer(a.endpoint_addr().await.unwrap()).await.unwrap();
-    let overlay = transport::sync_overlay_topic([7; 32]);
+    let overlay = murm_sync::sync_overlay_topic([7; 32]);
     let a_id =
         transport::PeerID::from_public_key(pa.derived_keypair(b"transport").unwrap().public_key());
     let b_id =

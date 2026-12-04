@@ -4,7 +4,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! Gate H0's receipt: two **supervised** hosts over real p2panda-net peers.
+//! Gate H0's receipt: two **supervised** hosts over real iroh peers.
 //!
 //! M3 proved this story with a test authoring lease events by hand. Here nobody
 //! drives the protocol: two `MeshHost`s tick, and the claim, the grant, the
@@ -33,7 +33,8 @@ use distillery::mesh_host::{Clock, HostConfig, ManualClock, MeshHost, ObservedCo
 use muniment::MemoryBackend;
 use proofs::BlobRef;
 use std::collections::BTreeSet;
-use transport::P2pandaTransport;
+use murm_sync::IrohOverlay;
+use transport::IrohTransport;
 
 const MESH: [u8; 32] = [0x4d; 32];
 /// Long enough that the run cannot finish before the owner reclaims it.
@@ -83,7 +84,7 @@ fn abstaining() -> DevicePolicy {
     }
 }
 
-async fn two_peers() -> (P2pandaTransport, P2pandaTransport) {
+async fn two_peers() -> (IrohOverlay, IrohOverlay) {
     let alice_provider = Arc::new(InMemoryProvider::from_seed([70; 32]));
     let bob_provider = Arc::new(InMemoryProvider::from_seed([71; 32]));
     let alice_id = transport::PeerID::from_public_key(
@@ -93,18 +94,28 @@ async fn two_peers() -> (P2pandaTransport, P2pandaTransport) {
         bob_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap().public_key(),
     );
 
-    let alice = P2pandaTransport::builder_for(&alice_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+    let alice = murm_sync::IrohOverlay::builder()
         .gossip()
-        .bind()
+        .mount(Arc::new(
+            IrohTransport::builder_for(&alice_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                .bind()
+                .await
+                .expect("bind alice"),
+        ))
         .await
         .expect("bind alice");
-    let bob = P2pandaTransport::builder_for(&bob_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+    let bob = murm_sync::IrohOverlay::builder()
         .gossip()
-        .bind()
+        .mount(Arc::new(
+            IrohTransport::builder_for(&bob_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                .bind()
+                .await
+                .expect("bind bob"),
+        ))
         .await
         .expect("bind bob");
 
-    let overlay = transport::sync_overlay_topic(MESH);
+    let overlay = murm_sync::sync_overlay_topic(MESH);
     alice
         .add_peer(bob.endpoint_addr().await.unwrap())
         .await
@@ -120,7 +131,7 @@ async fn two_peers() -> (P2pandaTransport, P2pandaTransport) {
 /// One supervised device: its own store, sync session, blob space and
 /// conditions, sharing the ring's clock.
 async fn spawn_host(
-    transport: &P2pandaTransport,
+    transport: &IrohOverlay,
     keypair: Ed25519Keypair,
     clock: Arc<ManualClock>,
     policy: DevicePolicy,
