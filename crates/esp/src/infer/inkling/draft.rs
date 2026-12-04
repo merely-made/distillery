@@ -93,6 +93,19 @@ pub(super) struct Drafter {
     softcap: f64,
     /// Positions kept beyond the window, for a rewind.
     spare: usize,
+    opened: Opened,
+}
+
+/// What opening the head cost.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct Opened {
+    /// Wall time of the whole open, the fold included.
+    pub seconds: f64,
+    /// Of which the fold of `hidden_out` into the output embedding's rows.
+    pub fold_seconds: f64,
+    /// Bytes of the head's matrices and tables, on the head's device.
+    pub bytes: usize,
 }
 
 /// `past` then `new` along `axis`, the newest `keep` of them when given.
@@ -137,11 +150,12 @@ impl Drafter {
             DraftPlacement::Cpu => cpu("inkling drafting on the CPU")?,
             DraftPlacement::Body => body.clone(),
         };
+        let started = std::time::Instant::now();
         let config = checkpoint.config().clone();
         let mut file = DraftFile::open(checkpoint.directory(), &config)?;
         let draft = config.mtp_config.clone().expect("DraftFile::open checks mtp_config");
         let hold = settings.ordinary;
-        let layers =
+        let layers: Vec<DraftLayer> =
             (0..draft.num_hidden_layers).map(|layer| DraftLayer::read(&mut file, layer, hold, &device)).collect::<Result<_, _>>()?;
         let vector = |values: Vec<f32>| {
             let length = values.len();
@@ -153,10 +167,17 @@ impl Drafter {
             .chunks_exact(taps)
             .map(|row| Tensor::from_data(TensorData::new(softmax_row(row), [1, taps, 1]), &device))
             .collect();
+        let markov = MarkovHead::read(&mut file, checkpoint, draft.markov_rank, hold, &device)?;
+        let opened = Opened {
+            seconds: started.elapsed().as_secs_f64(),
+            fold_seconds: markov.fold_seconds,
+            bytes: markov.bytes() + layers.iter().map(DraftLayer::bytes).sum::<usize>(),
+        };
         Ok(Some(Self {
             norm: vector(file.f32("norm.weight")?),
             mask: vector(file.f32("mask_embed")?),
-            markov: MarkovHead::read(&mut file, checkpoint, draft.markov_rank, hold, &device)?,
+            markov,
+            opened,
             shape: Shape::of(&draft),
             softcap: config.text_config.final_logit_softcapping,
             placement: settings.draft,
@@ -167,6 +188,10 @@ impl Drafter {
             device,
             spare,
         }))
+    }
+
+    pub(super) fn opened(&self) -> Opened {
+        self.opened
     }
 
     pub(super) fn new_state(&self) -> DraftState {

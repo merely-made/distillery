@@ -313,6 +313,7 @@ mod tests {
                 token_ids: Vec::new(),
                 draws: 0,
                 acceptance: Default::default(),
+                step_start: None,
                 text: String::new(),
                 complete: false,
             };

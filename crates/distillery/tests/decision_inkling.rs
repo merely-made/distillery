@@ -17,6 +17,7 @@
 #![cfg(all(feature = "decision", feature = "inference-inkling"))]
 
 use distillery::decision::{chat_prompt_from_template, inkling_gpu_decider, streamed_blob_id};
+use esp::infer::Acceptance;
 use esp::infer::inkling::{InklingSettings, chat_template};
 use serde_json::json;
 use std::path::PathBuf;
@@ -54,7 +55,7 @@ fn inkling_makes_one_schema_bound_decision_that_replays() {
     println!("prompt {prompt:?}");
 
     let loaded = Instant::now();
-    let decider = inkling_gpu_decider(&dir, &settings, "Inkling-2-Mini", render).unwrap();
+    let decider = inkling_gpu_decider(&dir, &settings, Acceptance::Exact, "Inkling-2-Mini", render).unwrap();
     println!("hashed and loaded in {:.1?}", loaded.elapsed());
 
     let asked = Instant::now();
@@ -121,7 +122,7 @@ fn inkling_decides_about_an_image_and_replays_only_with_that_image() {
     println!("prompt {prompt:?}");
 
     let loaded = Instant::now();
-    let decider = inkling_gpu_decider(&dir, &settings, "Inkling-2-Mini", render).unwrap();
+    let decider = inkling_gpu_decider(&dir, &settings, Acceptance::Exact, "Inkling-2-Mini", render).unwrap();
     println!("hashed and loaded in {:.1?}", loaded.elapsed());
 
     let asked = Instant::now();

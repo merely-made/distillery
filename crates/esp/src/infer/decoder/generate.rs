@@ -18,7 +18,7 @@ use std::ops::ControlFlow;
 use burn::tensor::Tensor;
 
 use super::body::Body;
-use super::drafting::{Reader, rejection_unwired};
+use super::drafting::Reader;
 use crate::infer::image::Image;
 use crate::infer::provider::Acceptance;
 #[cfg(test)]
@@ -139,7 +139,8 @@ pub fn generate_ids_with<M: Body>(
 }
 
 /// Fallible generation for a provider whose next layer may fail to read,
-/// drafting under `rule` (off or exact).
+/// drafting under `rule`. Rejection needs a sampled picker; a greedy one
+/// checks drafts by exact match (inkling-body D45).
 #[allow(clippy::too_many_arguments)]
 pub fn try_generate_ids_with<M: Body>(
     model: &M,
@@ -152,8 +153,8 @@ pub fn try_generate_ids_with<M: Body>(
     on_token: &mut dyn FnMut(u32) -> ControlFlow<()>,
 ) -> Result<Vec<u32>, crate::infer::InferError> {
     assert!(!prompt_ids.is_empty(), "prompt must not be empty");
-    if rule == Acceptance::Rejection {
-        return Err(rejection_unwired());
+    if let (Acceptance::Rejection, TokenPicker::Sampled(sampler)) = (rule, &mut *picker) {
+        return super::rejection_step::generate(model, prompt_ids, max_new, eos, images, sampler, on_token);
     }
     let mut reader = Reader::new(model, images, rule);
     let mut logits = reader.prompt(prompt_ids)?;
@@ -225,7 +226,7 @@ pub async fn generate_ids_with_async_controlled<M: Body>(
 }
 
 /// [`generate_ids_with_async_controlled`] for a prompt with images, drafting
-/// under `rule` (off or exact).
+/// under `rule` as [`try_generate_ids_with`] does.
 #[allow(clippy::too_many_arguments)]
 pub async fn generate_ids_with_async_images<M: Body>(
     model: &M,
@@ -241,8 +242,12 @@ pub async fn generate_ids_with_async_images<M: Body>(
     if prompt_ids.is_empty() {
         return Err("prompt must not be empty".to_string());
     }
-    if rule == Acceptance::Rejection {
-        return Err(rejection_unwired().to_string());
+    if let (Acceptance::Rejection, TokenPicker::Sampled(sampler)) = (rule, &mut *picker) {
+        let generated = super::rejection_step::generate_async(
+            model, prompt_ids, max_new, eos, images, sampler, should_cancel, on_token,
+        );
+        let (token_ids, cancelled) = generated.await.map_err(|error| error.to_string())?;
+        return Ok(AsyncGenerationOutcome { token_ids, cancelled });
     }
     let mut reader = Reader::new(model, images, rule);
     let mut logits = reader.prompt(prompt_ids).map_err(|error| error.to_string())?;

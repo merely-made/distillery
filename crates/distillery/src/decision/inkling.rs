@@ -27,7 +27,10 @@ pub fn streamed_blob_id(path: &Path) -> std::io::Result<ManifestId> {
 /// Load the Inkling checkpoint in `directory` onto the first discrete GPU and
 /// bind it to `render`. The prompt is taken literally. The provider's model
 /// identity hashes the config and the whole weights file (streamed); the
-/// placement the runtime bound is part of it.
+/// placement the runtime bound is part of it. `acceptance` is the provider's
+/// default rule for drafted tokens (inkling-body D46); a decision is greedy
+/// and constrained, so rejection runs there as exact match (D45), and with
+/// the drafter off any rule runs as off.
 ///
 /// # Errors
 /// When no discrete adapter would be bound, a file cannot be read, or the
@@ -36,6 +39,7 @@ pub fn streamed_blob_id(path: &Path) -> std::io::Result<ManifestId> {
 pub fn inkling_gpu_decider(
     directory: &Path,
     settings: &esp::infer::inkling::InklingSettings,
+    acceptance: esp::infer::Acceptance,
     model_id: &str,
     render: super::ChatPrompt,
 ) -> Result<super::ModelDecider, super::DecideError> {
@@ -50,7 +54,7 @@ pub fn inkling_gpu_decider(
         std::fs::read(directory.join("tokenizer.json")).map_err(|e| failed("tokenizer.json", e))?;
     let weights = streamed_blob_id(&Checkpoint::weights_path(directory)?)
         .map_err(|e| failed("weights file", e))?;
-    let provider = open_provider(directory, settings, &device, model_id, &placement)?;
+    let provider = open_provider(directory, settings, &device, model_id, &placement)?.with_acceptance(acceptance);
     let manifest = serde_json::to_vec(&[ManifestId::of_blob(&config), weights])
         .map_err(|error| DecideError::Failed(error.to_string()))?;
     super::ModelDecider::bind(

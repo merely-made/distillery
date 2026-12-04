@@ -100,10 +100,13 @@ fn off_and_exact_replay_each_other_and_rejection_only_itself() {
     let result = plain_provider().generate_checkpointed(&request(0.85), Some(&rejected), &mut |_| Ok(()), &mut || false);
     assert!(matches!(result, Err(InferError::InvalidRequest(_))), "{result:?}");
 
-    // A sampled, unconstrained run under rejection waits for its step.
+    // A sampled, unconstrained run under rejection runs and names the rule;
+    // a rejection record resumes under it.
     let asked = GenerationRequest { acceptance: Some(Acceptance::Rejection), ..r };
-    refused_as(drafted.generate_checkpointed(&asked, None, &mut |_| Ok(()), &mut || false), "rejection acceptance");
-    refused_as(drafted.generate_checkpointed(&asked, Some(&rejected), &mut |_| Ok(()), &mut || false), "rejection acceptance");
+    let ran = drafted.generate_checkpointed(&asked, None, &mut |_| Ok(()), &mut || false).unwrap();
+    assert_eq!((ran.acceptance, ran.token_ids.len(), ran.draws), (Acceptance::Rejection, 9, 9));
+    let resumed = drafted.generate_checkpointed(&asked, Some(&rejected), &mut |_| Ok(()), &mut || false).unwrap();
+    assert_eq!((resumed.acceptance, resumed.token_ids.len()), (Acceptance::Rejection, 9));
 }
 
 #[test]

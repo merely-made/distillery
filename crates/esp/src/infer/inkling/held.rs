@@ -95,6 +95,11 @@ impl Weight {
     pub(super) fn width(&self) -> usize {
         self.tensor.dims()[1]
     }
+
+    /// Bytes the matrix holds.
+    pub(super) fn bytes(&self) -> usize {
+        self.tensor.shape().num_elements() * if self.half { 2 } else { 4 }
+    }
 }
 
 /// The input embedding, `[vocab, hidden]` in bf16, kept in host memory.

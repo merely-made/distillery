@@ -43,12 +43,14 @@ mod weights;
 
 pub use checkpoint::{Checkpoint, Expert};
 pub use config::{InklingConfig, LoopConfig, TextConfig, VisionConfig};
-pub use draft::{Draft, DraftPlacement};
+pub use draft::{Draft, DraftPlacement, Opened};
 pub use draft_config::DraftConfig;
 pub use experts::ExpertHold;
 pub use held::OrdinaryHold;
 pub use image::{Blocks, Image, PixelFormat};
 pub use model::{InklingModel, InklingState};
+#[doc(hidden)]
+pub use model::drafting::{Counters, Counts};
 pub use names::ExpertFormat;
 pub use settings::InklingSettings;
 pub use vision_hold::{DEFAULT_MAX_IMAGE_TOKENS, DEFAULT_VISION_SCORE_BYTES, VisionLoad, VisionPlacement};

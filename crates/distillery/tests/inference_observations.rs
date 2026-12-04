@@ -255,6 +255,7 @@ fn successful_worker_reply_does_not_hide_a_failed_terminal_journal_commit() {
                 token_ids: vec![2],
                 draws: 1,
                 acceptance: Default::default(),
+                step_start: None,
                 text: "private-completed-answer".into(),
                 complete: true,
             };

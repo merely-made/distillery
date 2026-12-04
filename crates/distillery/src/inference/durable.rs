@@ -25,6 +25,9 @@ use stickleback::{
 use murm_sync::JoinedSpace;
 use zeroize::{Zeroize, Zeroizing};
 
+mod semantics;
+use semantics::Markers;
+
 /// Signed address of one device's per-ask log; prompt text stays encrypted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunExt {
@@ -141,17 +144,21 @@ impl OperationPolicy<RunExt> for Policy {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Delta {
-    /// Older checkpoint readers deny unknown fields. Keep this authenticated
-    /// marker on every context-bearing entry so they refuse rather than lose
-    /// queued context or passage evidence during deserialization.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    required_semantics: Option<String>,
+    /// Older checkpoint readers deny unknown fields. Keep these authenticated
+    /// markers on every entry that needs them so they refuse rather than lose
+    /// queued context, passage evidence, images or the acceptance rule.
+    #[serde(default, skip_serializing_if = "Markers::is_empty")]
+    required_semantics: Markers,
     parent: Option<String>,
     /// Full state at creation and state/device transitions only.
     record: Option<RunRecord>,
     tokens: Vec<u32>,
     text: String,
     draws: u64,
+    /// The checkpoint's rejection step start (inkling-body D49), carried by
+    /// token entries too; older readers refuse an entry with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    step_start: Option<usize>,
     complete: bool,
     state: RunStateV1,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,96 +168,19 @@ struct Delta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     answer_support: Option<eidetic::ManifestId>,
 }
-fn required_semantics(record: &RunRecord) -> Option<&'static str> {
-    // Images are recorded as size and hash; a reader that does not know that
-    // must refuse the entry rather than run or replay it without them.
-    if !record.request.images.is_empty() {
-        return Some("images/v1");
-    }
-    if record
-        .view
-        .recall
-        .as_ref()
-        .and_then(|r| r.answer_contract.as_ref())
-        .is_some_and(|c| c.method == "distillery.quoted-review/v7")
-    {
-        return Some("recall/quoted-candidate-review-v1");
-    }
-    if record
-        .view
-        .recall
-        .as_ref()
-        .and_then(|r| r.answer_contract.as_ref())
-        .is_some_and(|c| c.method == "distillery.candidate-review/v6")
-    {
-        return Some("recall/candidate-review-v1");
-    }
-    if record
-        .view
-        .recall
-        .as_ref()
-        .and_then(|r| r.answer_contract.as_ref())
-        .and_then(|c| c.requested_facts.as_ref())
-        .is_some()
-    {
-        Some("recall/requested-fact-set-v1")
-    } else if record.request.output_grammar.is_some() {
-        Some("recall/constrained-answer-v1")
-    } else if record
-        .view
-        .recall
-        .as_ref()
-        .is_some_and(|e| e.answer_contract.is_some())
-    {
-        Some("recall/requested-facts-v1")
-    } else if record
-        .view
-        .recall
-        .as_ref()
-        .is_some_and(|e| e.answer_format == recall::AnswerFormat::ClaimSupportV1)
-    {
-        Some("recall/claim-support-v1")
-    } else if record
-        .view
-        .recall
-        .as_ref()
-        .is_some_and(|evidence| evidence.owner.is_some())
-    {
-        Some("recall/published-v1")
-    } else if record.view.recall.is_some() || !record.request.context.is_empty() {
-        Some("recall/v1")
-    } else {
-        None
-    }
-}
 impl Delta {
     fn check_semantics(&self) -> Result<(), String> {
-        if self.required_semantics.as_deref().is_some_and(|value| {
-            value != "recall/v1"
-                && value != "images/v1"
-                && value != "recall/published-v1"
-                && value != "recall/claim-support-v1"
-                && value != "recall/requested-facts-v1"
-                && value != "recall/constrained-answer-v1"
-                && value != "recall/requested-fact-set-v1"
-                && value != "recall/candidate-review-v1"
-                && value != "recall/quoted-candidate-review-v1"
-        }) {
-            return Err("unsupported inference checkpoint semantics".into());
-        }
-        if let Some(record) = &self.record {
-            if required_semantics(record) != self.required_semantics.as_deref() {
-                return Err("checkpoint recall semantics do not match its retained inputs".into());
-            }
-            check_answer_contract(record)?;
-        }
-        Ok(())
+        self.required_semantics.check(self.record.as_ref())?;
+        self.record.as_ref().map_or(Ok(()), check_answer_contract)
     }
 }
 
 fn check_answer_contract(record: &RunRecord) -> Result<(), String> {
     if record.checkpoint.as_ref().is_some_and(|cp| cp.request.images != record.request.images) {
         return Err("checkpoint images differ from its retained generation request".into());
+    }
+    if record.checkpoint.as_ref().is_some_and(|cp| cp.request.acceptance != record.request.acceptance) {
+        return Err("checkpoint acceptance rule differs from its retained generation request".into());
     }
     if record
         .checkpoint
@@ -1046,6 +976,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
                     cp.token_ids.extend(delta.tokens);
                     cp.text.push_str(&delta.text);
                     cp.draws = delta.draws;
+                    cp.step_start = delta.step_start;
                     cp.complete = delta.complete;
                     record.view.text = cp.text.clone();
                 }
@@ -1235,12 +1166,13 @@ impl<B: Backend + Clone + Send + Sync + 'static> RunJournal for PersonaRunJourna
         let mut heads = self.heads.lock().unwrap();
         let previous = heads.get(&record.view.run);
         let mut delta = Delta {
-            required_semantics: required_semantics(record).map(str::to_string),
+            required_semantics: semantics::required(record),
             parent: previous.map(|(id, _)| id.clone()),
             record: Some(record.clone()),
             tokens: Vec::new(),
             text: String::new(),
             draws: record.checkpoint.as_ref().map_or(0, |cp| cp.draws),
+            step_start: record.checkpoint.as_ref().and_then(|cp| cp.step_start),
             complete: record.checkpoint.as_ref().is_some_and(|cp| cp.complete),
             evidence: None,
             evidence_schema: None,
@@ -1419,8 +1351,8 @@ mod tests {
         record.request.context = context;
         record.view.recall = Some(evidence);
         assert_eq!(
-            required_semantics(&record),
-            Some("recall/quoted-candidate-review-v1")
+            semantics::required(&record),
+            Markers::of(&["recall/quoted-candidate-review-v1"])
         );
         journal.append(&record).unwrap();
         assert!(
@@ -1524,6 +1456,7 @@ mod tests {
             token_ids: vec![],
             draws: 0,
             acceptance: Default::default(),
+            step_start: None,
             text: String::new(),
             complete: false,
         });
@@ -1556,12 +1489,13 @@ mod tests {
             evidence_schema: Option<serde_json::Value>,
         }
         let delta = Delta {
-            required_semantics: Some("recall/v1".into()),
+            required_semantics: Markers::of(&["recall/v1"]),
             parent: None,
             record: None,
             tokens: vec![],
             text: String::new(),
             draws: 0,
+            step_start: None,
             complete: false,
             state: RunStateV1::Queued,
             evidence: None,
@@ -1579,15 +1513,15 @@ mod tests {
         let current: Delta = serde_json::from_slice(&encoded).unwrap();
         current.check_semantics().unwrap();
         let mut ordinary = delta;
-        ordinary.required_semantics = None;
+        ordinary.required_semantics = Markers::default();
         let encoded = serde_json::to_vec(&ordinary).unwrap();
         serde_json::from_slice::<LegacyDelta>(&encoded).unwrap();
         let mut unsupported: Delta = serde_json::from_slice(&encoded).unwrap();
-        unsupported.required_semantics = Some("future/v9".into());
+        unsupported.required_semantics = Markers::of(&["future/v9"]);
         assert!(unsupported.check_semantics().is_err());
         let mut record = paused();
         record.request.context = "retained context".into();
-        unsupported.required_semantics = None;
+        unsupported.required_semantics = Markers::default();
         unsupported.record = Some(record);
         assert!(unsupported.check_semantics().is_err());
     }
@@ -1597,14 +1531,15 @@ mod tests {
         let mut record = paused();
         let image = Image::new(320, 240, PixelFormat::Rgb, (0..320 * 240 * 3).map(|i| (i % 251) as u8).collect()).unwrap();
         record.request.images = vec![image.clone()];
-        assert_eq!(required_semantics(&record), Some("images/v1"));
+        assert_eq!(semantics::required(&record), Markers::of(&["images/v1"]));
         let mut delta = Delta {
-            required_semantics: None,
+            required_semantics: Markers::default(),
             parent: None,
             record: Some(record.clone()),
             tokens: vec![],
             text: String::new(),
             draws: 0,
+            step_start: None,
             complete: false,
             state: RunStateV1::Queued,
             evidence: None,
@@ -1612,7 +1547,7 @@ mod tests {
             answer_support: None,
         };
         assert!(delta.check_semantics().is_err(), "the marker must name the images");
-        delta.required_semantics = Some("images/v1".into());
+        delta.required_semantics = Markers::of(&["images/v1"]);
         delta.check_semantics().unwrap();
         // The entry is the record, not the 230 KB of pixels.
         let encoded = serde_json::to_vec(&delta).unwrap();
@@ -1631,6 +1566,7 @@ mod tests {
             token_ids: vec![],
             draws: 0,
             acceptance: Default::default(),
+            step_start: None,
             text: String::new(),
             complete: false,
         };

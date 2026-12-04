@@ -394,6 +394,105 @@ back built (F25).
 
   Links: summary the Inkling body rewinds exactly over a set number of positions, a setting defaulting to the head's block size.
 
+- **D52. Where the Inkling body splits (Mark, 2026-12-04):** "At the
+  loop's edges only (Recommended)". Stages are layers 0 to 5, 6 to 17 and
+  18 to 23, or unions of neighbours; any other cut is refused (F30). The
+  other options were any block boundary, and any layer.
+
+  Links: summary the Inkling body splits only before layer 6 and before layer 18, giving at most three stages.
+
+- **D53. The stage protocol (Mark, 2026-12-04):** "One protocol, v2: a
+  named list of tensors (Recommended)", used by both bodies, the llama
+  body sending a list of one; v1 is retired. The other options were a
+  second protocol for Inkling, and packing everything into one tensor.
+
+  Links: summary the inference stage protocol becomes v2, a versioned list of named f32 tensors used by every body, and v1 is retired.
+
+- **D54. What a split body can do (Mark, 2026-12-04):** "Full body: all
+  rows, rewind and drafting (Recommended)". Every stage returns a row per
+  position, each stage has a call that drops its last rows, and the draft
+  head's states travel back to the drafter. The other options were rows
+  and rewind with drafting refused, and the llama stages' last row only.
+
+  Links: summary a split Inkling body returns scores for every row, rewinds within its depth and drafts, as the single-device body does.
+
+- **D55. What counts as two devices (Mark, 2026-12-04):** "Both:
+  one-machine test as the gate, two machines for done (Recommended)". The
+  other options were the laptop's CPU and GPU, and two machines only.
+
+  Links: summary P6 is guarded by a one-machine two-endpoint test and is done on a run split between the laptop and a second fleet machine.
+
+- **D56. The second machine (Mark, 2026-12-04):** "iMac-M4", over Q-PC
+  (recommended) and T-PC. It has 16 GB, 10 cores and 1.2 TB free (F30).
+
+  Links: summary the second device for P6's done run is the Apple Silicon iMac.
+
+- **D57. How the weights get there (Mark, 2026-12-04):** "Through the mesh
+  courier". P6 takes on the models plan's M3: the transport courier in the
+  host config, the checkpoint delivered as a blob over the mesh,
+  receipted. The other options were a copy over SSH (recommended) and a
+  hub download on that machine.
+
+  Links: summary the checkpoint reaches the second machine through the mesh courier, which P6 adopts from the models plan's M3.
+
+- **D58. The device on the second machine (Mark, 2026-12-04):** "let's
+  review upstream and try 1, best effort", option 1 being the CPU for the
+  done run with that machine's GPU tried and recorded. Upstream Burn is
+  reviewed first for the packed-tensor path (F16) on Metal.
+
+  Links: summary the done run's remote stage is on the CPU, and after a review of upstream Burn the same stage is tried on that machine's GPU, best effort, with the outcome recorded.
+
+- **D59. What receipted means (Mark, 2026-12-04):** "The leased path's own
+  records, plus a result file (Recommended)": each host's lease steps, the
+  journaled placements, traffic counts, both token lists, the layer ranges
+  per machine and the weight hashes on both, kept under
+  `Code/testing/distillery`. The other options were a result file alone
+  and a new signed receipt type.
+
+  Links: summary a split run is receipted by its hosts' lease steps, the journaled placements, traffic counts and a result file with both token lists and the weight hashes.
+
+- **D60. The form the weights travel in (Mark, 2026-12-04):** "Inkling as
+  a layer-library row; courier moves the pieces (Recommended)", refining
+  D57. esp gains an Inkling import into the layer library and an expert
+  source that reads from it; the second machine receives only its stage's
+  layers (F31). The other options were whole files as large blobs, which
+  needs murm's transport changed, and both.
+
+  Links: refines D57; summary the Inkling checkpoint is imported into the layer library as content-addressed pieces, and the courier delivers a stage's pieces.
+
+- **D61. What runs on the second machine (Mark, 2026-12-04):** "A
+  distillery binary with a TOML settings file (Recommended)":
+  `distillery-host`, with identity, mesh id, data root, bind address,
+  devices and budgets from a file a person writes, serving any model's
+  stages. The other options were an example program and a test harness
+  driven over SSH.
+
+  Links: summary a distillery-host binary configured by a TOML settings file starts a mesh host with a stage service.
+
+- **D62. How hosts find each other (Mark, 2026-12-04):** "A setting: mDNS
+  on, plus listed peer addresses (Recommended)". The other options were
+  listed addresses only, and tickets.
+
+  Links: summary a host's settings turn local discovery on or off and may list known peers by key and address.
+
+- **D63. The drafter for distillery's rejection resume test (Mark,
+  2026-12-04):** "The small Inkling fixture (Recommended)". Distillery's
+  test of a rejection-sampling run stopped inside a step and resumed uses
+  the small Inkling model with its draft head. The other options were
+  burn as a distillery dev-dependency with a scripted model, a public
+  scripted drafter in esp behind a feature, and leaving coverage at the
+  journal's unit tests.
+
+  Links: refines D49; summary distillery's end-to-end test of a rejection run stopped mid-step and resumed drafts with the small Inkling fixture.
+
+- **D64. Past the draft head's position limit (Mark, 2026-12-04):** "Stop
+  drafting, keep generating (Recommended)". Once a block would pass the
+  head's `max_position_embeddings`, Inkling's `draft` returns no tokens
+  and the run continues undrafted. The other options were to clamp the
+  position as vLLM does, and to refuse the request.
+
+  Links: refines D42; summary past the draft head's position limit the body drafts nothing and generation continues.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -473,13 +572,13 @@ The 23-layer vision encoder and projector, and an image input path in esp.
 `mtp.safetensors` loaded and used as the reference uses it.
 - Done when: its outputs match the reference, and what it buys (tokens per
   second, or nothing at inference) is measured and recorded.
-- Needs: P3, D38 to D51.
+- Needs: P3, D38 to D51, D63, D64. Done 2026-12-04 (F33); the D63 resume test is still to be written.
 
 ### P6. Split across devices
 The model run through Distillery's mesh host across two devices.
 - Done when: a two-device run produces the same tokens as the single-device
   run, receipted.
-- Needs: P3.
+- Needs: P3, P5's rewind and drafting (F29), D52 to D62.
 
 ## Findings
 
@@ -1307,6 +1406,147 @@ The model run through Distillery's mesh host across two devices.
     rule. Two probe crates in `crates/distillery/probe` are not compiled
     against the new request field. A multi-row read against single reads
     on the published model is unmeasured.
+- **F30 (2026-12-04).** What exists for splitting a model, and what the
+  Inkling body needs from it. Read from the code, not run.
+  - **The stage path is the llama body's.** `decoder/stage.rs` cuts a
+    `DecoderModel` at any layer (`LayerRange`, `DecoderStage`,
+    `assign_ranges` by memory budget); `StageExecutor::forward` takes one
+    `[1, seq, hidden]` tensor and a start position and returns one. The
+    wire is two u64 sizes and f32 values with no version byte, under the
+    name `mere/inference-stage/v1`. The last stage returns the last row's
+    scores only, so a staged body reads one token at a time, rewinds only
+    to zero and does not draft.
+  - **distillery** (`src/inference_stage.rs` and its directory) serves a
+    stage on a peer's endpoint, leases stages through the mesh job board,
+    plans ranges by capacity, and falls back to local streaming when an
+    owner reclaims. Its tests run two or three endpoints in one process
+    over QUIC, on a 2-layer model on the CPU; one ignored test runs
+    SmolLM2 on one GPU. No test uses two machines. The hosts' courier for
+    delivering inputs is `NoCourier` in every config.
+  - **What flows forward in the Inkling body** (`inkling/model.rs` 260 to
+    305): the hidden rows, the list of saved inputs, one per block of 6
+    layers, which every later layer and the output mix read, and in the
+    loop the state at layer 6 and the previous pass's saved states. A cut
+    before layer 6 or 18 sends the rows and the saved list once a read; a
+    cut inside the loop would cross on all three passes. The 48 cache
+    slots, the convolution tails and the paged experts stay with the layer
+    that owns them. The draft head reads the running state before visits
+    5, 23 and 41 and the final-norm output, which a remote stage must
+    send back.
+  - **Sizes.** The experts are 93% of the weights and even across layers:
+    about 4.9 GB for layers 0 to 5, 9.8 GB for 6 to 17, 4.9 GB for 18 to
+    23. One read token carries 2304 f32 values per tensor on the wire.
+  - **The fleet, surveyed over SSH:** Q-PC 32 GB, 16 cores, a discrete
+    Radeon Vega 56, 228 GB free; iMac-M4 16 GB, 10 cores, 1.2 TB free;
+    T-PC 14 GB, 8 cores, 340 GB free; Y-PC 7 GB; S-PC 5 GB; R-PC and X-PC
+    did not answer. Q-PC, the M4 and S-PC have a distillery checkout.
+  - **Not known:** whether esp's Inkling body builds or runs on macOS;
+    what the courier does with a 19.5 GB blob; whether Burn's packed
+    tensors work on Metal.
+- **F31 (2026-12-04).** The courier and the host, read from the code and
+  from murm's transport, not run (D57).
+  - **The courier** (`src/mesh_host/courier.rs`) fetches a blob by BLAKE3
+    digest from the job's poster, then each attested device, after the
+    grant and before the job is prepared. iroh-blobs 0.103.1 verifies as
+    bytes arrive and, with a store on disk, asks only for missing ranges,
+    so an interrupted fetch resumes. Failures are swallowed and the job
+    later fails on a missing blob. There is no progress, timeout, retry
+    or record of a delivery; the lease heartbeat says fetching.
+  - **Everything around it holds a blob in memory.** The test for a blob
+    already held reads it whole and copies it (`courier.rs` 179 to 200);
+    the job's namespace reads inputs as byte vectors and hashes them
+    again; murm's wrapper stores from bytes and has no import or export
+    by path. The one delivery test moves 31 bytes between two hosts in
+    one process; nothing in either repository moves more than 1 MiB.
+  - **How a stage worker gets weights today.** A stage job carries a
+    library row id, not weights. The worker resolves the row in its own
+    layer library (`esp::infer::layer_library`, schemas
+    `esp.layer-weights/v1` and `esp.expert-weights/v1`: content-addressed
+    pieces for each layer and each expert) and must already hold it. The
+    Inkling reader opens a directory and seeks in one file; nothing joins
+    it to the library.
+  - **No program runs a host.** The resident code binds a transport and
+    mounts a stage service as a library; the tests build hosts in
+    process. distillery turns on neither mDNS nor a relay, though the
+    transport offers both.
+  - **To build for D57 and D60 to D62:** the Inkling import into the layer
+    library and an expert source over it; a held test that does not read
+    the blob; courier progress, timeout and a delivery record; a list of
+    a stage's pieces as job inputs; the host binary and its settings.
+- **F32 (2026-12-04).** Upstream Burn on packed tensors and Metal, for
+  D58. A lane's reading of tracel-ai/burn, cubecl and cubek at the pre.3
+  tags and on main (burn `3076eeb`), not checked here and not run.
+  - **Which shader path runs decides it.** cubecl's wgpu runtime compiles
+    to SPIR-V on Vulkan with burn-wgpu's `vulkan` feature, to native Metal
+    shaders with `wgpu-msl`, and to WGSL otherwise. WGSL has no 8-bit
+    type: it registers the FP8 scale types for conversion only, so
+    `supports_dtype` is false there, and burn #5794 skips scalar UE4M3
+    scale tests on it. The Metal shader path registers them with buffers.
+    Burn's own test asserts `supports_dtype` true for NVFP4 as
+    `PackedU32` only under `vulkan` or under `wgpu-msl` on Apple.
+  - **F16's false answer** on the laptop is likely the WGSL path (the
+    `vulkan` feature off) or a device without 8-bit storage; which was
+    not checked. The multiply that works there may be the decoded
+    fallback (`tune/floor.rs`), which decodes packed inputs first.
+  - **The panics.** `PackedNative` and `Native` with 4-bit values reach
+    `panic!("Can't store native sub-byte values")` in
+    `burn-backend/src/cubecl.rs`, still on main.
+  - **Open upstream reports that touch this:** cubek #515 (intermittent
+    dropped terms in the quantized multiply on Metal, an M2 Pro), cubek
+    #1309 (wrong results for a transposed block-quantized right side),
+    cubek #985. Burn #6642, in pre.3, reads FP8 tensors as stored and
+    was tested on Metal.
+  - **For the M4:** build with `wgpu-msl`; NVFP4 and MXFP8 as `PackedU32`
+    is the path upstream claims; #515 and #1309 are the risks to watch
+    in the comparison. pre.3 is the newest release.
+- **F33 (2026-12-04).** P5 closed: the draft head joined to the body,
+  rejection sampling, and what drafting buys on the laptop.
+  - **The body drafts through the shared step.** `InklingModel` implements
+    `Body::drafts`, `draft` and `read_rows` (`inkling/model/drafting.rs`).
+    On the small model, with the head on, the provider and the plain loop
+    commit the tokens they commit with it off at every pause boundary,
+    greedy and seeded, with an image prompt too (`inkling_tiny_drafting`,
+    6 tests). `read_rows` is within 2.35e-6 of reading one token at a
+    time. A scripted drafter over the real rewind takes 4 reads for 30
+    tokens when always right and 29 when always wrong.
+  - **The published head matches the transcription.** All 28 drafts over
+    four prompts equal the PyTorch copy's. Largest differences on the CPU:
+    captured states 1.4e-5, base logits 3.2e-5, final logits 2.2e-5; with
+    the body on the GPU the final logits are 1.13e-3 apart against a
+    smallest reference margin of 1.8e-1 (`inkling_draft_scores`).
+  - **Rejection sampling** runs in the shared step in the plain, async and
+    durable loops with separate streams per step (D48), and a resumed run
+    redoes the step from its recorded start (D49). The journal carries a
+    list of markers (D50); one marker is written as a plain string so
+    older readers still read it. The bonus token after a full acceptance
+    uses the step's redraw stream, a lane's reading of D48. 21 rejection
+    and drafting tests among 232 lib tests.
+  - **What it buys here** (`inkling_draft_measure`, RTX 4060 Laptop, 3 GiB
+    of experts, greedy, two chat prompts; `p5_measure.txt`). Tokens equal
+    the undrafted run in every row.
+
+    | head | prompt | new tokens | tokens/s | reads | accepted of proposed | draft s |
+    |---|---|---|---|---|---|---|
+    | off | planet | 65 | 0.312 | 65 | | |
+    | CPU | planet | 65 | 0.210 | 20 | 45 of 140 | 96.3 |
+    | GPU | planet | 65 | 0.363 | 20 | 45 of 140 | 18.7 |
+    | off | gears | 96 | 0.395 | 95 | | |
+    | CPU | gears | 96 | 0.185 | 48 | 47 of 336 | 194.6 |
+    | GPU | gears | 96 | 0.249 | 48 | 47 of 336 | 40.3 |
+
+    The head on the CPU is slower in both. On the GPU it is 16% faster on
+    the short answer and 37% slower on the longer one. A read of 8 rows
+    costs about 6.6 s against about 2.4 s for one, so a draft pays only
+    when about 3 of its 7 tokens are kept; the short answer kept 2.25 a
+    draft, the longer one 0.98, with 24 of 48 drafts keeping none. Peak
+    VRAM is about 7.6 GB in every row, at the card's limit, and the off
+    run started with 2.4 GB already in use by desktop programs against
+    about 1 GB for the others, so its speed is the least certain.
+  - **F28's doubt** stays open: acceptance is low on the longer answer,
+    and nothing here can tell a weak head from a misread port, since both
+    readings came from vLLM's code.
+  - Drafting stays off by default (D41). Past the head's position limit
+    the body drafts nothing and the run goes on (D64).
 
 ## Progress
 
@@ -1339,3 +1579,6 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-03:** the prediction head's forward pass matches a separate PyTorch transcription on the small model (F28); the generation loop that uses it is still to build.
 - **2026-12-03:** D42 to D47 recorded for the drafting loop.
 - **2026-12-03:** exact-match drafting runs in every loop on scripted drafters and the Inkling body rewinds (F29); D48 to D51 recorded.
+- **2026-12-04:** P6 opened: the stage path and the fleet surveyed (F30); D52 to D59 recorded.
+- **2026-12-04:** the courier and host read (F31); D60 to D62 recorded.
+- **2026-12-04:** P5 done: the published head matches the transcription, drafting and rejection sampling run in every loop with equal tokens, and the laptop measurement shows no reliable gain (F33); D63, D64 recorded. P6 assessed (F30 to F32) and ruled (D52 to D62).

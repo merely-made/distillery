@@ -51,8 +51,7 @@ impl<M: Body> DecoderProvider<M> {
 /// zero is exact match).
 ///
 /// # Errors
-/// A request naming exact or rejection on a body that cannot draft; a
-/// sampled, unconstrained run under rejection, whose step is not wired yet.
+/// A request naming exact or rejection on a body that cannot draft.
 pub(crate) fn rule_for(
     drafts: bool,
     default: Acceptance,
@@ -72,18 +71,7 @@ pub(crate) fn rule_for(
     if rule == Acceptance::Rejection && (request.output_grammar.is_some() || request.temperature == 0.0) {
         return Ok(Acceptance::Exact);
     }
-    if rule == Acceptance::Rejection {
-        return Err(rejection_unwired());
-    }
     Ok(rule)
-}
-
-/// Refusal of a sampled run under rejection until its step is wired.
-pub(crate) fn rejection_unwired() -> InferError {
-    InferError::Unsupported {
-        feature: "rejection acceptance".into(),
-        detail: "rejection sampling of drafted tokens is not wired into the generation loop yet".into(),
-    }
 }
 
 /// Refuse resuming a record made under `recorded` with `rule` (D44).

@@ -479,6 +479,68 @@ title = "How far the Inkling body rewinds (Mark, 2026-12-03)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "the Inkling body rewinds exactly over a set number of positions, a setting defaulting to the head's block size."
 
+[decisions."inkling-body D52"]
+title = "Where the Inkling body splits (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the Inkling body splits only before layer 6 and before layer 18, giving at most three stages."
+
+[decisions."inkling-body D53"]
+title = "The stage protocol (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the inference stage protocol becomes v2, a versioned list of named f32 tensors used by every body, and v1 is retired."
+
+[decisions."inkling-body D54"]
+title = "What a split body can do (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a split Inkling body returns scores for every row, rewinds within its depth and drafts, as the single-device body does."
+
+[decisions."inkling-body D55"]
+title = "What counts as two devices (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "P6 is guarded by a one-machine two-endpoint test and is done on a run split between the laptop and a second fleet machine."
+
+[decisions."inkling-body D56"]
+title = "The second machine (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the second device for P6's done run is the Apple Silicon iMac."
+
+[decisions."inkling-body D57"]
+title = "How the weights get there (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the checkpoint reaches the second machine through the mesh courier, which P6 adopts from the models plan's M3."
+
+[decisions."inkling-body D58"]
+title = "The device on the second machine (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the done run's remote stage is on the CPU, and after a review of upstream Burn the same stage is tried on that machine's GPU, best effort, with the outcome recorded."
+
+[decisions."inkling-body D59"]
+title = "What receipted means (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a split run is receipted by its hosts' lease steps, the journaled placements, traffic counts and a result file with both token lists and the weight hashes."
+
+[decisions."inkling-body D60"]
+title = "The form the weights travel in (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D61"]
+title = "What runs on the second machine (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a distillery-host binary configured by a TOML settings file starts a mesh host with a stage service."
+
+[decisions."inkling-body D62"]
+title = "How hosts find each other (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a host's settings turn local discovery on or off and may list known peers by key and address."
+
+[decisions."inkling-body D63"]
+title = "The drafter for distillery's rejection resume test (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D64"]
+title = "Past the draft head's position limit (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"

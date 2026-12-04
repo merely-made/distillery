@@ -16,6 +16,7 @@
 //! values, the convolution tails, the head's windowed context) keeps `spare`
 //! more of them, so a rewind can drop that many exactly (`rewind`).
 
+pub(super) mod drafting;
 mod rewind;
 mod route;
 
@@ -47,6 +48,7 @@ pub struct InklingModel {
     eos: [u32; 1],
     /// Newest positions a rewind can drop exactly.
     spare: usize,
+    counters: std::sync::Arc<drafting::Counters>,
 }
 
 /// What one application of a layer keeps between reads.
@@ -102,7 +104,8 @@ impl InklingModel {
         );
         let vision = Vision::new(settings, &config, device);
         vision.open(&experts)?;
-        Ok(Self { eos: [config.eos_token_id], experts, vision, drafter, config, device: device.clone(), weights, spare })
+        let counters = Default::default();
+        Ok(Self { eos: [config.eos_token_id], experts, vision, drafter, config, device: device.clone(), weights, spare, counters })
     }
 
     pub fn config(&self) -> &InklingConfig {
@@ -229,6 +232,7 @@ impl InklingModel {
         if state.position + tokens > text.model_max_length {
             return Err(InferError::InvalidRequest("inkling: past the context window".into()));
         }
+        let _counted = self.count_read(tokens);
         let log_scale: Vec<f32> = (0..tokens)
             .map(|token| {
                 let ratio = (state.position + token + 1) as f64 / text.log_scaling_n_floor as f64;
@@ -548,6 +552,15 @@ impl Body for InklingModel {
     /// Exact within the newest `spare` positions; further back starts over.
     fn rewind(&self, state: &mut InklingState, position: usize) -> usize {
         self.rewind_state(state, position)
+    }
+    fn read_rows(&self, ids: Tensor<2, Int>, state: &mut InklingState) -> Result<Tensor<3>, InferError> {
+        self.read_all_rows(ids, state)
+    }
+    fn drafts(&self) -> bool {
+        self.drafter.is_some()
+    }
+    fn draft(&self, state: &InklingState, anchor: u32, choose: &mut dyn FnMut(&[f32]) -> u32) -> Result<Vec<u32>, InferError> {
+        self.step_draft(state, anchor, choose)
     }
     fn embed(&self, ids: Tensor<2, Int>) -> Tensor<3> {
         let [rows, tokens] = ids.dims();
