@@ -18,7 +18,7 @@ use mesh::{
 };
 use distillery::mesh_host::{HostConfig, ManualClock, MeshHost, Step, TransportBlobSpace};
 use personae::{IdentityProvider, InMemoryProvider};
-use transport::{BlobStore, P2pandaTransport};
+use transport::{BlobStore, IrohTransport};
 
 const MESH: [u8; 32] = [0xd1; 32];
 
@@ -43,10 +43,15 @@ async fn the_port_drives_the_host_and_collects_only_after_checkpoint() {
     let author = provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
     let authority = author.public_key().to_bytes();
     let blobs = Arc::new(BlobStore::new_collecting(Duration::from_millis(10)));
-    let transport = P2pandaTransport::builder_for(&provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+    let transport = murm_sync::IrohOverlay::builder()
         .gossip()
-        .blobs(&blobs)
-        .bind()
+        .mount(Arc::new(
+            IrohTransport::builder_for(&provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                .blobs(&blobs)
+                .bind()
+                .await
+                .expect("bind transport"),
+        ))
         .await
         .expect("bind transport");
     let (endpoint, gossip) = transport.sync_parts().expect("sync parts");

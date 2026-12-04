@@ -21,7 +21,7 @@ use mesh::{
     LeasePolicy, MeshResource, Prepared, RemoteAdmission, RemoteSessionClaim, ResourceDescriptor,
     ResourceError, ResourceId, ResourceRequirements, RunContext, VerificationClass,
 };
-use transport::P2pandaTransport;
+use transport::IrohTransport;
 
 use crate::authority::RemoteSessionProjection;
 
@@ -164,7 +164,7 @@ impl<B: BackendIr> RemoteSessionService<B> {
     /// Mount Burn on the transport's existing endpoint and return the service.
     #[allow(clippy::too_many_arguments)]
     pub async fn mount(
-        transport: &P2pandaTransport,
+        transport: &IrohTransport,
         devices: Vec<Device<B>>,
         mesh_id: [u8; 32],
         server_author: [u8; 32],
@@ -178,11 +178,7 @@ impl<B: BackendIr> RemoteSessionService<B> {
         }
         let device_count =
             u32::try_from(devices.len()).map_err(|_| RemoteSessionError::TooManyDevices)?;
-        let endpoint = transport.protocol_endpoint();
-        let raw = endpoint
-            .endpoint()
-            .await
-            .map_err(|error| RemoteSessionError::Endpoint(error.to_string()))?;
+        let raw = transport.endpoint().clone();
         let server_peer = *raw.id().as_bytes();
         let state = Arc::new(RwLock::new(AdmissionState::default()));
         let resource = ResourceId::parse(BURN_REMOTE_RESOURCE).expect("static resource id");
@@ -204,10 +200,8 @@ impl<B: BackendIr> RemoteSessionService<B> {
             Default::default(),
         )
         .map_err(|error| RemoteSessionError::Endpoint(error.to_string()))?;
-        endpoint
-            .accept_raw(BURN_REMOTE_ALPN, protocol.clone())
-            .await
-            .map_err(|error| RemoteSessionError::Endpoint(error.to_string()))?;
+        // Burn clients dial the stock ALPN, so it is mounted unsalted.
+        transport.accept_protocol_exact(BURN_REMOTE_ALPN, protocol.clone());
 
         Ok(Arc::new(Self {
             protocol,
@@ -421,11 +415,11 @@ mod tests {
         let poster_key = poster_provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
         let server_key = server_provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
 
-        let server_transport = P2pandaTransport::builder_for(&server_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+        let server_transport = IrohTransport::builder_for(&server_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
             .bind()
             .await
             .unwrap();
-        let client_transport = P2pandaTransport::builder_for(&poster_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+        let client_transport = IrohTransport::builder_for(&poster_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
             .bind()
             .await
             .unwrap();
@@ -555,11 +549,7 @@ mod tests {
             RemoteSessionClaim::signed(&poster_key, MESH, job, lease, 0, service.server_peer(), 0)
                 .encode()
                 .unwrap();
-        let client_endpoint = client_transport
-            .protocol_endpoint()
-            .endpoint()
-            .await
-            .unwrap();
+        let client_endpoint = client_transport.endpoint().clone();
         let remote = burn_remote::HostSpec::iroh(
             burn_remote::IrohHost::new(server_transport.endpoint_addr().await.unwrap())
                 .with_endpoint(client_endpoint),
@@ -614,20 +604,24 @@ mod tests {
         let server_provider = InMemoryProvider::from_seed([32; 32]);
         let poster_key = poster_provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
         let server_key = server_provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
+        let server_carrier = IrohTransport::builder_for(&server_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+            .bind()
+            .await
+            .unwrap();
         let server_transport = Arc::new(
-            P2pandaTransport::builder_for(&server_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+            murm_sync::IrohOverlay::builder()
                 .gossip()
-                .bind()
+                .mount(Arc::new(server_carrier))
                 .await
                 .unwrap(),
         );
-        let client_transport = P2pandaTransport::builder_for(&poster_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+        let client_transport = IrohTransport::builder_for(&poster_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
             .bind()
             .await
             .unwrap();
         let clock = Arc::new(ManualClock::at(NOW));
         let service = RemoteSessionService::<Flex>::mount(
-            &server_transport,
+            server_transport.carrier(),
             vec![Default::default()],
             MESH,
             server_key.public_key().to_bytes(),
@@ -743,11 +737,7 @@ mod tests {
             RemoteSessionClaim::signed(&poster_key, MESH, job, lease, 0, service.server_peer(), 0)
                 .encode()
                 .unwrap();
-        let client_endpoint = client_transport
-            .protocol_endpoint()
-            .endpoint()
-            .await
-            .unwrap();
+        let client_endpoint = client_transport.endpoint().clone();
         let remote = burn_remote::HostSpec::iroh(
             burn_remote::IrohHost::new(server_transport.endpoint_addr().await.unwrap())
                 .with_endpoint(client_endpoint),

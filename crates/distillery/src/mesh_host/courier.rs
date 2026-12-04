@@ -29,7 +29,7 @@ use mesh::{
     BlobRef, BlobSink, BlobSource, JobControl, JobSpec, LeaseActivity, NamespaceError,
     namespace::BoxFuture,
 };
-use transport::{BlobHash, BlobStore, P2pandaTransport, PeerID};
+use transport::{BlobHash, BlobStore, IrohTransport, PeerID};
 
 use crate::mesh_host::host::BlobSpace;
 
@@ -210,13 +210,13 @@ impl BlobSink for TransportBlobSpace {
 
 /// The real courier: `fetch_from` over the transport the host already has.
 pub struct TransportCourier {
-    transport: Arc<P2pandaTransport>,
+    transport: Arc<IrohTransport>,
     blobs: Arc<BlobStore>,
     mesh_id: Option<[u8; 32]>,
 }
 
 impl TransportCourier {
-    pub fn new(transport: Arc<P2pandaTransport>, blobs: Arc<BlobStore>) -> Self {
+    pub fn new(transport: Arc<IrohTransport>, blobs: Arc<BlobStore>) -> Self {
         Self {
             transport,
             blobs,
@@ -226,7 +226,7 @@ impl TransportCourier {
 
     /// A courier that pins fetched bytes to one mesh's retention scope.
     pub fn for_mesh(
-        transport: Arc<P2pandaTransport>,
+        transport: Arc<IrohTransport>,
         blobs: Arc<BlobStore>,
         mesh_id: [u8; 32],
     ) -> Self {

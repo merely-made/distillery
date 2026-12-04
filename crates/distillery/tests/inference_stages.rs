@@ -20,7 +20,7 @@ use mesh::{
 use personae::{IdentityProvider, InMemoryProvider};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use transport::{P2pandaTransport, Transport};
+use transport::{IrohTransport, Transport};
 
 const MESH: [u8; 32] = [0x18; 32];
 const NOW: u64 = 10_000;
@@ -412,9 +412,16 @@ async fn exercise(
     let mut transports = Vec::new();
     for identity in &identities {
         transports.push(Arc::new(
-            P2pandaTransport::builder_for(&identity.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+            murm_sync::IrohOverlay::builder()
                 .gossip()
-                .bind()
+                .mount(Arc::new(
+                    IrohTransport::builder_for(
+                        &identity.derived_keypair(MESH_AUTHOR_SALT).unwrap(),
+                    )
+                    .bind()
+                    .await
+                    .unwrap(),
+                ))
                 .await
                 .unwrap(),
         ));
@@ -423,7 +430,7 @@ async fn exercise(
         for (j, b) in transports.iter().enumerate() {
             if i != j {
                 a.add_peer(b.endpoint_addr().await.unwrap()).await.unwrap();
-                a.set_topics(b.local_peer_id(), &[transport::sync_overlay_topic(MESH)])
+                a.set_topics(b.local_peer_id(), &[murm_sync::sync_overlay_topic(MESH)])
                     .await
                     .unwrap();
             }
@@ -515,7 +522,7 @@ async fn exercise(
         });
         services.push(
             StageService::mount(
-                transports[i].clone(),
+                transports[i].carrier().clone(),
                 MESH,
                 keys[i].public_key().to_bytes(),
                 clock.clone(),
@@ -655,7 +662,7 @@ async fn exercise(
             request: requests[i].clone(),
         })
         .collect();
-    let network = transports[0].clone();
+    let network = transports[0].carrier().clone();
     let handle = tokio::runtime::Handle::current();
     let key_gate = keyed.clone();
     let peer_roots = Arc::new(

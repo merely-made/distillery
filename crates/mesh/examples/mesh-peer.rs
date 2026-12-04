@@ -53,7 +53,8 @@ use mesh::{
 use muniment::Backend;
 use p2panda_core::Hash;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use transport::P2pandaTransport;
+use murm_sync::IrohOverlay;
+use transport::IrohTransport;
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -111,7 +112,7 @@ fn parse_args() -> Result<Args, String> {
 }
 
 async fn connect_ticket(
-    transport: &P2pandaTransport,
+    transport: &IrohOverlay,
     mesh_id: [u8; 32],
     ticket: &str,
 ) -> Result<(), String> {
@@ -120,7 +121,7 @@ async fn connect_ticket(
         .await
         .map_err(|e| format!("bad ticket: {e}"))?;
     transport
-        .set_topics(peer, &[transport::sync_overlay_topic(mesh_id)])
+        .set_topics(peer, &[murm_sync::sync_overlay_topic(mesh_id)])
         .await
         .map_err(|e| format!("set topics: {e}"))?;
     println!("connected peer {}", hex8(&peer.to_bytes()));
@@ -165,12 +166,16 @@ async fn main() -> Result<(), String> {
         .map_err(|e| format!("derive author key: {e}"))?;
     let me = author.public_key().to_bytes();
 
+    let carrier = IrohTransport::builder(provider.master_keypair())
+        .bind()
+        .await
+        .map_err(|e| format!("bind transport: {e}"))?;
     let transport = Arc::new(
-        P2pandaTransport::builder(provider.master_keypair())
+        IrohOverlay::builder()
             .gossip()
-            .bind()
+            .mount(Arc::new(carrier))
             .await
-            .map_err(|e| format!("bind transport: {e}"))?,
+            .map_err(|e| format!("mount overlay: {e}"))?,
     );
     let ticket = transport
         .ticket()
@@ -238,7 +243,7 @@ async fn main() -> Result<(), String> {
 /// backend so the same loop drives an in-memory or a redb-backed store.
 async fn run<B: Backend + Clone + Send + Sync + 'static>(
     store: MeshStore<B>,
-    transport: Arc<P2pandaTransport>,
+    transport: Arc<IrohOverlay>,
     author: Ed25519Keypair,
     me: [u8; 32],
     mesh_id: [u8; 32],

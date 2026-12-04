@@ -19,7 +19,7 @@ use mesh::{
 };
 use distillery::mesh_host::{HostConfig, MeshHost, Step};
 use personae::{IdentityProvider, InMemoryProvider};
-use transport::{BlobHash, BlobStore, P2pandaTransport};
+use transport::{BlobHash, BlobStore, IrohTransport};
 
 const MESH: [u8; 32] = [0xd2; 32];
 
@@ -63,10 +63,15 @@ async fn resident_lifecycle_ticks_maintains_persists_and_closes() {
     let blobs = storage.blobs();
     let space = storage.space();
     let transport = Arc::new(
-        P2pandaTransport::builder_for(&provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+        murm_sync::IrohOverlay::builder()
             .gossip()
-            .blobs(&blobs)
-            .bind()
+            .mount(Arc::new(
+                IrohTransport::builder_for(&provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                    .blobs(&blobs)
+                    .bind()
+                    .await
+                    .expect("bind resident transport"),
+            ))
             .await
             .expect("bind resident transport"),
     );

@@ -9,13 +9,13 @@ use muniment::Backend;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, JoinSet};
-use transport::{Alpn, BoundedAcceptHandle, P2pandaTransport};
+use transport::{Alpn, BoundedAcceptHandle, IrohTransport};
 
 /// An owning service lifetime. Shutdown cancels/joins active calls and closes
 /// its queue before the resident closes the shared endpoint or mesh store.
 pub struct IngressHandle<B: Backend + Clone + Send + Sync + 'static> {
     service: Arc<RecordIngress<B>>,
-    transport: Arc<P2pandaTransport>,
+    transport: Arc<IrohTransport>,
     queue: BoundedAcceptHandle,
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<Result<(), IngressError>>>,
@@ -24,15 +24,13 @@ pub struct IngressHandle<B: Backend + Clone + Send + Sync + 'static> {
 impl<B: Backend + Clone + Send + Sync + 'static> RecordIngress<B> {
     pub async fn mount(
         self: Arc<Self>,
-        transport: Arc<P2pandaTransport>,
+        transport: Arc<IrohTransport>,
     ) -> Result<IngressHandle<B>, IngressError> {
-        let queue = transport
-            .register_bounded_alpn(
-                Alpn::new(INGRESS_ALPN),
-                QUEUED_CALLS,
-                self.config.call_timeout,
-            )
-            .await?;
+        let queue = transport.register_bounded_alpn(
+            Alpn::new(INGRESS_ALPN),
+            QUEUED_CALLS,
+            self.config.call_timeout,
+        )?;
         let (stop, stopped) = oneshot::channel();
         let service = self.clone();
         let network = transport.clone();
@@ -48,7 +46,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> RecordIngress<B> {
 
     async fn run(
         self: Arc<Self>,
-        transport: Arc<P2pandaTransport>,
+        transport: Arc<IrohTransport>,
         mut stop: oneshot::Receiver<()>,
     ) -> Result<(), IngressError> {
         let mut tasks = JoinSet::new();

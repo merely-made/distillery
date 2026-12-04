@@ -17,7 +17,8 @@ use mesh::JobBoard;
 use mesh::ingress::{IngressConfig, IngressHandle, IngressStats, RecordIngress};
 use muniment::Backend;
 use tokio::time::{Instant, MissedTickBehavior, interval, interval_at};
-use transport::{BlobError, BlobStore, P2pandaTransport};
+use murm_sync::IrohOverlay;
+use transport::{BlobError, BlobStore};
 
 use crate::{Distillery, DistilleryError, MaintenanceReport, RetentionSettings};
 
@@ -203,7 +204,7 @@ pub enum ResidentError {
 /// blob-store flush as one lifecycle.
 pub struct ResidentAuthority<B: Backend + Clone + Send + Sync + 'static> {
     authority: Distillery<B>,
-    transport: Arc<P2pandaTransport>,
+    transport: Arc<IrohOverlay>,
     storage: ResidentStorage,
     settings: ResidentSettings,
     ingress: Option<IngressHandle<B>>,
@@ -215,7 +216,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> ResidentAuthority<B> {
     /// Take ownership of a fully composed resident host.
     pub fn new(
         host: MeshHost<B>,
-        transport: Arc<P2pandaTransport>,
+        transport: Arc<IrohOverlay>,
         storage: ResidentStorage,
         settings: ResidentSettings,
     ) -> Result<Self, ResidentError> {
@@ -253,8 +254,9 @@ impl<B: Backend + Clone + Send + Sync + 'static> ResidentAuthority<B> {
         &mut self.authority
     }
 
-    /// The live transport, for pairing and reachability projection.
-    pub fn transport(&self) -> &Arc<P2pandaTransport> {
+    /// The live overlay, for pairing and reachability projection; its
+    /// carrier holds the endpoint.
+    pub fn transport(&self) -> &Arc<IrohOverlay> {
         &self.transport
     }
 
@@ -278,7 +280,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> ResidentAuthority<B> {
             return Err("stage offer exceeds the resident's composed host facts".into());
         }
         let service = crate::inference_stage::StageService::mount(
-            self.transport.clone(),
+            self.transport.carrier().clone(),
             self.storage.mesh_id(),
             self.authority.host().me(),
             clock,
@@ -326,7 +328,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> ResidentAuthority<B> {
             .map_err(|e| ResidentError::InvalidIngress(e.to_string()))?;
         self.ingress = Some(
             service
-                .mount(self.transport.clone())
+                .mount(self.transport.carrier().clone())
                 .await
                 .map_err(|e| ResidentError::InvalidIngress(e.to_string()))?,
         );

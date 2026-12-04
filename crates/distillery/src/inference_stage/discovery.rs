@@ -114,7 +114,7 @@ impl StageService {
         &self,
         peer: [u8; 32],
         call: StageCall,
-        stream: &mut transport::P2pandaStream,
+        stream: &mut transport::IrohStream,
     ) -> Result<(), String> {
         if call.operation == StageOperation::ReleaseReservation {
             let input = mesh::BlobRef::blake3(
@@ -191,7 +191,7 @@ impl StageService {
 }
 
 pub(super) async fn query(
-    transport: &P2pandaTransport,
+    transport: &IrohTransport,
     peer: PeerID,
     request: StageRequest,
     operation: StageOperation,

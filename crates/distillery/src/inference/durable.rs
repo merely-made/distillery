@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Signed, encrypted private ask logs over the resident's existing
-//! p2panda endpoint. Each token appends only new IDs and text; immutable prompt
+//! overlay endpoint. Each token appends only new IDs and text; immutable prompt
 //! bytes appear once. Concurrent continuations remain a visible fork.
 use super::*;
 use chacha20poly1305::{
@@ -464,7 +464,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
     /// Join the ask lane on the resident-owned endpoint and gossip overlay.
     pub async fn join(
         self: &Arc<Self>,
-        endpoint: murm_sync::Endpoint,
+        endpoint: murm_sync::CarrierHandle,
         gossip: murm_sync::Gossip,
     ) -> Result<(), String> {
         self.open_sync(endpoint.clone(), gossip.clone()).await?;
@@ -525,7 +525,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
 
     async fn open_sync(
         self: &Arc<Self>,
-        endpoint: murm_sync::Endpoint,
+        endpoint: murm_sync::CarrierHandle,
         gossip: murm_sync::Gossip,
     ) -> Result<(), String> {
         let journal = Arc::downgrade(self);

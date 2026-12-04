@@ -22,7 +22,8 @@ use muniment::Backend;
 use personae::vault::ProfileId;
 use personae::{DerivedKeypair, Ed25519Keypair, IdentityError, IdentityProvider};
 use serde::{Deserialize, Serialize};
-use transport::{P2pandaTransport, TransportError};
+use murm_sync::IrohOverlay;
+use transport::{IrohTransport, TransportError};
 
 use crate::{ResidentAuthority, ResidentError, ResidentSettings, ResidentStorage};
 
@@ -327,12 +328,15 @@ impl InstalledAuthority {
         let storage =
             ResidentStorage::open(paths.blob_store_root(), mesh_id, settings.blob_gc_every).await?;
         let blobs = storage.blobs();
+        let carrier = IrohTransport::builder_for(&self.transport_identity()?)
+            .blobs(&blobs)
+            .bind_ips(settings.bind)
+            .bind()
+            .await?;
         let transport = Arc::new(
-            P2pandaTransport::builder_for(&self.transport_identity()?)
+            IrohOverlay::builder()
                 .gossip()
-                .blobs(&blobs)
-                .bind_ips(settings.bind)
-                .bind()
+                .mount(Arc::new(carrier))
                 .await?,
         );
         let (endpoint, gossip) = transport
@@ -533,7 +537,7 @@ mod tests {
             .await
             .unwrap();
         // The settings' loopback bind reaches the endpoint (long-runs L2).
-        let sockets = resident.transport().bound_sockets();
+        let sockets = resident.transport().carrier().bound_sockets();
         assert!(
             !sockets.is_empty() && sockets.iter().all(|s| s.ip().is_loopback()),
             "a loopback resident holds {sockets:?}"

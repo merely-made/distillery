@@ -4,7 +4,7 @@ A Distillery-owned host experiment connecting Retinue's retained-repair simulato
 an existing domain admission path. It authors one current V2 mesh job post,
 recovers its original signed operation record as opaque bytes, and passes the
 freshly decoded operation to the production owner before storage changes.
-An opt-in QUIC mode carries the recovered record between real p2panda-net/iroh
+An opt-in QUIC mode carries the recovered record between real iroh
 endpoints before receiver-side admission. The prototype and its inputs may
 change; this is not a conformance gate.
 
@@ -41,7 +41,7 @@ cargo run --locked --offline -p mere-mesh --example retained_receive -- \
   --carrier quic --output quic-handoff-exploration.json
 ```
 
-This mode uses the production `transport::P2pandaTransport` with two public
+This mode uses the production `transport::IrohTransport` with two public
 fixture identities, a dedicated `mere/retained-receive/v1` ALPN, and explicit
 peer tickets narrowed to direct loopback routes. Relay, mDNS, random-walk
 discovery, gossip and blob serving are not enabled. The endpoints retain the
