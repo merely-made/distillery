@@ -342,6 +342,18 @@ name = "inkling_tiny_rewind"
 required-features = ["inkling", "decoder-flex"]
 
 [[test]]
+name = "inkling_tiny_drafting"
+required-features = ["inkling", "decoder-flex"]
+
+[[test]]
+name = "inkling_draft_scores"
+required-features = ["inkling", "decoder-flex"]
+
+[[test]]
+name = "inkling_draft_measure"
+required-features = ["inkling", "decoder-flex", "decoder-wgpu", "chat-template"]
+
+[[test]]
 name = "inkling_direct_bytes"
 required-features = ["inkling", "decoder-flex"]
 

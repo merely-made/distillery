@@ -41,7 +41,8 @@ Open:
    whether Watershed's kernels come back.
 3. A catalog row for BS-RoFormer SW: commit-pinned URL and sha256 as Watershed
    records them, license "none declared".
-4. A host: Hocket imports a song as stereo tracks (brief §8).
+4. Started with [stems from a recorded Hocket layer](https://github.com/merely-made/woodshed/blob/main/design_docs/2026-12-04_hocket_stems_plan.md).
+   Whole-song import as stereo tracks (brief §8) remains open.
 
 ## A2. Parakeet TDT from bunsen
 

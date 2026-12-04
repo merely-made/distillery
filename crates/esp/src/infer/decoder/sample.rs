@@ -37,7 +37,15 @@ impl SplitMix64 {
         (Self::new(seed), seed)
     }
 
-    fn next_u64(&mut self) -> u64 {
+    /// A stream for one use at one place in a run (inkling-body D48): the
+    /// generator seeded with `seed ^ label` gives a value, which xored with
+    /// `position` seeds a second, whose first value seeds the stream.
+    pub(crate) fn stream(seed: u64, label: u64, position: u64) -> Self {
+        let first = Self::new(seed ^ label).next_u64();
+        Self::new(Self::new(first ^ position).next_u64())
+    }
+
+    pub(crate) fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -56,6 +64,7 @@ impl SplitMix64 {
 pub struct Sampler {
     temperature: f32,
     top_p: Option<f32>,
+    seed: u64,
     rng: SplitMix64,
 }
 
@@ -75,8 +84,20 @@ impl Sampler {
         Self {
             temperature,
             top_p,
+            seed,
             rng: SplitMix64::new(seed),
         }
+    }
+
+    /// The seed the sampler was made with.
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// Set the stream to where it stands after `draws` draws from the seed.
+    pub fn position(&mut self, draws: u64) {
+        self.rng = SplitMix64::new(self.seed);
+        self.skip_draws(draws);
     }
 
     /// Draw a token id from a logits row.

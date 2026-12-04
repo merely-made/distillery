@@ -306,7 +306,8 @@ pub struct SessionIdentity {
 
 /// Portable generation state. KV tensors are deliberately absent. `request`
 /// contains the rendered prompt, and `draws` counts committed sampling positions,
-/// including forced grammar tokens and a terminating EOS draw. A host commits this before publishing it.
+/// including forced grammar tokens, tokens a rejection step committed and a
+/// terminating EOS draw. A host commits this before publishing it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationCheckpoint {
@@ -323,6 +324,11 @@ pub struct GenerationCheckpoint {
     /// checkpoint without it is from before drafting and reads as off.
     #[serde(default)]
     pub acceptance: Acceptance,
+    /// Under rejection sampling, the count of generated tokens when the step
+    /// that is still committing began (inkling-body D49); `None` when no step
+    /// is in flight. A resume redoes that step and skips what it committed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_start: Option<usize>,
     pub text: String,
     pub complete: bool,
 }

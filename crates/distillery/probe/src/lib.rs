@@ -533,6 +533,7 @@ mod worker {
             seed: None,
             stop: Vec::new(),
             images: Vec::new(),
+            acceptance: None,
         };
         let started = Date::now();
         let mut token_completion_ms = Vec::new();

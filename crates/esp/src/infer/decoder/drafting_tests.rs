@@ -41,7 +41,7 @@ fn mix(mut z: u64) -> u64 {
 }
 
 impl Hashed {
-    fn row(&self, read: &[u32]) -> Vec<f32> {
+    pub(crate) fn row(&self, read: &[u32]) -> Vec<f32> {
         let n = read.len() as u64;
         let last = u64::from(read[read.len() - 1]);
         let before = read.len().checked_sub(2).map_or(4095, |at| u64::from(read[at]));

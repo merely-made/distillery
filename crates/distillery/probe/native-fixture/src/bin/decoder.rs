@@ -63,6 +63,7 @@ fn main() -> Result<(), String> {
         stop: Vec::new(),
         output_grammar: None,
         images: Vec::new(),
+        acceptance: None,
     };
     let generation_started = Instant::now();
     let mut token_times_ms = Vec::new();

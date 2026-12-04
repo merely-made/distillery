@@ -48,6 +48,10 @@ pub mod moe;
 mod prompt_images;
 pub mod provider;
 pub mod rejection;
+mod rejection_loop;
+mod rejection_step;
+#[cfg(test)]
+mod rejection_tests;
 pub mod sample;
 pub mod stage;
 pub mod streaming;

@@ -147,6 +147,12 @@ impl DraftLayer {
         })
     }
 
+    /// Bytes the layer's matrices hold (the norms' few thousand floats aside).
+    pub(super) fn bytes(&self) -> usize {
+        let matrices = [&self.query, &self.key, &self.value, &self.context_key, &self.context_value, &self.output, &self.gate, &self.up, &self.down];
+        matrices.iter().map(|weight| weight.bytes()).sum()
+    }
+
     /// Keys and values for context rows `mixed` (`[tokens, hidden]`, already
     /// mixed and through `dflare_norm`), each `[kv heads, tokens, width]`.
     pub(super) fn context(&self, mixed: Tensor<2>, rotation: &Rotation, s: &Shape) -> (Tensor<3>, Tensor<3>) {

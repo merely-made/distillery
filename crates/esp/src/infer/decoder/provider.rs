@@ -45,14 +45,14 @@ pub struct ScoreHealth {
     pub failed_recoveries: u64,
 }
 #[derive(Default)]
-struct ScoreCounters {
+pub(super) struct ScoreCounters {
     checked_rows: std::sync::atomic::AtomicU64,
     invalid_rows: std::sync::atomic::AtomicU64,
-    prefix_recomputations: std::sync::atomic::AtomicU64,
-    failed_recoveries: std::sync::atomic::AtomicU64,
+    pub(super) prefix_recomputations: std::sync::atomic::AtomicU64,
+    pub(super) failed_recoveries: std::sync::atomic::AtomicU64,
 }
 impl ScoreCounters {
-    fn observe(&self, row: &[f32]) -> bool {
+    pub(super) fn observe(&self, row: &[f32]) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
         self.checked_rows.fetch_add(1, Relaxed);
         let invalid = row.iter().any(|v| !v.is_finite());
@@ -70,8 +70,8 @@ pub struct DecoderProvider<M: Body = DecoderModel> {
     tokenizer: Tokenizer,
     capability: ModelCapability,
     add_special_tokens: bool,
-    eos_token_ids: Vec<u32>,
-    score_counters: ScoreCounters,
+    pub(super) eos_token_ids: Vec<u32>,
+    pub(super) score_counters: ScoreCounters,
     pub(super) acceptance: Acceptance,
     #[cfg(test)]
     pub(super) score_faults: std::sync::Mutex<std::collections::BTreeMap<usize, Vec<f32>>>,
@@ -96,17 +96,17 @@ pub struct DecoderGeneration {
     pub cooperatively_cancelled: bool,
 }
 
-struct StreamObserver<'a, M: Body> {
+pub(super) struct StreamObserver<'a, M: Body> {
     provider: &'a DecoderProvider<M>,
     request: &'a GenerationRequest,
     on_fragment: &'a mut dyn FnMut(&str) -> ControlFlow<()>,
     on_generated_token: &'a mut dyn FnMut(u32),
     generated_ids: Vec<u32>,
-    emitted: String,
+    pub(super) emitted: String,
     emitted_fragments: usize,
     stopped_by_callback: bool,
-    stopped_by_string: bool,
-    decode_error: Option<InferError>,
+    pub(super) stopped_by_string: bool,
+    pub(super) decode_error: Option<InferError>,
 }
 
 impl<M: Body> Drop for StreamObserver<'_, M> {
@@ -138,7 +138,7 @@ impl<'a, M: Body> StreamObserver<'a, M> {
         }
     }
 
-    fn observe(&mut self, token: u32) -> ControlFlow<()> {
+    pub(super) fn observe(&mut self, token: u32) -> ControlFlow<()> {
         (self.on_generated_token)(token);
         self.generated_ids.push(token);
         let full = match self.provider.decode(&self.generated_ids) {
@@ -497,7 +497,7 @@ impl<M: Body> DecoderProvider<M> {
             .map_err(|error| InferError::Backend(format!("decode next-token logits: {error}")))
     }
 
-    fn decode(&self, ids: &[u32]) -> Result<String, InferError> {
+    pub(super) fn decode(&self, ids: &[u32]) -> Result<String, InferError> {
         self.tokenizer
             // A declared template's stop strings can themselves be special
             // tokens. Keep them visible to the stop matcher in literal mode.
@@ -694,10 +694,12 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
             token_ids: Vec::new(),
             draws: 0,
             acceptance: rule,
+            step_start: None,
             text: String::new(),
             complete: false,
         });
         check_replay(cp.acceptance, rule)?;
+        super::rejection_loop::check_step(&cp, rule)?;
         cp.acceptance = rule;
         let sampled = request.temperature > 0.0;
         if cp.prompt_ids != prompt_ids
@@ -773,6 +775,9 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
                 limit: self.capability.context_window,
             });
         }
+        if let (Acceptance::Rejection, TokenPicker::Sampled(sampler)) = (rule, &mut picker) {
+            return self.generate_rejecting(&request, cp, &prefix, max_new, sampler, &mut observer, commit, stop);
+        }
         let mut reader = Reader::new(&self.model, &request.images, rule);
         let mut logits = reader.prompt(&prefix)?;
         let mut score_recovery_used = false;
@@ -840,13 +845,7 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
                     }
                     grammar.mask(&mut row)?;
                     match &mut picker {
-                        TokenPicker::Greedy => {
-                            row.iter()
-                                .enumerate()
-                                .max_by(|a, b| a.1.total_cmp(b.1).then_with(|| b.0.cmp(&a.0)))
-                                .unwrap()
-                                .0 as u32
-                        },
+                        TokenPicker::Greedy => super::drafting::argmax(&row),
                         TokenPicker::Sampled(sampler) => sampler.sample(&row),
                     }
                 } else {

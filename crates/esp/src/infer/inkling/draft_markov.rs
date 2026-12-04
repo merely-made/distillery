@@ -43,6 +43,8 @@ pub(super) struct MarkovHead {
     fold: Weight,
     /// `unembed . hidden_out.bias`, `[vocab]`.
     fold_bias: Tensor<1>,
+    /// Seconds the fold took at open, reads of the output embedding included.
+    pub(super) fold_seconds: f64,
 }
 
 /// The index of the first largest score.
@@ -120,6 +122,7 @@ impl MarkovHead {
         let hidden_part = part(2 * rank, 2 * rank + hidden)?;
         let context = part(2 * rank + hidden, width)?;
 
+        let folding = std::time::Instant::now();
         let out: Vec<f64> = file.f32(&format!("{m}hidden_out.weight"))?.into_iter().map(f64::from).collect();
         let out_bias: Vec<f64> = file.f32(&format!("{m}hidden_out.bias"))?.into_iter().map(f64::from).collect();
         let (mut folded, mut fold_bias) = (Vec::with_capacity(vocab * rank), Vec::with_capacity(vocab));
@@ -144,7 +147,14 @@ impl MarkovHead {
             dflare_norm: vector(file.f32(&format!("{m}dflare_norm.weight"))?),
             fold: Weight::new(folded, vocab, rank, hold, device)?,
             fold_bias: vector(fold_bias),
+            fold_seconds: folding.elapsed().as_secs_f64(),
         })
+    }
+
+    /// Bytes the head holds: the table, the projections, the fold and its bias.
+    pub(super) fn bytes(&self) -> usize {
+        let weights = [&self.recurrent, &self.hidden, &self.context, &self.fold];
+        self.table.rows.len() * 2 + weights.iter().map(|weight| weight.bytes()).sum::<usize>() + self.fold_bias.dims()[0] * 4
     }
 
     fn table_row(&self, token: u32, device: &Device) -> Result<Tensor<2>, InferError> {
