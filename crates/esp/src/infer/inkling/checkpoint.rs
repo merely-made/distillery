@@ -48,6 +48,7 @@ pub struct Checkpoint {
     formats: Vec<ExpertFormat>,
     config: InklingConfig,
     bytes_read: u64,
+    directory: PathBuf,
 }
 
 fn floats(dtype: Dtype, bytes: &[u8]) -> Result<Vec<f32>, InferError> {
@@ -171,11 +172,17 @@ impl Checkpoint {
             formats,
             config: config.clone(),
             bytes_read: 8 + header_length,
+            directory: directory.to_path_buf(),
         })
     }
 
     pub fn config(&self) -> &InklingConfig {
         &self.config
+    }
+
+    /// The directory the checkpoint was opened from.
+    pub fn directory(&self) -> &Path {
+        &self.directory
     }
 
     /// Every tensor name with its element type and shape.

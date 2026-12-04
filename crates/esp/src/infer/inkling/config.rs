@@ -10,6 +10,7 @@
 use serde::Deserialize;
 
 use super::bad_config;
+use super::draft_config::DraftConfig;
 use crate::infer::InferError;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -26,9 +27,10 @@ pub struct InklingConfig {
     pub image_token_id: u32,
     pub text_config: TextConfig,
     pub vision_config: VisionConfig,
-    /// The prediction head's config, kept as written until P5 reads it.
+    /// The prediction head's config; a checkpoint without one opens with
+    /// drafting off.
     #[serde(default)]
-    pub mtp_config: Option<serde_json::Value>,
+    pub mtp_config: Option<DraftConfig>,
     #[serde(default)]
     pub quantization_config: Option<serde_json::Value>,
 }
@@ -256,6 +258,9 @@ impl InklingConfig {
         local.dedup();
         if local.len() != t.local_layer_ids.len() || local.last().is_some_and(|&i| i >= t.num_hidden_layers) {
             return Err(bad_config("local_layer_ids repeats or names a layer that does not exist"));
+        }
+        if let Some(draft) = &self.mtp_config {
+            draft.validate(t)?;
         }
         Ok(())
     }

@@ -58,15 +58,17 @@ pub(super) struct Vision {
     encoder: Mutex<Option<Arc<VisionEncoder>>>,
 }
 
-fn cpu() -> Result<Device, InferError> {
+/// The CPU backend, or an error naming `feature` when this build has none.
+pub(super) fn cpu(feature: &str) -> Result<Device, InferError> {
     #[cfg(feature = "decoder-flex")]
     {
+        let _ = feature;
         Ok(Device::flex())
     }
     #[cfg(not(feature = "decoder-flex"))]
     {
         Err(InferError::Unsupported {
-            feature: "inkling vision on the CPU".into(),
+            feature: feature.into(),
             detail: "this build has no CPU backend (feature decoder-flex)".into(),
         })
     }
@@ -110,7 +112,7 @@ impl Vision {
         }
         let device = match self.placement {
             VisionPlacement::Off => return Err(self.off()),
-            VisionPlacement::Cpu => cpu()?,
+            VisionPlacement::Cpu => cpu("inkling vision on the CPU")?,
             VisionPlacement::Body => self.body.clone(),
         };
         let encoder = Arc::new(experts.with_checkpoint(|checkpoint| {

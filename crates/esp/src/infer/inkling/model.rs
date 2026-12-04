@@ -15,12 +15,14 @@
 use std::collections::BTreeMap;
 
 use burn::tensor::activation::{sigmoid, softmax};
-use burn::tensor::{Bool, Device, IndexingUpdateOp, Int, Tensor, TensorData};
+use burn::tensor::{Device, IndexingUpdateOp, Int, Tensor, TensorData};
 
+use super::draft::{Draft, DraftState, Drafter};
 use super::experts::Experts;
 use super::held::Weight;
 use super::image::Image;
 use super::probe::{self, Cat};
+use super::reach::Reach;
 use super::ops::{self, l2_clip, mix, norm, pick, rms, softcap};
 use super::weights::{Attention, InputNorms, KeyValueConv, Layer, MessageGate, Weights};
 use super::vision_hold::Vision;
@@ -34,6 +36,7 @@ pub struct InklingModel {
     weights: Weights,
     experts: Experts,
     vision: Vision,
+    drafter: Option<Drafter>,
     eos: [u32; 1],
 }
 
@@ -51,39 +54,8 @@ struct Slot {
 pub struct InklingState {
     position: usize,
     slots: Vec<Slot>,
-}
-
-/// Which keys each new token reaches, for one kind of layer.
-struct Reach {
-    /// The backward distance, held inside the bias table: `[1, tokens, keys]`.
-    distance: Tensor<3, Int>,
-    /// Outside the bias table.
-    unbiased: Tensor<3, Bool>,
-    /// Ahead of the token, or behind the window.
-    hidden: Tensor<3, Bool>,
-}
-
-impl Reach {
-    fn new(position: usize, tokens: usize, keys: usize, extent: usize, window: Option<usize>, device: &Device) -> Self {
-        let first_key = (position + tokens - keys) as i64;
-        let count = tokens * keys;
-        let (mut distance, mut unbiased, mut hidden) =
-            (Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count));
-        for token in 0..tokens {
-            for key in 0..keys {
-                let back = (position + token) as i64 - (first_key + key as i64);
-                distance.push(back.clamp(0, extent as i64 - 1));
-                unbiased.push(back < 0 || back >= extent as i64);
-                hidden.push(back < 0 || window.is_some_and(|window| back >= window as i64));
-            }
-        }
-        let shape = [1, tokens, keys];
-        Self {
-            distance: Tensor::from_data(TensorData::new(distance, shape), device),
-            unbiased: Tensor::from_data(TensorData::new(unbiased, shape), device),
-            hidden: Tensor::from_data(TensorData::new(hidden, shape), device),
-        }
-    }
+    /// The prediction head's context, when drafting is on.
+    draft: Option<DraftState>,
 }
 
 /// What every layer shares during one read.
@@ -99,7 +71,7 @@ struct Step {
 /// Vocabulary columns widened to f32 at once in [`InklingModel::scores`].
 const UNEMBED_SLICE: usize = 32_768;
 
-fn backend(error: impl std::fmt::Debug) -> InferError {
+pub(super) fn backend(error: impl std::fmt::Debug) -> InferError {
     InferError::Backend(format!("inkling: {error:?}"))
 }
 
@@ -108,6 +80,7 @@ impl InklingModel {
     pub fn load(mut checkpoint: Checkpoint, settings: &InklingSettings, device: &Device) -> Result<Self, InferError> {
         let config = checkpoint.config().clone();
         let weights = Weights::read(&mut checkpoint, device, settings.ordinary)?;
+        let drafter = Drafter::open(&mut checkpoint, settings, device)?;
         let experts = Experts::new(
             checkpoint,
             settings.expert_cache_bytes,
@@ -117,7 +90,7 @@ impl InklingModel {
         );
         let vision = Vision::new(settings, &config, device);
         vision.open(&experts)?;
-        Ok(Self { eos: [config.eos_token_id], experts, vision, config, device: device.clone(), weights })
+        Ok(Self { eos: [config.eos_token_id], experts, vision, drafter, config, device: device.clone(), weights })
     }
 
     pub fn config(&self) -> &InklingConfig {
@@ -223,6 +196,18 @@ impl InklingModel {
     /// Read `input` (`[tokens, hidden]`) into `state` and return the final
     /// hidden state of each new token, `[tokens, hidden]`.
     pub fn read_row(&self, input: Tensor<2>, state: &mut InklingState) -> Result<Tensor<2>, InferError> {
+        self.read_row_features(input, state).map(|(out, _)| out)
+    }
+
+    /// [`read_row`](Self::read_row), also returning, when drafting is on, the
+    /// states the prediction head reads for each token, `[tokens, taps,
+    /// hidden]` in `target_layer_ids` order. For tests.
+    #[doc(hidden)]
+    pub fn read_row_features(
+        &self,
+        input: Tensor<2>,
+        state: &mut InklingState,
+    ) -> Result<(Tensor<2>, Option<Tensor<3>>), InferError> {
         let _span = probe::span(Cat::Other);
         let text = &self.config.text_config;
         let [tokens, hidden] = input.dims();
@@ -245,6 +230,13 @@ impl InklingModel {
             reach: [None, None],
         };
         let (start, end) = (text.loop_config.core_start, text.loop_config.core_end);
+        let first = state.position;
+        let wanted = match (&self.drafter, &state.draft) {
+            (Some(drafter), Some(_)) => drafter.captured_visits(),
+            _ => &[],
+        };
+        // The running state before each wanted layer visit, loop passes counted.
+        let (mut visit, mut captured) = (0usize, Vec::with_capacity(wanted.len() + 1));
 
         let mut x = input;
         // The inputs of the layers that open a block, in order.
@@ -255,6 +247,10 @@ impl InklingModel {
                        x: &mut Tensor<2>,
                        saved: &mut Vec<Tensor<2>>|
          -> Result<(), InferError> {
+            if wanted.contains(&visit) {
+                captured.push(x.clone());
+            }
+            visit += 1;
             let slot = &mut state.slots[self.slot(layer, pass)];
             let next = self.layer(layer, x.clone(), saved, messages, slot, &mut step)?;
             if self.weights.layers[layer].boundary {
@@ -290,11 +286,46 @@ impl InklingModel {
 
         saved.push(x);
         let out = pick(&mix(&saved, &self.weights.output_query), 0);
-        Ok(norm(out, &self.weights.norm, text.rms_norm_eps))
+        let out = norm(out, &self.weights.norm, text.rms_norm_eps);
+        let features = match (&self.drafter, &mut state.draft) {
+            (Some(drafter), Some(draft)) => {
+                captured.push(out.clone());
+                let features = Tensor::stack::<3>(captured, 1);
+                drafter.append(draft, features.clone(), first);
+                Some(features)
+            }
+            _ => None,
+        };
+        Ok((out, features))
+    }
+
+    /// Draft `block_size - 1` tokens with the prediction head after the tokens
+    /// `state` has read, `anchor` being the next token, not yet read.
+    ///
+    /// # Errors
+    /// When drafting is off, nothing has been read, `anchor` is outside the
+    /// vocabulary, or the block would pass the head's positions.
+    pub fn draft(&self, state: &InklingState, anchor: u32) -> Result<Draft, InferError> {
+        let (Some(drafter), Some(draft)) = (&self.drafter, &state.draft) else {
+            return Err(InferError::Unsupported {
+                feature: "inkling drafting".into(),
+                detail: "the prediction head is off (InklingSettings::draft)".into(),
+            });
+        };
+        if anchor as usize >= self.vocab_size() {
+            return Err(InferError::InvalidRequest(format!("inkling: token {anchor} is outside the vocabulary")));
+        }
+        let ids = Tensor::<1, Int>::from_data(TensorData::new(vec![i64::from(anchor)], [1]), &self.device);
+        drafter.draft(draft, state.position, anchor, self.embed_row(ids), |rows| self.logits(rows))
     }
 
     /// Scores over the vocabulary for final hidden states, `[tokens, vocab]`.
     pub fn scores(&self, hidden: Tensor<2>) -> Tensor<2> {
+        softcap(self.logits(hidden), self.config.text_config.final_logit_softcapping)
+    }
+
+    /// The output embedding's scores before the soft-cap.
+    fn logits(&self, hidden: Tensor<2>) -> Tensor<2> {
         let _span = probe::span(Cat::Scores);
         // Widened a slice of the vocabulary at a time, so the f32 copy stays small.
         let unembed: &Weight = &self.weights.unembed;
@@ -303,7 +334,7 @@ impl InklingModel {
             .step_by(UNEMBED_SLICE)
             .map(|from| hidden.clone().matmul(unembed.columns(from, (from + UNEMBED_SLICE).min(width))))
             .collect();
-        softcap(Tensor::cat(parts, 1), self.config.text_config.final_logit_softcapping)
+        Tensor::cat(parts, 1)
     }
 
     fn layer(
@@ -516,7 +547,11 @@ impl Body for InklingModel {
     fn new_state(&self) -> InklingState {
         let text = &self.config.text_config;
         let slots = text.num_hidden_layers + (text.loop_config.num_passes - 1) * text.loop_layers();
-        InklingState { position: 0, slots: vec![Slot::default(); slots] }
+        InklingState {
+            position: 0,
+            slots: vec![Slot::default(); slots],
+            draft: self.drafter.as_ref().map(Drafter::new_state),
+        }
     }
     fn position(&self, state: &InklingState) -> usize {
         state.position

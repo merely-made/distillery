@@ -1149,6 +1149,44 @@ The model run through Distillery's mesh host across two devices.
   - **Not read:** how vLLM's sampler accepts drafts by rejection
     sampling, and the DFlash base class's input preparation beyond its
     layout notes.
+- **F28 (2026-12-03).** The prediction head's forward pass, in esp and
+  in a separate PyTorch transcription (D38, D41). No generation loop uses
+  it yet.
+  - **The two readings.** `tests/reference_inkling_draft.py` is float32
+    PyTorch written from vLLM's code, taking the four main-model states
+    from the transformers reference by a hook before each of the 48 layer
+    calls and after the final norm. `src/infer/inkling/draft*.rs` is the
+    Rust, written from the same vLLM files without sight of the script.
+  - **Small model.** `fixtures/inkling_tiny/` gains `mtp_config` in
+    `config.json`, a random `mtp.safetensors` (54 tensors, seed 9102) and
+    `reference_draft.json`; the other files are byte-identical. Drafts
+    after 1, 5, 20 and 39 read tokens (window 16), rerun here: every
+    drafted token equal; largest difference 1.6e-5 on the captured
+    states, 5.6e-6 on the block's output, 6.3e-6 on the final logits,
+    against 1e-4. The smallest choice margin is 3.2e-2. A prompt read in
+    pieces drafts as one read whole.
+  - **Vocabulary.** Drafts are chosen from the 200058 unpadded rows;
+    `markov_w1` has 201024 rows and only those below 200058 are reached.
+  - **What is kept.** With the setting on, each read token adds keys and
+    values for the three head layers (local layers keep the last 1024
+    positions), about 24 KiB in f32, and the newest token's Markov
+    context. Off keeps nothing and `draft()` refuses.
+  - **Published checkpoint, PyTorch only**
+    (`fixtures/inkling2_mini_draft.json`, 218 to 302 s a prompt): the
+    leading drafts that equal the main model's own greedy continuation
+    are 2, 1, 1 of 7 on the three raw-text prompts and 5 of 7 on the chat
+    prompt. Two raw-text drafts repeat a token where the main model moves
+    on. Whether that is the head outside chat format or a shared misread
+    of vLLM is not settled; both readings agree, which does not test it.
+    The acceptance rate over a chat generation will.
+  - **Not done:** the Rust has not loaded the published `mtp.safetensors`;
+    the fold of `hidden_out` into 200058 output rows is untimed; Cpu
+    placement beside a GPU body and the half-float hold are unrun. The
+    main cache has no truncation, only a start-over, so rejected drafts
+    cannot be dropped yet. A malformed `mtp_config` refuses the checkpoint
+    even with drafting off, where vLLM checks only when drafting is
+    configured. A block past the head's 1,048,576 positions is refused
+    where vLLM clamps. vLLM's bf16 rounding is not reproduced (F27).
 
 ## Progress
 
@@ -1178,3 +1216,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-03:** images go through the provider and the decision driver, and a GPU decision about an image replays only with that image (F25; D36, D37).
 - **2026-12-03:** P4 done: a journaled image run resumes with the caller's images (F26).
 - **2026-12-03:** P5 opened: the prediction head is a speculative-decoding drafter, implemented in vLLM (F27); fork 3 closed (D38), D39 to D41 recorded.
+- **2026-12-03:** the prediction head's forward pass matches a separate PyTorch transcription on the small model (F28); the generation loop that uses it is still to build.

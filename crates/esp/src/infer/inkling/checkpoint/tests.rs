@@ -17,6 +17,8 @@ use super::*;
 pub(crate) fn tiny_config() -> InklingConfig {
     let mut c: serde_json::Value = serde_json::from_slice(REAL).unwrap();
     c["eos_token_id"] = 3.into();
+    // The published head does not fit the shrunk model.
+    c.as_object_mut().unwrap().remove("mtp_config");
     let t = &mut c["text_config"];
     for (key, value) in [
         ("hidden_size", 64),

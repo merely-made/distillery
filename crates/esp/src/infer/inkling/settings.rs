@@ -6,6 +6,7 @@
 
 //! What a caller chooses about how the model is held.
 
+use super::draft::DraftPlacement;
 use super::experts::ExpertHold;
 use super::held::OrdinaryHold;
 use super::vision_hold::{DEFAULT_MAX_IMAGE_TOKENS, DEFAULT_VISION_SCORE_BYTES, VisionLoad, VisionPlacement};
@@ -36,6 +37,9 @@ pub struct InklingSettings {
     /// Bytes of attention scores the vision encoder holds at once; a smaller
     /// number is slower and uses less memory.
     pub vision_score_bytes: usize,
+    /// Where the prediction head runs, if at all (always in f32, weights held
+    /// as `ordinary` says). Off keeps no state for it and reads no file.
+    pub draft: DraftPlacement,
 }
 
 impl InklingSettings {
@@ -56,7 +60,7 @@ impl InklingSettings {
 
 /// The CPU values: f32 throughout, experts decoded, 4 GiB of them held, no
 /// host tier. The vision encoder is on the CPU (which is the body's device
-/// here), read on the first image and kept.
+/// here), read on the first image and kept. The prediction head is off.
 impl Default for InklingSettings {
     fn default() -> Self {
         Self {
@@ -68,6 +72,7 @@ impl Default for InklingSettings {
             vision_load: VisionLoad::OnFirstImage,
             max_image_tokens: DEFAULT_MAX_IMAGE_TOKENS,
             vision_score_bytes: DEFAULT_VISION_SCORE_BYTES,
+            draft: DraftPlacement::Off,
         }
     }
 }

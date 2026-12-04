@@ -7,8 +7,8 @@
 //! Inkling 2 Mini, a second decoder body (inkling-body plan). So far: the
 //! config, the checkpoint's tensor directory and its weights read to `f32`,
 //! the text decoder's forward pass in f32 behind [`Body`], and the vision
-//! encoder on raw pixels (`image`, `vision`). The multi-token prediction head
-//! is not read.
+//! encoder on raw pixels (`image`, `vision`), and the multi-token prediction
+//! head as a drafter (`draft`, ported from vLLM; see its module docs).
 //!
 //! [`Body`]: crate::infer::decoder::Body
 //!
@@ -18,6 +18,11 @@
 
 pub mod checkpoint;
 pub mod config;
+mod draft;
+mod draft_block;
+pub mod draft_config;
+mod draft_file;
+mod draft_markov;
 mod experts;
 mod held;
 mod image;
@@ -28,6 +33,7 @@ mod ops;
 pub mod probe;
 mod provider;
 pub mod quant;
+mod reach;
 mod settings;
 mod stored;
 mod vision;
@@ -37,6 +43,8 @@ mod weights;
 
 pub use checkpoint::{Checkpoint, Expert};
 pub use config::{InklingConfig, LoopConfig, TextConfig, VisionConfig};
+pub use draft::{Draft, DraftPlacement};
+pub use draft_config::DraftConfig;
 pub use experts::ExpertHold;
 pub use held::OrdinaryHold;
 pub use image::{Blocks, Image, PixelFormat};
