@@ -18,6 +18,8 @@ pub struct Config {
     pub dim: usize,
     pub depth: usize,
     pub num_stems: usize,
+    /// Names of the output buffers, in checkpoint order.
+    pub stem_names: Vec<String>,
     pub heads: usize,
     pub dim_head: usize,
     pub time_transformer_depth: usize,
@@ -42,6 +44,8 @@ pub enum ConfigError {
     Yaml(#[from] serde_yaml_ng::Error),
     #[error("the model needs an option this backend lacks: {0}")]
     Unsupported(&'static str),
+    #[error("the config lists {names} instruments for {stems} stems")]
+    StemNames { names: usize, stems: usize },
 }
 
 /// The parts of the `.yaml` that matter here. Its `audio.hop_length` and `audio.dim_t`
@@ -51,6 +55,12 @@ struct YamlFile {
     audio: YamlAudio,
     model: YamlModel,
     inference: YamlInference,
+    training: Option<YamlTraining>,
+}
+
+#[derive(Deserialize)]
+struct YamlTraining {
+    instruments: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -118,12 +128,14 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// If the text is not YAML of this shape or names an unsupported option.
+    /// If the YAML is malformed, requests an unsupported option, or lists the
+    /// wrong number of instruments.
     pub fn from_yaml(yaml: &str) -> Result<Self, ConfigError> {
         let YamlFile {
             audio,
             model,
             inference,
+            training,
         } = serde_yaml_ng::from_str(yaml)?;
         let unsupported = [
             (!model.stereo, "mono"),
@@ -139,10 +151,21 @@ impl Config {
         if let Some((_, option)) = unsupported.iter().find(|(found, _)| *found) {
             return Err(ConfigError::Unsupported(option));
         }
+        let stem_names = match training.and_then(|section| section.instruments) {
+            Some(names) if names.len() != model.num_stems => {
+                return Err(ConfigError::StemNames {
+                    names: names.len(),
+                    stems: model.num_stems,
+                });
+            },
+            Some(names) => names,
+            None => (1..=model.num_stems).map(|n| format!("stem {n}")).collect(),
+        };
         Ok(Self {
             dim: model.dim,
             depth: model.depth,
             num_stems: model.num_stems,
+            stem_names,
             heads: model.heads,
             dim_head: model.dim_head,
             time_transformer_depth: model.time_transformer_depth,
@@ -178,7 +201,7 @@ model:
   dim: 256
   depth: 12
   stereo: true
-  num_stems: 6
+  num_stems: 2
   time_transformer_depth: 1
   freq_transformer_depth: 1
   linear_transformer_depth: 0
@@ -195,8 +218,6 @@ model:
   mask_estimator_depth: 2
   multi_stft_resolutions_window_sizes: !!python/tuple
   - 4096
-training:
-  instruments: ['bass', 'drums']
 inference:
   batch_size: 1
   num_overlap: 2
@@ -211,6 +232,35 @@ inference:
         assert_eq!(config.num_overlap, 2);
         assert_eq!(config.sample_rate, 44100);
         assert_eq!(config.mlp_expansion_factor, 4);
+    }
+
+    #[test]
+    fn reads_instruments_in_checkpoint_order() {
+        let yaml = format!("{YAML}training:\n  instruments: [vocals, bass]\n");
+        assert_eq!(
+            Config::from_yaml(&yaml).unwrap().stem_names,
+            ["vocals", "bass"]
+        );
+    }
+
+    #[test]
+    fn absent_instruments_get_numbered_names() {
+        for training in ["", "training:\n  batch_size: 1\n"] {
+            let yaml = format!("{YAML}{training}");
+            assert_eq!(
+                Config::from_yaml(&yaml).unwrap().stem_names,
+                ["stem 1", "stem 2"]
+            );
+        }
+    }
+
+    #[test]
+    fn present_instruments_must_match_the_stem_count() {
+        let yaml = format!("{YAML}training:\n  instruments: []\n");
+        assert!(matches!(
+            Config::from_yaml(&yaml),
+            Err(ConfigError::StemNames { names: 0, stems: 2 })
+        ));
     }
 
     #[test]
