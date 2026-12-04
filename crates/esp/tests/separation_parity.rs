@@ -17,12 +17,10 @@ mod reference;
 use std::path::Path;
 
 use anyhow::Result;
-use burn::prelude::*;
-use safetensors::SafeTensors;
-use esp::audio::separation::{StereoBuffer, Stft};
 use esp::audio::separation::{
-    BsRoformer, Cancelled, Config, Precision, Weights, convert_to_half,
+    BsRoformer, Cancelled, Config, Device, Precision, StereoBuffer, Stft, Weights, convert_to_half,
 };
+use safetensors::SafeTensors;
 
 /// Largest relative error allowed per layer in f32.
 const LIMIT: f64 = 1e-3;
@@ -36,6 +34,7 @@ fn tiny_config() -> Config {
         dim: 16,
         depth: 2,
         num_stems: 2,
+        stem_names: vec!["stem 1".into(), "stem 2".into()],
         heads: 2,
         dim_head: 8,
         time_transformer_depth: 1,

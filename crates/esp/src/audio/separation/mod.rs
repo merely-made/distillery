@@ -9,7 +9,7 @@
 //!
 //! A stereo song goes in at the checkpoint's sample rate; one stereo buffer
 //! per stem comes out, in the order the checkpoint's config lists them. The
-//! caller chooses the [`Device`](burn::prelude::Device) and fetches the
+//! caller chooses the [`Device`] and fetches the
 //! checkpoint and its `.yaml`; ESP bundles no weights.
 
 mod chunks;
@@ -21,6 +21,7 @@ mod separate;
 mod stft;
 mod weights;
 
+pub use burn::prelude::Device;
 pub use chunks::{Chunking, overlap_add};
 pub use config::{Config, ConfigError};
 pub use model::{BsRoformer, Precision};
