@@ -50,6 +50,7 @@ fn request(
         seed: None,
         stop: Vec::new(),
         images: images.to_vec(),
+        acceptance: None,
     })
 }
 
@@ -311,6 +312,7 @@ mod tests {
                 prompt_ids: vec![0],
                 token_ids: Vec::new(),
                 draws: 0,
+                acceptance: Default::default(),
                 text: String::new(),
                 complete: false,
             };

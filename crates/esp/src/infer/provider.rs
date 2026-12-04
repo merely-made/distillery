@@ -88,6 +88,30 @@ impl OutputGrammar {
     }
 }
 
+/// How drafted tokens are accepted (inkling-body D40, D44). A durable record
+/// names the rule that ran; one without it reads as [`Self::Off`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Acceptance {
+    /// No drafting.
+    #[default]
+    Off,
+    /// A drafted token is kept only when it equals the main model's own
+    /// choice, so the tokens equal a run without drafting.
+    Exact,
+    /// Speculative rejection sampling: a drafted token is kept with
+    /// probability `min(1, p/q)`; tokens may differ from an undrafted run.
+    Rejection,
+}
+
+impl Acceptance {
+    /// Whether a record made under `self` may resume or replay under `other`:
+    /// off and exact replay each other, rejection only itself (D44).
+    pub fn replays_as(self, other: Self) -> bool {
+        self == other || (self != Self::Rejection && other != Self::Rejection)
+    }
+}
+
 /// One generation call's inputs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GenerationRequest {
@@ -122,6 +146,11 @@ pub struct GenerationRequest {
     /// it runs. Providers that cannot take images refuse a request with any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<Image>,
+    /// The acceptance rule for this run, overriding the provider's default
+    /// (inkling-body D46). `None` takes the default. Naming exact or
+    /// rejection on a provider whose body cannot draft is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<Acceptance>,
 }
 
 impl GenerationRequest {
@@ -214,6 +243,7 @@ impl Default for GenerationRequest {
             seed: None,
             stop: Vec::new(),
             images: Vec::new(),
+            acceptance: None,
         }
     }
 }
@@ -289,6 +319,10 @@ pub struct GenerationCheckpoint {
     pub prompt_ids: Vec<u32>,
     pub token_ids: Vec<u32>,
     pub draws: u64,
+    /// The acceptance rule that ran (inkling-body D44). Always written; a
+    /// checkpoint without it is from before drafting and reads as off.
+    #[serde(default)]
+    pub acceptance: Acceptance,
     pub text: String,
     pub complete: bool,
 }

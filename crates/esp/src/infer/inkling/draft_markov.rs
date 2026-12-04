@@ -45,6 +45,17 @@ pub(super) struct MarkovHead {
     fold_bias: Tensor<1>,
 }
 
+/// The index of the first largest score.
+pub(super) fn argmax(row: &[f32]) -> u32 {
+    let mut best = 0;
+    for (index, score) in row.iter().enumerate() {
+        if *score > row[best] {
+            best = index;
+        }
+    }
+    best as u32
+}
+
 /// The `[rows, columns]` matrix's columns `from..to`, row-major.
 fn columns(values: &[f32], width: usize, from: usize, to: usize) -> Vec<f32> {
     values.chunks_exact(width).flat_map(|row| row[from..to].iter().copied()).collect()
@@ -145,10 +156,11 @@ impl MarkovHead {
         Ok(Tensor::from_data(TensorData::new(row, [1, self.rank]), device))
     }
 
-    /// Draft greedily: one step per row of `hidden` (`[steps, hidden]`, the
-    /// block's final-normed mask rows) against `base` (`[steps, vocab]`), the
-    /// previous token starting as `anchor`. Returns the tokens, the final
-    /// logits and the state after each step.
+    /// Draft: one step per row of `hidden` (`[steps, hidden]`, the block's
+    /// final-normed mask rows) against `base` (`[steps, vocab]`), the previous
+    /// token starting as `anchor` and then each token `choose` picks from a
+    /// step's final logits. Returns the tokens, the final logits and the state
+    /// after each step.
     pub(super) fn run(
         &self,
         hidden: Tensor<2>,
@@ -156,6 +168,7 @@ impl MarkovHead {
         f_rnn: Tensor<2>,
         anchor: u32,
         cap: f64,
+        choose: &mut dyn FnMut(&[f32]) -> u32,
     ) -> Result<(Vec<u32>, Tensor<2>, Tensor<2>), InferError> {
         let device = hidden.device();
         let [steps, _] = hidden.dims();
@@ -174,8 +187,11 @@ impl MarkovHead {
             state = gate.clone() * state + gate.neg().add_scalar(1.0) * candidate;
             let bias = latent.matmul(self.fold.get()) + self.fold_bias.clone().unsqueeze::<2>();
             let row = softcap(base.clone().slice([step..step + 1, 0..vocab]) + bias, cap);
-            let best = row.clone().argmax(1).into_data().convert::<i64>().try_to_vec::<i64>().map_err(super::model::backend)?;
-            previous = u32::try_from(best[0]).map_err(super::model::backend)?;
+            let values = row.clone().into_data().try_to_vec::<f32>().map_err(super::model::backend)?;
+            previous = choose(&values);
+            if previous as usize >= vocab {
+                return Err(InferError::InvalidRequest(format!("inkling: drafted token {previous} is outside the vocabulary")));
+            }
             tokens.push(previous);
             logits.push(row);
             states.push(state.clone());

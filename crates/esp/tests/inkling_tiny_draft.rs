@@ -165,7 +165,7 @@ fn a_draft_needs_a_read_token_and_a_known_anchor() {
     assert!(model.draft(&state, model.vocab_size() as u32).is_err());
     let drafted = model.config().mtp_config.as_ref().unwrap().drafted();
     assert_eq!(model.draft(&state, 3).unwrap().tokens.len(), drafted);
-    // A rewind starts over, the head's context with it.
-    model.rewind(&mut state, 1);
+    // A rewind to the start empties the head's context with it.
+    model.rewind(&mut state, 0);
     assert!(model.draft(&state, 1).is_err());
 }

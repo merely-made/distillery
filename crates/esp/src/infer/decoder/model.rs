@@ -736,6 +736,15 @@ impl super::body::Body for DecoderModel {
     ) -> Result<Tensor<3>, InferError> {
         self.try_read_embedded_last(input, state)
     }
+    /// A staged chain returns only its last row, so it reads one id at a time.
+    fn read_rows(&self, ids: Tensor<2, Int>, state: &mut KvCache) -> Result<Tensor<3>, InferError> {
+        if self.stages.is_some() {
+            return super::body::read_rows_singly(self, ids, state);
+        }
+        let hidden = self.forward_cached_hidden(self.embed.forward(ids), state)?;
+        let head = self.lm_head.as_ref().expect("local output head");
+        Ok(head.forward(hidden).cast(burn::tensor::DType::F32))
+    }
     /// Local layers rewind anywhere. A staged chain keeps its keys and values
     /// with its hosts, which rebuild from position 0.
     fn rewind(&self, state: &mut KvCache, position: usize) -> usize {

@@ -40,6 +40,12 @@ pub struct InklingSettings {
     /// Where the prediction head runs, if at all (always in f32, weights held
     /// as `ordinary` says). Off keeps no state for it and reads no file.
     pub draft: DraftPlacement,
+    /// How many of the newest positions a rewind can drop exactly; a rewind
+    /// further back starts over. Each costs every state one more row of each
+    /// convolution's history and of each windowed layer's keys and values.
+    /// `None` is the head's `block_size` (one checked draft), or 0 when the
+    /// config has no head.
+    pub rewind_depth: Option<usize>,
 }
 
 impl InklingSettings {
@@ -60,7 +66,8 @@ impl InklingSettings {
 
 /// The CPU values: f32 throughout, experts decoded, 4 GiB of them held, no
 /// host tier. The vision encoder is on the CPU (which is the body's device
-/// here), read on the first image and kept. The prediction head is off.
+/// here), read on the first image and kept. The prediction head is off; a
+/// rewind reaches back one draft block.
 impl Default for InklingSettings {
     fn default() -> Self {
         Self {
@@ -73,6 +80,7 @@ impl Default for InklingSettings {
             max_image_tokens: DEFAULT_MAX_IMAGE_TOKENS,
             vision_score_bytes: DEFAULT_VISION_SCORE_BYTES,
             draft: DraftPlacement::Off,
+            rewind_depth: None,
         }
     }
 }

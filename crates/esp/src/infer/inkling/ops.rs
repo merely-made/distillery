@@ -63,21 +63,25 @@ pub(super) fn pick(mixed: &Tensor<3>, index: usize) -> Tensor<2> {
     mixed.clone().slice([0..tokens, index..index + 1, 0..width]).reshape([tokens, width])
 }
 
-fn context(x: &Tensor<2>, taps: usize, tail: &mut Option<Tensor<2>>) -> Tensor<2> {
+/// The `taps - 1` inputs before `x` and `x` itself. `tail` keeps the newest
+/// `taps - 1 + spare` inputs (zeros before the first), the spare ones for a
+/// rewind.
+fn context(x: &Tensor<2>, taps: usize, tail: &mut Option<Tensor<2>>, spare: usize) -> Tensor<2> {
     let [tokens, channels] = x.dims();
     let before = tail.take().unwrap_or_else(|| Tensor::zeros([taps - 1, channels], &x.device()));
-    let context = Tensor::cat(vec![before, x.clone()], 0);
-    *tail = Some(context.clone().slice([tokens..tokens + taps - 1, 0..channels]));
-    context
+    let all = Tensor::cat(vec![before, x.clone()], 0);
+    let [held, _] = all.dims();
+    *tail = Some(all.clone().slice([held - (taps - 1 + spare).min(held)..held, 0..channels]));
+    all.slice([held - (taps - 1 + tokens)..held, 0..channels])
 }
 
 /// The causal convolution over each channel's own past, plus the input, over
 /// `sqrt(taps + 1)`. `taps` is `[taps, channels]`, the last row weighting the
-/// current token. `tail` holds the `taps - 1` inputs before `x`.
-pub(super) fn conv(x: Tensor<2>, taps: &Tensor<2>, tail: &mut Option<Tensor<2>>) -> Tensor<2> {
+/// current token. `tail` holds the inputs before `x`, as [`context`] keeps them.
+pub(super) fn conv(x: Tensor<2>, taps: &Tensor<2>, tail: &mut Option<Tensor<2>>, spare: usize) -> Tensor<2> {
     let [tokens, channels] = x.dims();
     let [count, _] = taps.dims();
-    let context = context(&x, count, tail);
+    let context = context(&x, count, tail, spare);
     let mut out = x;
     for tap in 0..count {
         out = out
@@ -96,10 +100,11 @@ pub(super) fn varying_conv(
     fixed: &Tensor<2>,
     varying: Tensor<3>,
     tail: &mut Option<Tensor<2>>,
+    spare: usize,
 ) -> Tensor<2> {
     let [tokens, channels] = x.dims();
     let [_, heads, count] = varying.dims();
-    let context = context(&x, count, tail);
+    let context = context(&x, count, tail, spare);
     let mut out = x;
     for back in 0..count {
         let taps = varying
@@ -112,6 +117,24 @@ pub(super) fn varying_conv(
         out = out + context.clone().slice([first..first + tokens, 0..channels]) * taps;
     }
     out.div_scalar(((2 * count + 1) as f64).sqrt())
+}
+
+/// `x` without its last `drop` rows along `axis`; `None` when nothing is left.
+/// `Err` when it holds fewer than `drop`.
+pub(super) fn cut<const D: usize>(x: &mut Option<Tensor<D>>, axis: usize, drop: usize) -> Result<(), ()> {
+    let Some(held) = x.take() else {
+        return if drop == 0 { Ok(()) } else { Err(()) };
+    };
+    let rows = held.dims()[axis];
+    if rows < drop {
+        return Err(());
+    }
+    if rows > drop {
+        let mut ranges = held.dims().map(|size| 0..size);
+        ranges[axis] = 0..rows - drop;
+        *x = Some(held.slice(ranges));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -133,13 +156,13 @@ mod tests {
         let x = tensor(&[1.0, -2.0, 0.5, 3.0, 2.0, 1.0, -1.0, 4.0, 0.25, 8.0], 5);
         // Row 2 weights the current token.
         let taps = tensor(&[0.5, 1.0, -1.0, 2.0, 3.0, 0.1], 3);
-        let whole = values(conv(x.clone(), &taps, &mut None));
+        let whole = values(conv(x.clone(), &taps, &mut None, 0));
         // Token 2, channel 0: 2*3 (now) + 0.5*-1 (one back) + 1*0.5 (two back) + 2 (itself).
         assert!((whole[4] - (6.0 - 0.5 + 0.5 + 2.0) / 2.0).abs() < 1e-6);
         let mut tail = None;
-        let mut pieces = values(conv(x.clone().slice([0..1, 0..2]), &taps, &mut tail));
-        pieces.extend(values(conv(x.clone().slice([1..4, 0..2]), &taps, &mut tail)));
-        pieces.extend(values(conv(x.slice([4..5, 0..2]), &taps, &mut tail)));
+        let mut pieces = values(conv(x.clone().slice([0..1, 0..2]), &taps, &mut tail, 2));
+        pieces.extend(values(conv(x.clone().slice([1..4, 0..2]), &taps, &mut tail, 2)));
+        pieces.extend(values(conv(x.slice([4..5, 0..2]), &taps, &mut tail, 2)));
         for (a, b) in whole.iter().zip(&pieces) {
             assert!((a - b).abs() < 1e-6);
         }
@@ -151,8 +174,8 @@ mod tests {
         let by_reach = tensor(&[3.0, 0.1, -1.0, 2.0, 0.5, 1.0], 3);
         let by_tap = tensor(&[0.5, 1.0, -1.0, 2.0, 3.0, 0.1], 3);
         let zeros = Tensor::zeros([4, 1, 3], &Device::flex());
-        let varying = values(varying_conv(x.clone(), &by_reach, zeros, &mut None));
-        let fixed = values(conv(x, &by_tap, &mut None));
+        let varying = values(varying_conv(x.clone(), &by_reach, zeros, &mut None, 0));
+        let fixed = values(conv(x, &by_tap, &mut None, 0));
         for (a, b) in varying.iter().zip(&fixed) {
             assert!((a * 7f32.sqrt() - b * 2.0).abs() < 1e-5);
         }

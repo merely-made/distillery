@@ -31,6 +31,11 @@ pub mod body;
 pub mod checkpoint;
 pub mod config;
 mod constraint;
+pub mod drafting;
+#[cfg(test)]
+mod drafting_tests;
+#[cfg(test)]
+mod drafting_record_tests;
 pub mod generate;
 #[cfg(feature = "decoder-wgpu")]
 pub mod gpu_probe;
@@ -42,6 +47,7 @@ pub mod model;
 pub mod moe;
 mod prompt_images;
 pub mod provider;
+pub mod rejection;
 pub mod sample;
 pub mod stage;
 pub mod streaming;

@@ -25,13 +25,14 @@ use tokenizers::Tokenizer;
 
 use super::body::Body;
 use super::config::DecoderConfig;
+use super::drafting::{Reader, check_replay};
 use super::generate::{TokenPicker, generate_ids_with_async_images, try_generate_ids_with};
 use super::loader::load_decoder_from_bytes;
 use super::prompt_images::expand;
 use super::model::DecoderModel;
 use super::sample::{Sampler, SplitMix64};
 use crate::infer::image::Image;
-use crate::infer::provider::{GenerationRequest, InferError, InferenceProvider, ModelCapability};
+use crate::infer::provider::{Acceptance, GenerationRequest, InferError, InferenceProvider, ModelCapability};
 use burn::tensor::{Device, Int, Tensor, TensorData};
 
 /// Numerical observations for this provider's checkpoint generation calls.
@@ -65,14 +66,15 @@ impl ScoreCounters {
 /// A decoder body wired to the `InferenceProvider` seam; the llama-family
 /// body unless another is named.
 pub struct DecoderProvider<M: Body = DecoderModel> {
-    model: M,
+    pub(super) model: M,
     tokenizer: Tokenizer,
     capability: ModelCapability,
     add_special_tokens: bool,
     eos_token_ids: Vec<u32>,
     score_counters: ScoreCounters,
+    pub(super) acceptance: Acceptance,
     #[cfg(test)]
-    score_faults: std::sync::Mutex<std::collections::BTreeMap<usize, Vec<f32>>>,
+    pub(super) score_faults: std::sync::Mutex<std::collections::BTreeMap<usize, Vec<f32>>>,
 }
 
 /// Decoder-specific details that the portable [`InferenceProvider`] seam does
@@ -288,6 +290,7 @@ impl<M: Body> DecoderProvider<M> {
             add_special_tokens: true,
             eos_token_ids,
             score_counters: Default::default(),
+            acceptance: Acceptance::Exact,
             #[cfg(test)]
             score_faults: Default::default(),
         }
@@ -578,6 +581,7 @@ impl<M: Body> DecoderProvider<M> {
             return observer.finish(cp.token_ids.clone(), false);
         }
         let (prompt_ids, max_new, mut picker) = self.prepare_generation(request)?;
+        let rule = self.rule_for(request)?;
         let mut observer = StreamObserver::new(self, request, on_fragment, on_generated_token);
         let token_ids = try_generate_ids_with(
             &self.model,
@@ -586,6 +590,7 @@ impl<M: Body> DecoderProvider<M> {
             &self.eos_token_ids,
             &request.images,
             &mut picker,
+            rule,
             &mut |token| observer.observe(token),
         )?;
         observer.finish(token_ids, false)
@@ -625,6 +630,7 @@ impl<M: Body> DecoderProvider<M> {
             });
         }
         let (prompt_ids, max_new, mut picker) = self.prepare_generation(request)?;
+        let rule = self.rule_for(request)?;
         let mut observer = StreamObserver::new(self, request, on_fragment, on_generated_token);
         let outcome = generate_ids_with_async_images(
             &self.model,
@@ -633,6 +639,7 @@ impl<M: Body> DecoderProvider<M> {
             &self.eos_token_ids,
             &request.images,
             &mut picker,
+            rule,
             should_cancel,
             &mut |token| observer.observe(token),
         )
@@ -658,6 +665,7 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
             if supplied.temperature > 0.0 && supplied.seed.is_none() {
                 supplied.seed = cp.request.seed;
             }
+            supplied.acceptance = cp.request.acceptance;
             cp.request != *supplied
         }) {
             return Err(InferError::InvalidRequest(
@@ -668,12 +676,13 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
         // matched the record, run.
         let mut request = zeroize::Zeroizing::new(resume.map_or_else(
             || request.clone(),
-            |cp| GenerationRequest { images: request.images.clone(), ..cp.request.clone() },
+            |cp| GenerationRequest { images: request.images.clone(), acceptance: request.acceptance, ..cp.request.clone() },
         ));
         if request.temperature > 0.0 && request.seed.is_none() {
             request.seed = Some(SplitMix64::from_entropy().1);
         }
         let (prompt_ids, max_new, mut picker) = self.prepare_generation(&request)?;
+        let rule = self.rule_for(&request)?;
         let mut cp = resume.cloned().unwrap_or_else(|| GenerationCheckpoint {
             placements: Vec::new(),
             session: None,
@@ -684,9 +693,12 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
             prompt_ids: prompt_ids.clone(),
             token_ids: Vec::new(),
             draws: 0,
+            acceptance: rule,
             text: String::new(),
             complete: false,
         });
+        check_replay(cp.acceptance, rule)?;
+        cp.acceptance = rule;
         let sampled = request.temperature > 0.0;
         if cp.prompt_ids != prompt_ids
             || cp.token_ids.len() > max_new
@@ -761,16 +773,8 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
                 limit: self.capability.context_window,
             });
         }
-        let device = self.model.device();
-        let mut cache = self.model.new_state();
-        let input: Tensor<2, Int> = Tensor::from_data(
-            TensorData::new(
-                prefix.iter().map(|&token| token as i32).collect::<Vec<_>>(),
-                [1, prefix.len()],
-            ),
-            &device,
-        );
-        let mut logits = self.model.read_prompt(input, &request.images, &mut cache)?;
+        let mut reader = Reader::new(&self.model, &request.images, rule);
+        let mut logits = reader.prompt(&prefix)?;
         let mut score_recovery_used = false;
         while cp.token_ids.len() < max_new {
             // No draw is spent on a paused, cancelled or stopped device.
@@ -809,24 +813,14 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
                             .prefix_recomputations
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         // Scores correspond to the next token after exactly
-                        // these retained IDs. No token has been selected yet.
-                        let mut ids = cp.prompt_ids.clone();
-                        ids.extend_from_slice(&cp.token_ids);
+                        // the retained IDs, drafts dropped. No token has been
+                        // selected yet.
                         tracing::warn!(
                             output_tokens = cp.token_ids.len(),
                             "non-finite decoder scores; recomputing committed prefix once"
                         );
-                        cache = self.model.new_state();
-                        let input = Tensor::<2, Int>::from_data(
-                            TensorData::new(
-                                ids.iter().map(|&id| id as i32).collect::<Vec<_>>(),
-                                [1, ids.len()],
-                            ),
-                            &device,
-                        );
-                        let fresh = self
-                            .model
-                            .read_prompt(input, &request.images, &mut cache)?
+                        let fresh = reader
+                            .restart()?
                             .into_data()
                             .try_to_vec::<f32>()
                             .map_err(|error| {
@@ -902,14 +896,7 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
             if cp.token_ids.len() == max_new {
                 break;
             }
-            let step: Tensor<2, Int> = Tensor::from_data(
-                TensorData::new(
-                    evaluated.iter().map(|id| *id as i32).collect::<Vec<_>>(),
-                    [1, evaluated.len()],
-                ),
-                &device,
-            );
-            logits = self.model.read(step, &mut cache)?;
+            logits = reader.advance(&evaluated, max_new - cp.token_ids.len())?;
         }
         if constraint.is_some() {
             return Err(InferError::InvalidRequest(

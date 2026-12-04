@@ -1523,6 +1523,7 @@ mod tests {
             prompt_ids: vec![],
             token_ids: vec![],
             draws: 0,
+            acceptance: Default::default(),
             text: String::new(),
             complete: false,
         });
@@ -1629,6 +1630,7 @@ mod tests {
             prompt_ids: vec![1],
             token_ids: vec![],
             draws: 0,
+            acceptance: Default::default(),
             text: String::new(),
             complete: false,
         };

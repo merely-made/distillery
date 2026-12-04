@@ -363,6 +363,37 @@ back built (F25).
 
   Links: summary a malformed mtp_config refuses the checkpoint at open whether or not drafting is on.
 
+- **D48. Seeds for rejection sampling's draws (Mark, 2026-12-03):**
+  "Separate streams per step (Recommended)": one each for drafting,
+  accepting and redrawing, made from the request seed, a fixed label and
+  the position where the step started; the checkpoint stores no extra
+  counts. The other options were one stream continuing the sampler, and
+  one stream per committed position.
+
+  Links: summary rejection sampling draws from three streams per step, each seeded from the request seed, a label and the step's starting position.
+
+- **D49. A pause inside a rejection step (Mark, 2026-12-03):** "Record the
+  step's start; redo on resume (Recommended)". The checkpoint gains the
+  position where the step began; a resume rebuilds there, drafts again
+  from the same streams and skips tokens already committed. The other
+  option was holding the pause to the end of the step.
+
+  Links: summary a checkpoint taken inside a rejection step records where the step began, and a resume redoes the step from there.
+
+- **D50. The journal's marker for rejection (Mark, 2026-12-03):** "A list
+  of markers (Recommended)". distillery's required-semantics field becomes
+  a list, `images/v1`, `acceptance/rejection-v1` or both; old records with
+  one string still read. The other option was combined single values.
+
+  Links: summary distillery's durable record carries a list of required-semantics markers, with one for rejection sampling beside the one for images.
+
+- **D51. How far the Inkling body rewinds (Mark, 2026-12-03):** "Setting,
+  default 8 (Recommended)": `rewind_depth`, defaulting to the head's block
+  size, about 12.4 MiB a run on the published model. The other options
+  were a default of 7, and 0 when drafting is off.
+
+  Links: summary the Inkling body rewinds exactly over a set number of positions, a setting defaulting to the head's block size.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -442,7 +473,7 @@ The 23-layer vision encoder and projector, and an image input path in esp.
 `mtp.safetensors` loaded and used as the reference uses it.
 - Done when: its outputs match the reference, and what it buys (tokens per
   second, or nothing at inference) is measured and recorded.
-- Needs: P3, D38 to D47.
+- Needs: P3, D38 to D51.
 
 ### P6. Split across devices
 The model run through Distillery's mesh host across two devices.
@@ -1230,6 +1261,52 @@ The model run through Distillery's mesh host across two devices.
     even with drafting off, where vLLM checks only when drafting is
     configured. A block past the head's 1,048,576 positions is refused
     where vLLM clamps. vLLM's bf16 rounding is not reproduced (F27).
+- **F29 (2026-12-03).** Drafting in the shared loops, and the Inkling
+  body's rewind (D42 to D47). The two are not joined yet.
+  - **The step** (`decoder/drafting.rs`). After a loop commits a token the
+    reader gives it the next scores row: the row already read if the
+    queued draft equals the token, else the drafts ahead are dropped, the
+    state is rewound to the committed length and the token is read with
+    fresh drafts after it, in one call. Every choice stays in the loop, so
+    under exact match a drafted run commits what an undrafted run does.
+  - **`Body`** gains `draft` (D42), `drafts()` and `read_rows`, a scores
+    row for every position read; the default reads one token at a time,
+    the llama body reads once.
+  - **The rule.** `Acceptance` is off, exact or rejection; the provider's
+    default is exact and a request field overrides it (D46). A body that
+    cannot draft runs the default as off and refuses a request that names
+    a rule. The checkpoint names the rule that ran; off and exact resume
+    each other, rejection only itself (D44); a constrained or greedy run
+    under rejection runs and records exact (D45).
+  - **Tested on scripted drafters**, on a test body and the llama body,
+    rerun here in the 225 library tests: always right, always wrong, right
+    for two; greedy and seeded; with a grammar and forced tokens; a pause
+    at every boundary; an end token, a stop string and the token limit
+    inside an accepted run; a non-finite row at each position. Commits,
+    tokens, draw counts and checkpoints equal the undrafted run's. Nine
+    tokens take 9 reads undrafted and 2 with drafts that are right.
+    Accepting drafts unchecked fails four of the tests.
+  - **Rejection sampling** has its rule built and checked (200,000 trials
+    on each of four draft distributions, committed probabilities within
+    0.006 of the main model's) but is not in the loop: a sampled,
+    unconstrained run under it is refused until D48 and D49 are built.
+  - **Rewind** (`inkling/model/rewind.rs`, D51). Sliding keys and values,
+    the four convolution tails in each of 48 slots, the head's local
+    layers and its Markov context each keep `rewind_depth` spare rows, and
+    a rewind within that depth cuts rows off. Rerun here, 8 tests: reading
+    8 tokens then rewinding to each shorter length agrees with never
+    having read them within 2.0e-6, the difference coming from reading the
+    kept tokens in a batch of 8 against a batch of k; a cut after an
+    identical history is bit-equal. Further back, or 0, starts over.
+    The memory, 1.56 MiB a row, is worked out from the config.
+  - `InklingModel::draft_with` hands each position's row to a chooser and
+    chains on what it returns.
+  - **Not done:** the Inkling body does not implement `Body::draft`,
+    `drafts` or `read_rows` yet. distillery's journal has no marker (D50).
+    The session provider's resume (`infer/prompt.rs`) drops a request's
+    rule. Two probe crates in `crates/distillery/probe` are not compiled
+    against the new request field. A multi-row read against single reads
+    on the published model is unmeasured.
 
 ## Progress
 
@@ -1261,3 +1338,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-03:** P5 opened: the prediction head is a speculative-decoding drafter, implemented in vLLM (F27); fork 3 closed (D38), D39 to D41 recorded.
 - **2026-12-03:** the prediction head's forward pass matches a separate PyTorch transcription on the small model (F28); the generation loop that uses it is still to build.
 - **2026-12-03:** D42 to D47 recorded for the drafting loop.
+- **2026-12-03:** exact-match drafting runs in every loop on scripted drafters and the Inkling body rewinds (F29); D48 to D51 recorded.

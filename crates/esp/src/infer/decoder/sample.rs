@@ -46,7 +46,7 @@ impl SplitMix64 {
     }
 
     /// Uniform in `[0, 1)`.
-    fn next_f64(&mut self) -> f64 {
+    pub(crate) fn next_f64(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 }
@@ -81,6 +81,33 @@ impl Sampler {
 
     /// Draw a token id from a logits row.
     pub fn sample(&mut self, logits: &[f32]) -> u32 {
+        let weighted = self.kept(logits);
+        // Inverse-CDF draw over the (renormalized-by-construction) kept set.
+        let total: f32 = weighted.iter().map(|(_, w)| w).sum();
+        let mut u = self.rng.next_f64() as f32 * total;
+        for (id, w) in &weighted {
+            u -= w;
+            if u <= 0.0 {
+                return *id;
+            }
+        }
+        weighted.last().map(|(id, _)| *id).unwrap_or(0)
+    }
+
+    /// The distribution [`Self::sample`] draws from, one probability per id
+    /// (zero outside the nucleus). Draws nothing.
+    pub fn probabilities(&self, logits: &[f32]) -> Vec<f32> {
+        let weighted = self.kept(logits);
+        let total: f32 = weighted.iter().map(|(_, w)| w).sum();
+        let mut out = vec![0f32; logits.len()];
+        for (id, w) in weighted {
+            out[id as usize] = w / total;
+        }
+        out
+    }
+
+    /// Unnormalized weights of the ids the nucleus keeps, heaviest first.
+    fn kept(&self, logits: &[f32]) -> Vec<(u32, f32)> {
         // Softmax over logits/T, computed stably against the max.
         let inv_t = 1.0 / self.temperature;
         let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -107,17 +134,7 @@ impl Sampler {
             }
             weighted.truncate(keep.max(1));
         }
-
-        // Inverse-CDF draw over the (renormalized-by-construction) kept set.
-        let total: f32 = weighted.iter().map(|(_, w)| w).sum();
-        let mut u = self.rng.next_f64() as f32 * total;
-        for (id, w) in &weighted {
-            u -= w;
-            if u <= 0.0 {
-                return *id;
-            }
-        }
-        weighted.last().map(|(id, _)| *id).unwrap_or(0)
+        weighted
     }
 }
 

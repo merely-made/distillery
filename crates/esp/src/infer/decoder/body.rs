@@ -108,6 +108,55 @@ pub trait Body: Send + Sync {
         *state = self.new_state();
         0
     }
+
+    /// Read `ids` `[1, seq]` into `state` and return a scores row per
+    /// position, `[1, seq, vocab]`: row `j` is for the token after `ids[j]`.
+    /// The generation loop checks drafted tokens with one such read. The
+    /// default reads one id at a time; a body that can, reads them together.
+    fn read_rows(&self, ids: Tensor<2, Int>, state: &mut Self::State) -> Result<Tensor<3>, InferError> {
+        read_rows_singly(self, ids, state)
+    }
+
+    /// Whether [`Self::draft`] can propose tokens now. The provider refuses a
+    /// request that asks to draft when this is false (inkling-body D46).
+    fn drafts(&self) -> bool {
+        false
+    }
+
+    /// Propose tokens after `anchor`, the token that follows what `state`
+    /// holds and that `state` has not read (inkling-body D42). For each
+    /// drafted position in order the body computes that position's scores
+    /// row, hands it to `choose`, and conditions the next position on the id
+    /// it returns. No tokens, the default, means no drafter: the loop then
+    /// reads one token at a time.
+    ///
+    /// # Errors
+    /// The body's own; a refusal ends the generation.
+    fn draft(
+        &self,
+        _state: &Self::State,
+        _anchor: u32,
+        _choose: &mut dyn FnMut(&[f32]) -> u32,
+    ) -> Result<Vec<u32>, InferError> {
+        Ok(Vec::new())
+    }
+}
+
+/// [`Body::read_rows`] as one [`Body::read`] per id.
+///
+/// # Errors
+/// The body's read errors.
+pub fn read_rows_singly<M: Body + ?Sized>(
+    body: &M,
+    ids: Tensor<2, Int>,
+    state: &mut M::State,
+) -> Result<Tensor<3>, InferError> {
+    let [rows, seq] = ids.dims();
+    let mut out = Vec::with_capacity(seq);
+    for at in 0..seq {
+        out.push(body.read(ids.clone().slice([0..rows, at..at + 1]), state)?);
+    }
+    Ok(Tensor::cat(out, 1))
 }
 
 #[cfg(test)]

@@ -459,6 +459,26 @@ title = "A bad head config (Mark, 2026-12-03)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "a malformed mtp_config refuses the checkpoint at open whether or not drafting is on."
 
+[decisions."inkling-body D48"]
+title = "Seeds for rejection sampling's draws (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "rejection sampling draws from three streams per step, each seeded from the request seed, a label and the step's starting position."
+
+[decisions."inkling-body D49"]
+title = "A pause inside a rejection step (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a checkpoint taken inside a rejection step records where the step began, and a resume redoes the step from there."
+
+[decisions."inkling-body D50"]
+title = "The journal's marker for rejection (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "distillery's durable record carries a list of required-semantics markers, with one for rejection sampling beside the one for images."
+
+[decisions."inkling-body D51"]
+title = "How far the Inkling body rewinds (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the Inkling body rewinds exactly over a set number of positions, a setting defaulting to the head's block size."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"

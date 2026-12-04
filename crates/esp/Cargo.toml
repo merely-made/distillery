@@ -338,6 +338,10 @@ name = "inkling_tiny_draft"
 required-features = ["inkling", "decoder-flex"]
 
 [[test]]
+name = "inkling_tiny_rewind"
+required-features = ["inkling", "decoder-flex"]
+
+[[test]]
 name = "inkling_direct_bytes"
 required-features = ["inkling", "decoder-flex"]
 

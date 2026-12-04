@@ -10,13 +10,17 @@
 //! Token choice is a [`TokenPicker`]: greedy argmax (deterministic, the
 //! validation-fixture path) or seeded temperature/top-p sampling
 //! ([`super::sample::Sampler`]). Both run over the same cached forward.
+//! Each loop reads its next row through [`super::drafting::Reader`], which
+//! drafts ahead when the rule and the body allow (inkling-body D43).
 
 use std::ops::ControlFlow;
 
-use burn::tensor::{Int, Tensor};
+use burn::tensor::Tensor;
 
 use super::body::Body;
+use super::drafting::{Reader, rejection_unwired};
 use crate::infer::image::Image;
+use crate::infer::provider::Acceptance;
 #[cfg(test)]
 use super::model::DecoderModel;
 use super::sample::Sampler;
@@ -120,7 +124,8 @@ pub fn generate_ids<M: Body>(
 /// choosing each token via `picker`. Each generated id goes through
 /// `on_token` (return `Break` to stop after it); generation also stops
 /// on any id in `eos`. Returns the generated ids (prompt excluded, eos
-/// excluded).
+/// excluded). Drafts by exact match when the body can (D40), which commits
+/// the same tokens.
 pub fn generate_ids_with<M: Body>(
     model: &M,
     prompt_ids: &[u32],
@@ -129,11 +134,13 @@ pub fn generate_ids_with<M: Body>(
     picker: &mut TokenPicker,
     on_token: &mut dyn FnMut(u32) -> ControlFlow<()>,
 ) -> Vec<u32> {
-    try_generate_ids_with(model, prompt_ids, max_new, eos, &[], picker, on_token)
+    try_generate_ids_with(model, prompt_ids, max_new, eos, &[], picker, Acceptance::Exact, on_token)
         .expect("resident decoder generation")
 }
 
-/// Fallible generation for a provider whose next layer may fail to read.
+/// Fallible generation for a provider whose next layer may fail to read,
+/// drafting under `rule` (off or exact).
+#[allow(clippy::too_many_arguments)]
 pub fn try_generate_ids_with<M: Body>(
     model: &M,
     prompt_ids: &[u32],
@@ -141,18 +148,15 @@ pub fn try_generate_ids_with<M: Body>(
     eos: &[u32],
     images: &[Image],
     picker: &mut TokenPicker,
+    rule: Acceptance,
     on_token: &mut dyn FnMut(u32) -> ControlFlow<()>,
 ) -> Result<Vec<u32>, crate::infer::InferError> {
     assert!(!prompt_ids.is_empty(), "prompt must not be empty");
-    let device = model.device();
-    let mut cache = model.new_state();
-
-    let prompt: Vec<i32> = prompt_ids.iter().map(|&t| t as i32).collect();
-    let input: Tensor<2, Int> = Tensor::from_data(
-        burn::tensor::TensorData::new(prompt, [1, prompt_ids.len()]),
-        &device,
-    );
-    let mut logits = model.read_prompt(input, images, &mut cache)?;
+    if rule == Acceptance::Rejection {
+        return Err(rejection_unwired());
+    }
+    let mut reader = Reader::new(model, images, rule);
+    let mut logits = reader.prompt(prompt_ids)?;
 
     let mut out = Vec::new();
     for position in 0..max_new {
@@ -164,11 +168,7 @@ pub fn try_generate_ids_with<M: Body>(
         if on_token(token).is_break() || position + 1 == max_new {
             break;
         }
-        let step: Tensor<2, Int> = Tensor::from_data(
-            burn::tensor::TensorData::new(vec![token as i32], [1, 1]),
-            &device,
-        );
-        logits = model.read(step, &mut cache)?;
+        logits = reader.advance(&[token], max_new - out.len())?;
     }
     Ok(out)
 }
@@ -220,10 +220,12 @@ pub async fn generate_ids_with_async_controlled<M: Body>(
     should_cancel: &mut dyn FnMut() -> bool,
     on_token: &mut dyn FnMut(u32) -> ControlFlow<()>,
 ) -> Result<AsyncGenerationOutcome, String> {
-    generate_ids_with_async_images(model, prompt_ids, max_new, eos, &[], picker, should_cancel, on_token).await
+    generate_ids_with_async_images(model, prompt_ids, max_new, eos, &[], picker, Acceptance::Exact, should_cancel, on_token)
+        .await
 }
 
-/// [`generate_ids_with_async_controlled`] for a prompt with images.
+/// [`generate_ids_with_async_controlled`] for a prompt with images, drafting
+/// under `rule` (off or exact).
 #[allow(clippy::too_many_arguments)]
 pub async fn generate_ids_with_async_images<M: Body>(
     model: &M,
@@ -232,23 +234,18 @@ pub async fn generate_ids_with_async_images<M: Body>(
     eos: &[u32],
     images: &[Image],
     picker: &mut TokenPicker,
+    rule: Acceptance,
     should_cancel: &mut dyn FnMut() -> bool,
     on_token: &mut dyn FnMut(u32) -> ControlFlow<()>,
 ) -> Result<AsyncGenerationOutcome, String> {
     if prompt_ids.is_empty() {
         return Err("prompt must not be empty".to_string());
     }
-    let device = model.device();
-    let mut cache = model.new_state();
-
-    let prompt: Vec<i32> = prompt_ids.iter().map(|&t| t as i32).collect();
-    let input: Tensor<2, Int> = Tensor::from_data(
-        burn::tensor::TensorData::new(prompt, [1, prompt_ids.len()]),
-        &device,
-    );
-    let mut logits = model
-        .read_prompt(input, images, &mut cache)
-        .map_err(|error| error.to_string())?;
+    if rule == Acceptance::Rejection {
+        return Err(rejection_unwired().to_string());
+    }
+    let mut reader = Reader::new(model, images, rule);
+    let mut logits = reader.prompt(prompt_ids).map_err(|error| error.to_string())?;
 
     let mut out = Vec::new();
     for position in 0..max_new {
@@ -266,12 +263,8 @@ pub async fn generate_ids_with_async_images<M: Body>(
         if on_token(token).is_break() || position + 1 == max_new {
             break;
         }
-        let step: Tensor<2, Int> = Tensor::from_data(
-            burn::tensor::TensorData::new(vec![token as i32], [1, 1]),
-            &device,
-        );
-        logits = model
-            .read(step, &mut cache)
+        logits = reader
+            .advance(&[token], max_new - out.len())
             .map_err(|error| error.to_string())?;
     }
     Ok(AsyncGenerationOutcome {
@@ -294,7 +287,7 @@ pub(crate) fn generate_ids_uncached(
     let mut out = Vec::new();
     for _ in 0..max_new {
         let all: Vec<i32> = ids.iter().map(|&t| t as i32).collect();
-        let input: Tensor<2, Int> =
+        let input: Tensor<2, burn::tensor::Int> =
             Tensor::from_data(burn::tensor::TensorData::new(all, [1, ids.len()]), &device);
         let logits = model.logits(input, 0);
         let token = argmax_last(&logits);

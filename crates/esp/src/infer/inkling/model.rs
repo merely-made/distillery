@@ -11,23 +11,30 @@
 //! loop was entered with and reads the pass before it through messages. Each
 //! application of a layer keeps its own keys, values and convolution tails, so
 //! a state holds `layers + (passes - 1) * loop layers` slots.
+//!
+//! Whatever keeps only the newest positions (a sliding layer's keys and
+//! values, the convolution tails, the head's windowed context) keeps `spare`
+//! more of them, so a rewind can drop that many exactly (`rewind`).
 
-use std::collections::BTreeMap;
+mod rewind;
+mod route;
 
 use burn::tensor::activation::{sigmoid, softmax};
 use burn::tensor::{Device, IndexingUpdateOp, Int, Tensor, TensorData};
 
 use super::draft::{Draft, DraftState, Drafter};
+use super::draft_markov::argmax;
 use super::experts::Experts;
 use super::held::Weight;
 use super::image::Image;
 use super::probe::{self, Cat};
 use super::reach::Reach;
 use super::ops::{self, l2_clip, mix, norm, pick, rms, softcap};
-use super::weights::{Attention, InputNorms, KeyValueConv, Layer, MessageGate, Weights};
+use super::weights::{Attention, InputNorms, KeyValueConv, Layer, Weights};
 use super::vision_hold::Vision;
 use super::{Checkpoint, InklingConfig, InklingSettings};
 use crate::infer::InferError;
+use route::admit;
 use crate::infer::decoder::body::{Body, ImageSlot};
 
 pub struct InklingModel {
@@ -38,15 +45,18 @@ pub struct InklingModel {
     vision: Vision,
     drafter: Option<Drafter>,
     eos: [u32; 1],
+    /// Newest positions a rewind can drop exactly.
+    spare: usize,
 }
 
 /// What one application of a layer keeps between reads.
 #[derive(Clone, Default)]
 struct Slot {
-    /// `[kv heads, positions, width]`; a sliding layer keeps `window - 1`.
+    /// `[kv heads, positions, width]`; a sliding layer keeps `window - 1 + spare`.
     keys: Option<Tensor<3>>,
     values: Option<Tensor<3>>,
-    /// Key, value, post-attention and post-MLP convolution inputs.
+    /// Key, value, post-attention and post-MLP convolution inputs, the newest
+    /// `taps - 1 + spare`.
     tails: [Option<Tensor<2>>; 4],
 }
 
@@ -66,6 +76,7 @@ struct Step {
     log_scale: Tensor<3>,
     /// For full and for sliding layers.
     reach: [Option<Reach>; 2],
+    spare: usize,
 }
 
 /// Vocabulary columns widened to f32 at once in [`InklingModel::scores`].
@@ -79,8 +90,9 @@ impl InklingModel {
     /// Read every weight but the experts into memory on `device`.
     pub fn load(mut checkpoint: Checkpoint, settings: &InklingSettings, device: &Device) -> Result<Self, InferError> {
         let config = checkpoint.config().clone();
+        let spare = settings.rewind_depth.unwrap_or_else(|| config.mtp_config.as_ref().map_or(0, |head| head.block_size));
         let weights = Weights::read(&mut checkpoint, device, settings.ordinary)?;
-        let drafter = Drafter::open(&mut checkpoint, settings, device)?;
+        let drafter = Drafter::open(&mut checkpoint, settings, spare, device)?;
         let experts = Experts::new(
             checkpoint,
             settings.expert_cache_bytes,
@@ -90,7 +102,7 @@ impl InklingModel {
         );
         let vision = Vision::new(settings, &config, device);
         vision.open(&experts)?;
-        Ok(Self { eos: [config.eos_token_id], experts, vision, drafter, config, device: device.clone(), weights })
+        Ok(Self { eos: [config.eos_token_id], experts, vision, drafter, config, device: device.clone(), weights, spare })
     }
 
     pub fn config(&self) -> &InklingConfig {
@@ -228,6 +240,7 @@ impl InklingModel {
             tokens,
             log_scale: Tensor::from_data(TensorData::new(log_scale, [tokens, 1, 1]), &self.device),
             reach: [None, None],
+            spare: self.spare,
         };
         let (start, end) = (text.loop_config.core_start, text.loop_config.core_end);
         let first = state.position;
@@ -306,6 +319,27 @@ impl InklingModel {
     /// When drafting is off, nothing has been read, `anchor` is outside the
     /// vocabulary, or the block would pass the head's positions.
     pub fn draft(&self, state: &InklingState, anchor: u32) -> Result<Draft, InferError> {
+        self.draft_by(state, anchor, &mut argmax)
+    }
+
+    /// [`draft`](Self::draft), with `choose` picking each position's token from
+    /// its final scores (Markov bias and soft-cap applied, unpadded
+    /// vocabulary); the chain reads the chosen token as the previous one.
+    /// With an argmax `choose` the tokens are `draft`'s.
+    ///
+    /// # Errors
+    /// As [`draft`](Self::draft), and when `choose` returns an id outside the
+    /// vocabulary.
+    pub fn draft_with(
+        &self,
+        state: &InklingState,
+        anchor: u32,
+        choose: &mut dyn FnMut(&[f32]) -> u32,
+    ) -> Result<Vec<u32>, InferError> {
+        self.draft_by(state, anchor, choose).map(|draft| draft.tokens)
+    }
+
+    fn draft_by(&self, state: &InklingState, anchor: u32, choose: &mut dyn FnMut(&[f32]) -> u32) -> Result<Draft, InferError> {
         let (Some(drafter), Some(draft)) = (&self.drafter, &state.draft) else {
             return Err(InferError::Unsupported {
                 feature: "inkling drafting".into(),
@@ -316,7 +350,7 @@ impl InklingModel {
             return Err(InferError::InvalidRequest(format!("inkling: token {anchor} is outside the vocabulary")));
         }
         let ids = Tensor::<1, Int>::from_data(TensorData::new(vec![i64::from(anchor)], [1]), &self.device);
-        drafter.draft(draft, state.position, anchor, self.embed_row(ids), |rows| self.logits(rows))
+        drafter.draft(draft, state.position, anchor, self.embed_row(ids), |rows| self.logits(rows), choose)
     }
 
     /// Scores over the vocabulary for final hidden states, `[tokens, vocab]`.
@@ -384,7 +418,7 @@ impl InklingModel {
             let _span = probe::span(Cat::Attention);
             self.attention(&w.attention, inputs, slot, step)
         };
-        let attended = ops::conv(attended, &w.attention_conv, &mut slot.tails[2]);
+        let attended = ops::conv(attended, &w.attention_conv, &mut slot.tails[2], step.spare);
         // A layer that opens a block drops its input from the stream and
         // leaves it among the saved inputs instead.
         let (stream, states) = if w.boundary {
@@ -397,7 +431,7 @@ impl InklingModel {
         };
         let input = admit(3, pick(&mix(&states, &w.mlp_query), 0));
         let routed = self.experts_of(index, norm(input, &w.mlp_norm, epsilon))?;
-        Ok(stream + ops::conv(routed, &w.mlp_conv, &mut slot.tails[3]))
+        Ok(stream + ops::conv(routed, &w.mlp_conv, &mut slot.tails[3], step.spare))
     }
 
     fn attention(&self, a: &Attention, inputs: [Tensor<2>; 3], slot: &mut Slot, step: &mut Step) -> Tensor<2> {
@@ -409,14 +443,15 @@ impl InklingModel {
 
         let query = query_input.clone().matmul(a.query.get()).reshape([tokens, heads, width]);
         let query = positioned(l2_clip(query * a.query_scale.clone(), text.qk_l2_clip_threshold)).swap_dims(0, 1);
+        let spare = step.spare;
         let project = |input: Tensor<2>, weight: &Weight, conv: &KeyValueConv, tail: &mut Option<Tensor<2>>| {
             let projected = input.clone().matmul(weight.get());
             let projected = match conv {
-                KeyValueConv::Fixed(taps) => ops::conv(projected, taps, tail),
+                KeyValueConv::Fixed(taps) => ops::conv(projected, taps, tail, spare),
                 KeyValueConv::Varying { fixed, project } => {
                     let [taps, _] = fixed.dims();
                     let varying = input.matmul(project.get()).reshape([tokens, kv_heads, taps]);
-                    ops::varying_conv(projected, fixed, varying, tail)
+                    ops::varying_conv(projected, fixed, varying, tail, spare)
                 }
             };
             projected.reshape([tokens, kv_heads, width])
@@ -430,10 +465,14 @@ impl InklingModel {
             Some(past) => Tensor::cat(vec![past, new], 1),
             None => new,
         };
-        let (keys, values) = (after(slot.keys.take(), key), after(slot.values.take(), value));
-        let [_, seen, _] = keys.dims();
-
+        let (held_keys, held_values) = (after(slot.keys.take(), key), after(slot.values.take(), value));
+        let [_, held, _] = held_keys.dims();
         let window = a.sliding.then_some(text.sliding_window_size);
+        // The spare rows behind the window are kept for a rewind, not read.
+        let seen = window.map_or(held, |window| held.min(window - 1 + tokens));
+        let newest = |x: &Tensor<3>, count: usize| x.clone().slice([0..kv_heads, held - count..held, 0..width]);
+        let (keys, values) = (newest(&held_keys, seen), newest(&held_values, seen));
+
         let position = step.position;
         let reach = step.reach[usize::from(a.sliding)].get_or_insert_with(|| {
             let _span = probe::span(Cat::Masks);
@@ -471,62 +510,12 @@ impl InklingModel {
             .reshape([tokens, heads * width]);
         let out = (mixed * sigmoid(query_input.matmul(a.gate.get()))).matmul(a.output.get());
 
-        let keep = window.map_or(seen, |window| seen.min(window - 1));
+        let keep = window.map_or(held, |window| held.min(window - 1 + spare));
         if keep > 0 {
-            let kept = |x: Tensor<3>| x.slice([0..kv_heads, seen - keep..seen, 0..width]);
-            (slot.keys, slot.values) = (Some(kept(keys)), Some(kept(values)));
+            (slot.keys, slot.values) = (Some(newest(&held_keys, keep)), Some(newest(&held_values, keep)));
         }
         out
     }
-
-    /// The routed experts' answer for each token of `x`.
-    fn experts_of(&self, layer: usize, x: Tensor<2>) -> Result<Tensor<2>, InferError> {
-        let text = &self.config.text_config;
-        let w = &self.weights.layers[layer];
-        let [tokens, hidden] = x.dims();
-        let (experts, chosen, intermediate) = (text.n_routed_experts, text.num_experts_per_tok, text.intermediate_size);
-        let router = probe::span(Cat::Router);
-        let scores = sigmoid(x.clone().matmul(w.router.get())).into_data().try_to_vec::<f32>().map_err(backend)?;
-        drop(router);
-        let topk = probe::span(Cat::TopK);
-        // Per expert: the tokens routed to it and each one's weight.
-        let mut routed: BTreeMap<usize, (Vec<i64>, Vec<f32>)> = BTreeMap::new();
-        for token in 0..tokens {
-            let row = &scores[token * experts..(token + 1) * experts];
-            let mut order: Vec<usize> = (0..experts).collect();
-            order.sort_by(|&a, &b| (row[b] + w.router_bias[b]).total_cmp(&(row[a] + w.router_bias[a])));
-            let total: f32 = order[..chosen].iter().map(|&expert| row[expert]).sum();
-            for &expert in &order[..chosen] {
-                let entry = routed.entry(expert).or_default();
-                entry.0.push(token as i64);
-                entry.1.push(row[expert] / (total + 1e-20) * text.route_scale as f32);
-            }
-        }
-        drop(topk);
-        let _span = probe::span(Cat::ExpertMul);
-        let mut out = Tensor::<2>::zeros([tokens, hidden], &self.device);
-        for (expert, (tokens_of, weights)) in routed {
-            let held = self.experts.get(layer, expert)?;
-            let count = tokens_of.len();
-            let rows = Tensor::<1, Int>::from_data(TensorData::new(tokens_of, [count]), &self.device);
-            let both = x.clone().select(0, rows.clone()).matmul(held.gate_up.clone());
-            let gate = both.clone().slice([0..count, 0..intermediate]);
-            let up = both.slice([0..count, intermediate..2 * intermediate]);
-            let inner = softcap(gate.clone(), text.mlp_gate_softcap) * sigmoid(gate) * softcap(up, text.mlp_up_softcap);
-            let weights = Tensor::<2>::from_data(TensorData::new(weights, [count, 1]), &self.device);
-            out = out.select_assign(0, rows, inner.matmul(held.down.clone()) * weights, IndexingUpdateOp::Add);
-        }
-        Ok(out)
-    }
-}
-
-/// `(1 - forget) * x + gain * message`, both gates read from the pair.
-fn admit(gate: &MessageGate, x: Tensor<2>, message: Tensor<2>, epsilon: f64) -> Tensor<2> {
-    let pair = Tensor::cat(vec![rms(x.clone(), epsilon), rms(message.clone(), epsilon)], 1);
-    let inner = pair.matmul(gate.down.get());
-    let forget = inner.clone().matmul(gate.forget.get()).tanh();
-    let gain = inner.matmul(gate.gain.get()).tanh();
-    (forget.neg().add_scalar(1.0)) * x + gain * message
 }
 
 impl Body for InklingModel {
@@ -555,6 +544,10 @@ impl Body for InklingModel {
     }
     fn position(&self, state: &InklingState) -> usize {
         state.position
+    }
+    /// Exact within the newest `spare` positions; further back starts over.
+    fn rewind(&self, state: &mut InklingState, position: usize) -> usize {
+        self.rewind_state(state, position)
     }
     fn embed(&self, ids: Tensor<2, Int>) -> Tensor<3> {
         let [rows, tokens] = ids.dims();
