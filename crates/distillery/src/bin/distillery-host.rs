@@ -21,7 +21,7 @@
 //!
 //! On start the host prints one `listening` line with its key and a ticket.
 //! A peer listing this host needs the key and one of the addresses in the
-//! ticket; the port is chosen by the system each run.
+//! ticket; the port is chosen by the system each run unless `port` is set.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

@@ -46,6 +46,7 @@ fn fixture() -> Fixture {
         pollster::block_on(import_pieces(&mut store, directory.path(), &config, &mut |piece, _| seen.push(piece)))
             .unwrap();
     assert_eq!(seen.len(), pieces.all().len());
+    assert_eq!(pollster::block_on(stored_pieces(&mut store)).unwrap().1, pieces);
     let file = Checkpoint::open(directory.path(), &config).unwrap();
     Fixture { _directory: directory, file, store: Arc::new(Mutex::new(store)), pieces }
 }

@@ -23,7 +23,7 @@ pub use chain::{StageChain, StagePeer, StageShape, StageTraffic};
 #[cfg(feature = "inference-inkling")]
 mod inkling;
 #[cfg(feature = "inference-inkling")]
-pub use inkling::{InklingChain, inkling_directory_stage_factory};
+pub use inkling::{InklingChain, inkling_directory_stage_factory, inkling_library_stage_factory};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};

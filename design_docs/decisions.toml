@@ -569,6 +569,10 @@ source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 title = "P6 is cut back to the two-device run (Mark, 2026-12-04)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 
+[decisions."inkling-body D72"]
+title = "The bind port and the piece record come back (Mark, 2026-12-04)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"

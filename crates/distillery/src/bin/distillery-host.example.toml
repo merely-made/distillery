@@ -11,6 +11,11 @@ mesh_id = "0000000000000000000000000000000000000000000000000000000000000000"
 # "wildcard" binds every interface (a real run); "loopback" stays on this machine.
 bind = "wildcard"
 
+# The UDP port to listen on. Fix it so the address other hosts list for this
+# one survives a restart. Absent or 0: the system chooses a port each run.
+# A port already in use stops the host with an error naming it.
+# port = 41234
+
 [identity]
 # required. The Personae profile name this installation speaks as.
 profile = "inkling-host"
@@ -24,7 +29,7 @@ path = "identity.seed"
 # Look for peers on the local network.
 mdns = true
 # Known peers: the key their --check prints, and an address from their
-# "listening" line. The port changes on every restart of that host.
+# "listening" line. The port changes on every restart unless that host sets `port`.
 peers = [
   # { key = "64 hex characters", addr = "192.168.1.20:41234" },
 ]

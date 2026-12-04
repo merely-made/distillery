@@ -40,6 +40,10 @@ pub struct HostSettings {
     /// `"wildcard"` (every interface) or `"loopback"` (this machine only).
     #[serde(default = "default_bind")]
     pub bind: String,
+    /// The UDP port to listen on, so a peer's listed address survives a
+    /// restart. Absent or 0 lets the system choose one each run.
+    #[serde(default)]
+    pub port: Option<u16>,
     pub identity: IdentitySettings,
     #[serde(default)]
     pub discovery: DiscoverySettings,
@@ -295,6 +299,11 @@ impl HostSettings {
     pub fn loopback(&self) -> bool {
         self.bind == "loopback"
     }
+
+    /// The fixed listen port, if one is set (0 means system-chosen).
+    pub fn listen_port(&self) -> Option<u16> {
+        self.port.filter(|p| *p != 0)
+    }
 }
 
 /// 64 hex characters to 32 bytes.
@@ -341,6 +350,17 @@ path = "seed.hex"
         assert!(s.discovery.mdns && s.discovery.peers.is_empty());
         assert_eq!(s.courier.delivery(), DeliverySettings::default());
         assert!(!s.loopback());
+        assert_eq!(s.listen_port(), None);
+    }
+
+    #[test]
+    fn a_listen_port_is_optional_and_zero_means_system_chosen() {
+        assert_eq!(parse(&format!("port = 41234
+{MIN}")).unwrap().listen_port(), Some(41234));
+        assert_eq!(parse(&format!("port = 0
+{MIN}")).unwrap().listen_port(), None);
+        assert!(parse(&format!("port = 70000
+{MIN}")).is_err());
     }
 
     #[test]

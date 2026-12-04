@@ -331,6 +331,7 @@ impl InstalledAuthority {
             store,
             settings,
             DiscoveryPlan::off(),
+            None,
             |space, _transport| host_config(space),
         )
         .await
@@ -338,7 +339,8 @@ impl InstalledAuthority {
 
     /// [`bind_resident`](Self::bind_resident) with peer finding (D62): mDNS
     /// when the plan says so, and each listed peer introduced to the
-    /// transport before the mesh joins. `host_config` also receives the bound
+    /// transport before the mesh joins. `port` fixes the listen port (`None`
+    /// or 0: system-chosen); a port in use fails the bind. `host_config` also receives the bound
     /// transport, which a courier needs to fetch over.
     pub async fn bind_resident_discovering<B, F>(
         self,
@@ -346,6 +348,7 @@ impl InstalledAuthority {
         store: MeshStore<B>,
         settings: ResidentSettings,
         discovery: DiscoveryPlan,
+        port: Option<u16>,
         host_config: F,
     ) -> Result<ResidentAuthority<B>, InstalledError>
     where
@@ -358,7 +361,9 @@ impl InstalledAuthority {
         let blobs = storage.blobs();
         let carrier = IrohTransport::builder_for(&self.transport_identity()?)
             .blobs(&blobs)
-            .bind_ips(settings.bind)            .bind()
+            .bind_ips(settings.bind)
+            .bind_port(port)
+            .bind()
             .await?;
         let mut overlay = IrohOverlay::builder().gossip();
         if discovery.mdns {

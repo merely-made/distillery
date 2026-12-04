@@ -559,6 +559,19 @@ back built (F25).
 
   Links: contradicts D65; contradicts D66; contradicts D67; contradicts D68; summary P6 is cut back to what the two-device run needs; the custodian source, murm bind port, named-pieces row format and directory store are withdrawn.
 
+- **D72. The bind port and the piece record come back (Mark,
+  2026-12-04):** "Those are just defects. Those are defects. Yeah, I'm
+  about that", on a listed peer address going stale at restart and the
+  piece list sitting in a loose JSON file beside the library; and on the
+  split across his own machines being the point of the stack, "I agree
+  on number 2. That's true." murm's transport takes a fixed port (murm
+  `0d9dd7d`) and the host's settings file a port key (D66 stands again).
+  The piece list is stored in the library, the smallest change that
+  removes the loose file, in place of D67's general format. The
+  custodian source (D65) and the directory store (D68) stay withdrawn.
+
+  Links: refines D71; summary the murm bind port and a library record of the piece list are restored as defect fixes; the custodian source and directory store stay withdrawn.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -644,7 +657,7 @@ The 23-layer vision encoder and projector, and an image input path in esp.
 The model run through Distillery's mesh host across two devices.
 - Done when: a two-device run produces the same tokens as the single-device
   run, receipted.
-- Needs: P3, P5's rewind and drafting (F29), D52 to D62, D69 to D71.
+- Needs: P3, P5's rewind and drafting (F29), D52 to D62, D69 to D72.
 
 ## Findings
 
@@ -1648,6 +1661,32 @@ The model run through Distillery's mesh host across two devices.
     host restarts (D66 withdrawn).
   - **Not built:** the stage service loading from library pieces, the
     host binary mounting a stage service, and the two-machine run.
+- **F35 (2026-12-04).** P6 after D72, still on one machine.
+  - **The piece list is a record in the library** (`inkling/library.rs`,
+    `stored_pieces`), carrying the model's config so a device needs only
+    the library; `pieces.json` is gone. A library holds one Inkling piece
+    list. The published 30 GB library predates this and has no record;
+    re-importing writes one.
+  - **A stage loads from a library** (`inkling_library_stage_factory`):
+    it refuses a row that is not the library's piece list and any piece
+    it needs that is absent. With each stage given a library holding only
+    its own pieces, layers 0..6 and 6..24 over two endpoints commit the
+    unstaged run's tokens, greedy and seeded.
+  - **A failed staged rewind is recorded** in the chain's own record
+    (`StageTraffic::restarts`), not the checkpoint's placements, which
+    the chain cannot reach: they are built inside esp's provider. Its
+    `at_token` counts the prompt.
+  - **A fixed port** (`port` beside `bind` in the host's settings, murm
+    `0d9dd7d`): a host restarted on it keeps its address and a peer
+    listing that address fetches from it again.
+  - The port lane's own repeats of the stage tests on the new transport
+    passed 6 of 10 on wall-clock timeouts while other builds loaded the
+    machine; later runs here passed 4, 5 and 3 in a row. Blob delivery
+    took 200 to 284 attempts there against 53 on the old transport;
+    whether the transport or the load explains it is not established.
+  - **Still not built:** a coordinator that makes a staged Inkling model
+    and its tokenizer into a provider, the host binary mounting a stage
+    service, and the two-machine run.
 
 ## Progress
 
@@ -1684,3 +1723,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-04:** the courier and host read (F31); D60 to D62 recorded.
 - **2026-12-04:** P5 done: the published head matches the transcription, drafting and rejection sampling run in every loop with equal tokens, and the laptop measurement shows no reliable gain (F33); D63, D64 recorded. P6 assessed (F30 to F32) and ruled (D52 to D62).
 - **2026-12-04:** P6 on one machine: stage protocol v2, Inkling stages, piece import, courier fixes and the host binary (F34); D65 to D70 recorded, then D71 cut P6 back to the two-device run.
+- **2026-12-04:** D72 restores the bind port and the piece record; stages load from library pieces, restarts are recorded, the host takes a fixed port (F35).

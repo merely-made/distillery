@@ -6,8 +6,9 @@
 
 //! The Inkling checkpoint as layer-library pieces (inkling-body D60): the
 //! import, which streams each piece from the checkpoint file into one buffer
-//! and saves it; a presence check that reads no piece; a checkpoint that
-//! reads from the pieces; and a byte-for-byte comparison of the two.
+//! and saves it, then saves the piece list in the library (D72); a presence
+//! check that reads no piece; a checkpoint that reads from the pieces; and a
+//! byte-for-byte comparison of the two.
 //!
 //! The store reads and writes a blob whole, and saving copies it once more,
 //! so the largest piece (the embedding or the head) is held twice while it
@@ -17,6 +18,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use eidetic::typed::TypedPayload;
+use eidetic::{ManifestId, SchemaRef};
 use safetensors::tensor::{Dtype, TensorInfo};
 use serde::{Deserialize, Serialize};
 
@@ -28,10 +31,15 @@ use super::{Checkpoint, InklingConfig, bad_weights, draft_file};
 use crate::infer::InferError;
 use crate::infer::layer_library::LayerArtifact;
 
-/// Every piece of one imported checkpoint.
+const SCHEMA: &[u8] = br#"{"format":"mere-native","schema_id":"esp.inkling-pieces/v1","body":{"version":1,"description":"The config and every piece of one imported Inkling checkpoint.","additional_properties":false}}"#;
+
+/// Every piece of one imported checkpoint, and its config. The import saves
+/// it in the library beside the pieces.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InklingPieces {
+    /// The checkpoint's config, as [`InklingConfig`] reads it.
+    pub config: serde_json::Value,
     pub embedding: LayerArtifact,
     pub head: LayerArtifact,
     pub loop_queries: LayerArtifact,
@@ -44,7 +52,19 @@ pub struct InklingPieces {
     pub expert_types: Vec<Dtype>,
 }
 
+impl TypedPayload for InklingPieces {
+    fn schema_ref() -> SchemaRef {
+        SchemaRef::from_id(ManifestId::of_blob(SCHEMA))
+    }
+}
+
 impl InklingPieces {
+    /// # Errors
+    /// When the stored config is not one [`InklingConfig`] accepts.
+    pub fn parse_config(&self) -> Result<InklingConfig, InferError> {
+        InklingConfig::from_json_bytes(&serde_json::to_vec(&self.config).map_err(bad_weights)?)
+    }
+
     pub fn get(&self, piece: Piece) -> Option<&LayerArtifact> {
         match piece {
             Piece::Embedding => Some(&self.embedding),
@@ -93,7 +113,8 @@ pub fn piece_sizes(checkpoint: &mut Checkpoint) -> Result<BTreeMap<Piece, u64>, 
 }
 
 /// Import the checkpoint in `directory` into `store` as pieces, one piece in
-/// memory at a time. `progress` hears of each piece once saved.
+/// memory at a time, then save the piece list (see [`stored_pieces`]).
+/// `progress` hears of each piece once saved.
 pub async fn import_pieces(
     store: &mut dyn eidetic::Store,
     directory: &Path,
@@ -130,6 +151,7 @@ pub async fn import_pieces(
         .map(|layer| (0..text.n_routed_experts).map(|expert| take(Piece::Expert(layer, expert))).collect())
         .collect::<Result<_, _>>()?;
     let pieces = InklingPieces {
+        config: serde_json::to_value(config).map_err(bad_weights)?,
         embedding: take(Piece::Embedding)?,
         head: take(Piece::Head)?,
         loop_queries: take(Piece::Loop)?,
@@ -141,7 +163,35 @@ pub async fn import_pieces(
             .map(|layer| checkpoint.table()[&format!("{TEXT}layers.{layer}.mlp.experts.w13_weight")].dtype)
             .collect(),
     };
+    eidetic::typed::save_typed(
+        store,
+        &pieces,
+        vec![],
+        eidetic::PrivacyClass::LocalOnly,
+        eidetic::ProvenanceRecord::self_imported("local"),
+        eidetic::TrustEnvelope::self_asserted(),
+        eidetic::Timestamp::ZERO,
+    )
+    .await
+    .map_err(bad_weights)?;
     Ok(pieces)
+}
+
+/// The piece list [`import_pieces`] saved in `store`, and its id. A library
+/// holds one Inkling checkpoint.
+///
+/// # Errors
+/// When the store cannot be read, or holds no piece list or several.
+pub async fn stored_pieces(store: &mut dyn eidetic::Store) -> Result<(ManifestId, InklingPieces), InferError> {
+    let found = eidetic::manifest::list_manifests(store, Some(InklingPieces::schema_ref())).await.map_err(bad_weights)?;
+    let [manifest] = found.as_slice() else {
+        return Err(bad_weights(format!("the library holds {} Inkling piece lists, not one", found.len())));
+    };
+    let pieces = eidetic::typed::load_typed(store, &mut eidetic::NoFetcher, manifest.id)
+        .await
+        .map_err(bad_weights)?
+        .ok_or_else(|| bad_weights("the piece list's bytes are missing"))?;
+    Ok((manifest.id, pieces))
 }
 
 /// One piece's bytes: its header, then each tensor read from the file

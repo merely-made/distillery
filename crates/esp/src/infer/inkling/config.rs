@@ -7,13 +7,13 @@
 //! The nested `config.json`. A field this crate does not know is refused by
 //! name, as is a value that selects a computation it does not implement.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::bad_config;
 use super::draft_config::DraftConfig;
 use crate::infer::InferError;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InklingConfig {
     pub model_type: String,
@@ -35,7 +35,7 @@ pub struct InklingConfig {
     pub quantization_config: Option<serde_json::Value>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextConfig {
     pub model_type: String,
@@ -78,7 +78,7 @@ pub struct TextConfig {
     pub loop_config: LoopConfig,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoopConfig {
     pub core_start: usize,
@@ -88,7 +88,7 @@ pub struct LoopConfig {
     pub is_varloop: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct VisionConfig {
     pub model_type: String,
@@ -116,7 +116,7 @@ pub struct VisionConfig {
     pub layer_scale_init_value: f64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RopeParameters {
     #[serde(default = "default_rope_theta")]

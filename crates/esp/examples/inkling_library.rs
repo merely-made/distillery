@@ -7,15 +7,16 @@
 //! The Inkling checkpoint as layer-library pieces (inkling-body D60).
 //!
 //! `plan MODEL_DIR`: each D52 stage's pieces and bytes, from the headers.
-//! `import MODEL_DIR LIBRARY_REDB INDEX_JSON`: save every piece, one at a
-//! time, and write the row's pieces as JSON.
-//! `verify MODEL_DIR LIBRARY_REDB INDEX_JSON`: compare every stored byte.
+//! `import MODEL_DIR LIBRARY_REDB`: save every piece, one at a time, then
+//! the piece list.
+//! `verify MODEL_DIR LIBRARY_REDB`: compare every stored byte, reading the
+//! piece list from the library.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use esp::infer::inkling::library::{InklingPieces, compare_checkpoints, import_pieces, library_checkpoint, piece_sizes};
+use esp::infer::inkling::library::{compare_checkpoints, import_pieces, library_checkpoint, piece_sizes, stored_pieces};
 use esp::infer::inkling::{Checkpoint, InklingConfig, Piece, PieceFetch, stage_pieces};
 
 type Failure = Box<dyn std::error::Error>;
@@ -53,28 +54,29 @@ fn plan(directory: PathBuf) -> Result<(), Failure> {
     Ok(())
 }
 
-fn import(directory: PathBuf, library: PathBuf, index: PathBuf) -> Result<(), Failure> {
+fn import(directory: PathBuf, library: PathBuf) -> Result<(), Failure> {
     let config = config(&directory)?;
     let mut store = muniment::RedbBackend::open(&library)?;
     let started = Instant::now();
     let (mut count, mut bytes) = (0usize, 0u64);
-    let pieces = pollster::block_on(import_pieces(&mut store, &directory, &config, &mut |piece, artifact| {
+    pollster::block_on(import_pieces(&mut store, &directory, &config, &mut |piece, artifact| {
         count += 1;
         bytes += artifact.byte_size;
         if !matches!(piece, Piece::Expert(_, e) if e > 0) {
             println!("{piece:?} {} bytes; {count} pieces, {bytes} bytes, {:.0} s", artifact.byte_size, started.elapsed().as_secs_f64());
         }
     }))?;
-    std::fs::write(&index, serde_json::to_vec_pretty(&pieces)?)?;
+    let (row, _) = pollster::block_on(stored_pieces(&mut store))?;
     let on_disk = std::fs::metadata(&library)?.len();
-    println!("imported {count} pieces, {bytes} bytes in {:.0} s; library file {on_disk} bytes", started.elapsed().as_secs_f64());
+    println!("imported {count} pieces, {bytes} bytes in {:.0} s; piece list {row}; library file {on_disk} bytes", started.elapsed().as_secs_f64());
     Ok(())
 }
 
-fn verify(directory: PathBuf, library: PathBuf, index: PathBuf) -> Result<(), Failure> {
+fn verify(directory: PathBuf, library: PathBuf) -> Result<(), Failure> {
     let config = config(&directory)?;
-    let pieces: InklingPieces = serde_json::from_slice(&std::fs::read(&index)?)?;
-    let store = Arc::new(Mutex::new(muniment::RedbBackend::open(&library)?));
+    let mut store = muniment::RedbBackend::open(&library)?;
+    let (_, pieces) = pollster::block_on(stored_pieces(&mut store))?;
+    let store = Arc::new(Mutex::new(store));
     let fetch: PieceFetch =
         Box::new(move |artifact| pollster::block_on(artifact.read(&mut *store.lock().unwrap(), usize::MAX)));
     let started = Instant::now();
@@ -86,11 +88,11 @@ fn verify(directory: PathBuf, library: PathBuf, index: PathBuf) -> Result<(), Fa
 
 fn main() -> Result<(), Failure> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    let usage = "usage: inkling_library plan MODEL_DIR | import|verify MODEL_DIR LIBRARY_REDB INDEX_JSON";
+    let usage = "usage: inkling_library plan MODEL_DIR | import|verify MODEL_DIR LIBRARY_REDB";
     match (args.first().and_then(|a| a.to_str()), &args[..]) {
         (Some("plan"), [_, directory]) => plan(directory.clone()),
-        (Some("import"), [_, directory, library, index]) => import(directory.clone(), library.clone(), index.clone()),
-        (Some("verify"), [_, directory, library, index]) => verify(directory.clone(), library.clone(), index.clone()),
+        (Some("import"), [_, directory, library]) => import(directory.clone(), library.clone()),
+        (Some("verify"), [_, directory, library]) => verify(directory.clone(), library.clone()),
         _ => Err(usage.into()),
     }
 }

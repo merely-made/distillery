@@ -65,6 +65,16 @@ pub struct StageTraffic {
     pub payload_bytes_received: u64,
     /// Wall time in complete chain passes; includes their device readback.
     pub elapsed_seconds: f64,
+    /// Each time a stage could not rewind and the run restarted from the
+    /// first token (inkling-body D70). `at_token` is the position, prompt
+    /// included, the rewind was cutting back to.
+    pub restarts: Vec<esp::infer::provider::ExecutionPlacement>,
+}
+
+/// A stage's transport author and layers, as placements name it.
+pub(super) fn peer_label(peer: &StagePeer) -> String {
+    let id: String = peer.peer.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    format!("{id} layers {}..{}", peer.request.range.first, peer.request.range.end)
 }
 
 /// Dimensions bound to the selected model. The final worker returns exactly
@@ -179,18 +189,7 @@ impl StageChain {
         let workers = self
             .peers
             .iter()
-            .map(|peer| {
-                let id: String = peer
-                    .peer
-                    .to_bytes()
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect();
-                format!(
-                    "{id} layers {}..{}",
-                    peer.request.range.first, peer.request.range.end
-                )
-            })
+            .map(peer_label)
             .collect::<Vec<_>>()
             .join("; ");
         format!("layer stages: {workers}")

@@ -14,7 +14,9 @@ use std::sync::{Arc, Mutex};
 
 use burn::tensor::{Device, Int, Tensor, TensorData};
 use esp::infer::decoder::Body;
-use esp::infer::inkling::library::{InklingPieces, compare_checkpoints, import_pieces, library_checkpoint, piece_sizes};
+use esp::infer::inkling::library::{
+    InklingPieces, compare_checkpoints, import_pieces, library_checkpoint, piece_sizes, stored_pieces,
+};
 use esp::infer::inkling::{
     Checkpoint, DraftPlacement, Image, InklingConfig, InklingModel, InklingSettings, Piece, PieceFetch, PixelFormat,
     VisionLoad, stage_pieces,
@@ -38,7 +40,10 @@ struct Library {
 fn import() -> Library {
     let root = tempfile::tempdir().unwrap();
     let mut store = RedbBackend::open(root.path().join("library.redb")).unwrap();
-    let pieces = pollster::block_on(import_pieces(&mut store, &directory(), &config(), &mut |_, _| ())).unwrap();
+    let imported = pollster::block_on(import_pieces(&mut store, &directory(), &config(), &mut |_, _| ())).unwrap();
+    // Readers take the piece list from the library.
+    let (_, pieces) = pollster::block_on(stored_pieces(&mut store)).unwrap();
+    assert_eq!(pieces, imported);
     Library { _root: root, store: Arc::new(Mutex::new(store)), pieces }
 }
 
@@ -46,7 +51,7 @@ fn from_library(library: &Library) -> Checkpoint {
     let store = library.store.clone();
     let fetch: PieceFetch =
         Box::new(move |artifact| pollster::block_on(artifact.read(&mut *store.lock().unwrap(), usize::MAX)));
-    library_checkpoint(&config(), &library.pieces, fetch).unwrap()
+    library_checkpoint(&library.pieces.parse_config().unwrap(), &library.pieces, fetch).unwrap()
 }
 
 #[test]

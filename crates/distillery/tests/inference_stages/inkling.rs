@@ -7,12 +7,23 @@
 //! The small Inkling model's layers in two stages on two endpoints in this
 //! process, leased through the mesh and chained over protocol v2
 //! (inkling-body D55's one-machine gate). The stages read the fixture
-//! directory: the layer library does not hold Inkling rows yet.
+//! directory, or layer libraries each holding one stage's pieces (D60); a
+//! stage that cannot rewind restarts the run, which the chain records (D70).
+
+use std::sync::atomic::AtomicBool;
 
 use super::*;
+use esp::infer::InferError;
+use esp::infer::decoder::stage::{LayerRange, ServedStage, WireCall};
 use esp::infer::decoder::{Body, DecoderDevice, Sampler, TokenPicker, generate_ids_with};
-use esp::infer::inkling::{Checkpoint, DraftPlacement, InklingConfig, InklingModel, InklingSettings};
-use esp::infer::decoder::stage::LayerRange;
+use esp::infer::inkling::library::{import_pieces, missing_pieces, stored_pieces};
+use esp::infer::inkling::stage::InklingStage;
+use esp::infer::inkling::{Checkpoint, DraftPlacement, InklingConfig, InklingModel, InklingSettings, stage_pieces};
+
+const LOADER: &str = "burn-flex";
+const SESSION: &str = "inkling-tiny";
+/// One stage before the loop, the loop and the rest on the other.
+const RANGES: [LayerRange; 2] = [LayerRange { first: 0, end: 6 }, LayerRange { first: 6, end: 24 }];
 
 fn inkling_fixture() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../esp/tests/fixtures/inkling_tiny")
@@ -32,10 +43,26 @@ fn prompt() -> Vec<u32> {
     serde_json::from_value(reference["prompt"].clone()).unwrap()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() {
-    const LOADER: &str = "burn-flex";
-    const SESSION: &str = "inkling-tiny";
+fn directory_factory() -> Arc<StageFactory> {
+    inkling_directory_stage_factory(
+        inkling_fixture(),
+        inkling_settings(DraftPlacement::Off),
+        DecoderDevice::flex(),
+        LOADER.into(),
+        SESSION.into(),
+        None,
+    )
+}
+
+/// What a run over two stage services left behind.
+struct Outcome {
+    traffic: StageTraffic,
+    refusals: Vec<Option<String>>,
+}
+
+/// Serve `RANGES` from `factories` on two endpoints, then generate greedy and
+/// seeded through them, each run's tokens equal to the whole body's.
+async fn two_endpoints(factories: Vec<Arc<StageFactory>>, row: ManifestId) -> Outcome {
     let identities: Vec<_> = [151, 152, 153].into_iter().map(|s| InMemoryProvider::from_seed([s; 32])).collect();
     let keys: Vec<_> = identities.iter().map(|p| p.derive_keypair(MESH_AUTHOR_SALT).unwrap()).collect();
     let mut transports = Vec::new();
@@ -78,15 +105,7 @@ async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() 
     };
     let clock = Arc::new(ManualClock::at(NOW));
     let mut services = Vec::new();
-    for i in 1..3 {
-        let factory = inkling_directory_stage_factory(
-            inkling_fixture(),
-            inkling_settings(DraftPlacement::Off),
-            DecoderDevice::flex(),
-            LOADER.into(),
-            SESSION.into(),
-            None,
-        );
+    for (i, factory) in (1..3).zip(factories) {
         let service = StageService::mount(
             transports[i].carrier().clone(),
             MESH,
@@ -101,13 +120,10 @@ async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() 
         .unwrap();
         services.push(service);
     }
-    // One stage before the loop, the loop and the rest on the other.
-    let ranges = [LayerRange { first: 0, end: 6 }, LayerRange { first: 6, end: 24 }];
-    let row = ManifestId::of_blob(b"inkling-tiny fixture");
     let poster = synced.remove(0);
     let (mut hosts, mut jobs, mut requests) = (Vec::new(), Vec::new(), Vec::new());
     for (i, sync) in synced.into_iter().enumerate() {
-        let request = StageRequest { row, session: SESSION.into(), loader: LOADER.into(), range: ranges[i] };
+        let request = StageRequest { row, session: SESSION.into(), loader: LOADER.into(), range: RANGES[i] };
         let space = Arc::new(mesh::MemoryBlobSpace::in_memory());
         let input = space.put(&serde_json::to_vec(&request).unwrap()).await.unwrap();
         let spec = mesh::JobSpec::simple(
@@ -217,8 +233,9 @@ async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() 
     .await
     .unwrap();
     eprintln!("inkling stages over two endpoints: tokens {:?}, traffic {:?}", result.0, result.1);
+    let mut refusals = Vec::new();
     for service in &services {
-        assert_eq!(service.last_refusal(), None, "every stage call, rewinds included, was served");
+        refusals.push(service.last_refusal());
         service.shutdown().await.unwrap();
     }
     let _ = stop.send(());
@@ -227,4 +244,96 @@ async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() 
     for transport in &transports {
         transport.close().await.unwrap();
     }
+    Outcome { traffic: result.1, refusals }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() {
+    let row = ManifestId::of_blob(b"inkling-tiny fixture");
+    let outcome = two_endpoints(vec![directory_factory(), directory_factory()], row).await;
+    assert_eq!(outcome.refusals, [None, None], "every stage call, rewinds included, was served");
+    assert!(outcome.traffic.restarts.is_empty());
+}
+
+/// Copy one manifest and its bytes, as a courier delivers them.
+async fn copy(from: &mut dyn eidetic::Store, to: &mut dyn eidetic::Store, id: ManifestId) {
+    let manifest = eidetic::manifest::load_manifest(from, id).await.unwrap().unwrap();
+    eidetic::manifest::save_manifest(to, &manifest).await.unwrap();
+    for source in &manifest.sources {
+        if let eidetic::BlobSource::Local { key } = source {
+            to.put(key, &from.get(key).await.unwrap().unwrap()).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stages_load_from_libraries_holding_only_their_own_pieces() {
+    let mut whole = eidetic::MemoryBackend::default();
+    import_pieces(&mut whole, &inkling_fixture(), &config(), &mut |_, _| ()).await.unwrap();
+    let (row, pieces) = stored_pieces(&mut whole).await.unwrap();
+    let all: Vec<_> = pieces.all().into_iter().map(|(piece, artifact)| (piece, artifact.clone())).collect();
+    let mut factories = Vec::new();
+    for range in RANGES {
+        let needed = stage_pieces(&config(), range.first..range.end, false, false, |piece| pieces.size(piece)).unwrap();
+        let mut part = eidetic::MemoryBackend::default();
+        copy(&mut whole, &mut part, row).await;
+        for (piece, _) in &needed.pieces {
+            copy(&mut whole, &mut part, pieces.get(*piece).unwrap().blob).await;
+        }
+        // Every other piece is absent, so a read of one would fail the stage.
+        let missing = missing_pieces(&mut part, &all).await.unwrap();
+        assert_eq!(missing.len(), all.len() - needed.pieces.len(), "{range:?}");
+        factories.push(inkling_library_stage_factory(
+            Arc::new(tokio::sync::Mutex::new(part)),
+            inkling_settings(DraftPlacement::Off),
+            DecoderDevice::flex(),
+            LOADER.into(),
+            SESSION.into(),
+            None,
+        ));
+    }
+    let outcome = two_endpoints(factories, row).await;
+    assert_eq!(outcome.refusals, [None, None], "both stages loaded and served from their pieces");
+    assert!(outcome.traffic.restarts.is_empty());
+}
+
+/// An Inkling stage whose first rewind fails.
+struct FailFirstRewind {
+    stage: InklingStage,
+    failed: AtomicBool,
+}
+
+impl ServedStage for FailFirstRewind {
+    fn forward_wire(&self, call: WireCall, bytes: &[u8], limit: usize) -> Result<Vec<u8>, InferError> {
+        self.stage.forward_wire(call, bytes, limit)
+    }
+    fn rewind(&self, call: WireCall, to: usize) -> Result<(), InferError> {
+        if !self.failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(InferError::Backend("forced rewind failure".into()));
+        }
+        ServedStage::rewind(&self.stage, call, to)
+    }
+    fn drain(&self) -> Result<(), InferError> {
+        self.stage.drain()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_stage_rewind_restarts_the_run_and_is_recorded() {
+    let failing: Arc<StageFactory> = Arc::new(|request, _control| {
+        let checkpoint = Checkpoint::open(&inkling_fixture(), &config()).map_err(|e| e.to_string())?;
+        let settings = inkling_settings(DraftPlacement::Off);
+        let stage = InklingStage::load(checkpoint, &settings, request.range, &DecoderDevice::flex())
+            .map_err(|e| e.to_string())?;
+        Ok(StageRuntime::cpu(FailFirstRewind { stage, failed: AtomicBool::new(false) }))
+    });
+    let row = ManifestId::of_blob(b"inkling-tiny fixture");
+    // The tokens equal the whole body's (checked inside) despite the restart.
+    let outcome = two_endpoints(vec![directory_factory(), failing], row).await;
+    let restarts = &outcome.traffic.restarts;
+    assert_eq!(restarts.len(), 1, "{restarts:?}");
+    assert!(restarts[0].device.ends_with("layers 6..24"), "{restarts:?}");
+    assert!(restarts[0].reason.contains("restarted from the first token"), "{restarts:?}");
+    assert_eq!(outcome.refusals[0], None);
+    assert!(outcome.refusals[1].as_deref().is_some_and(|r| r.contains("forced rewind failure")), "{:?}", outcome.refusals);
 }

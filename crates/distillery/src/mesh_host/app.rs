@@ -169,6 +169,7 @@ pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBack
             store,
             resident_settings(settings),
             discovery_plan(settings)?,
+            settings.listen_port(),
             move |space: Arc<TransportBlobSpace>, transport| {
                 let mut config = HostConfig::supervised(space.clone());
                 config.courier = Arc::new(
@@ -182,7 +183,13 @@ pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBack
                 config
             },
         )
-        .await?;
+        .await
+        .map_err(|error| match (error, settings.listen_port()) {
+            (InstalledError::Transport(e), Some(port)) => AppError::Other(format!(
+                "cannot listen on port {port}: {e}. Another program, or another host, may be using it; set a different `port` in the settings file"
+            )),
+            (other, _) => other.into(),
+        })?;
     resident
         .authority()
         .host()

@@ -9,13 +9,13 @@
 //! key this crate does not know (vLLM `vllm/models/inkling2/configs.py` at
 //! commit `eca2dfec`, Apache-2.0).
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::config::TextConfig;
 use super::bad_config;
 use crate::infer::InferError;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DraftConfig {
     pub hidden_size: usize,
