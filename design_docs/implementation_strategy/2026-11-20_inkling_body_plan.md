@@ -320,6 +320,49 @@ back built (F25).
 
   Links: summary the drafter has the vision tower's placement setting, Off or Cpu or Body, and is off by default.
 
+- **D42. How the loops reach a drafter (Mark, 2026-12-03):** "One
+  defaulted draft method; rewind does the dropping (Recommended)". `Body`
+  gains `draft`, returning no tokens by default, and the Inkling body gets
+  a real `rewind`. The other options were a separate drafter trait and an
+  Inkling-only loop.
+
+  Links: summary the Body trait gains one defaulted draft method, and rejected tokens are dropped through rewind, which the Inkling body implements.
+
+- **D43. Which loops draft (Mark, 2026-12-03):** "One shared step, used by
+  all of them (Recommended)": the provider's durable loop, the plain loop
+  and the async variants. The other options were the provider and plain
+  loops, and the provider loop alone.
+
+  Links: summary drafting, checking and accepting is one shared step that every generation loop in esp's decoder calls.
+
+- **D44. The acceptance rule on replay (Mark, 2026-12-03):** "Record
+  always; refuse only where tokens could differ (Recommended)", applying
+  D40. The record names off, exact or rejection; off and exact replay
+  each other; rejection replays only as rejection. The other options were
+  refusing any difference, and marking rejection only.
+
+  Links: applies D40; summary a durable record always names the acceptance rule, off and exact match replay each other, and rejection sampling replays only as itself.
+
+- **D45. Rejection sampling and constraints (Mark, 2026-12-03):**
+  "Constrained requests use exact match (Recommended)", and the record
+  says which rule ran. The other options were refusing the combination
+  and constraining the drafter as well.
+
+  Links: summary a constrained request under the rejection setting is checked by exact match, and its record names exact match.
+
+- **D46. Where the acceptance rule is set (Mark, 2026-12-03):** "Provider
+  default, request may override (Recommended)". A request that asks to
+  draft on a body whose drafter is off is refused. The other options were
+  the provider alone and the request alone.
+
+  Links: summary the provider holds the default acceptance rule and a request field may override it for one run.
+
+- **D47. A bad head config (Mark, 2026-12-03):** "Refuse at open, as now
+  (Recommended)", keeping P1's rule that a checkpoint is read or refused
+  whole. The other option was vLLM's, refusing only when drafting is on.
+
+  Links: summary a malformed mtp_config refuses the checkpoint at open whether or not drafting is on.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -399,7 +442,7 @@ The 23-layer vision encoder and projector, and an image input path in esp.
 `mtp.safetensors` loaded and used as the reference uses it.
 - Done when: its outputs match the reference, and what it buys (tokens per
   second, or nothing at inference) is measured and recorded.
-- Needs: P3, D38 to D41.
+- Needs: P3, D38 to D47.
 
 ### P6. Split across devices
 The model run through Distillery's mesh host across two devices.
@@ -1217,3 +1260,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-03:** P4 done: a journaled image run resumes with the caller's images (F26).
 - **2026-12-03:** P5 opened: the prediction head is a speculative-decoding drafter, implemented in vLLM (F27); fork 3 closed (D38), D39 to D41 recorded.
 - **2026-12-03:** the prediction head's forward pass matches a separate PyTorch transcription on the small model (F28); the generation loop that uses it is still to build.
+- **2026-12-03:** D42 to D47 recorded for the drafting loop.

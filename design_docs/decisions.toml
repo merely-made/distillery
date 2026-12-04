@@ -430,6 +430,35 @@ title = "Where the drafter lives (Mark, 2026-12-03)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "the drafter has the vision tower's placement setting, Off or Cpu or Body, and is off by default."
 
+[decisions."inkling-body D42"]
+title = "How the loops reach a drafter (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the Body trait gains one defaulted draft method, and rejected tokens are dropped through rewind, which the Inkling body implements."
+
+[decisions."inkling-body D43"]
+title = "Which loops draft (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "drafting, checking and accepting is one shared step that every generation loop in esp's decoder calls."
+
+[decisions."inkling-body D44"]
+title = "The acceptance rule on replay (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D45"]
+title = "Rejection sampling and constraints (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a constrained request under the rejection setting is checked by exact match, and its record names exact match."
+
+[decisions."inkling-body D46"]
+title = "Where the acceptance rule is set (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the provider holds the default acceptance rule and a request field may override it for one run."
+
+[decisions."inkling-body D47"]
+title = "A bad head config (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "a malformed mtp_config refuses the checkpoint at open whether or not drafting is on."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
