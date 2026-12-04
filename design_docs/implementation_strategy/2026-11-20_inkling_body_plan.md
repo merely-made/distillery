@@ -287,6 +287,39 @@ back built (F25).
 
   Links: summary distillery's inference lane resumes a journaled run that has images when the caller supplies images matching the recorded sizes and hashes.
 
+- **D38. The prediction head's source and check (Mark, 2026-12-03):** "vLLM
+  source, checked by a torch copy (Recommended)", closing fork 3 and
+  refining D5 for the head (F27). One lane writes a plain PyTorch CPU
+  script from vLLM's code, fed the main model's layer states from the
+  transformers reference; a separate lane writes the Rust. The other
+  options were that plus llama.cpp's draft tokens, llama.cpp alone, and
+  leaving the head unbuilt.
+
+  Links: refines D5; summary the prediction head is ported from vLLM's Inkling 2 drafter at commit eca2dfec and checked against a separate plain PyTorch transcription of the same code.
+
+- **D39. The head's weights are downloaded (Mark, 2026-12-03):** "Yes,
+  download it (Recommended)", for `mtp.safetensors` from
+  `thinkingmachines/Inkling-2-Mini` into `models/inkling-2-mini`. The other
+  option was to build from the loader and config alone.
+
+  Links: summary mtp.safetensors is fetched from the hub repository into the ignored models directory.
+
+- **D40. How drafted tokens are accepted (Mark, 2026-12-03):** "A setting,
+  exact match by default (Recommended)". Exact match keeps a drafted token
+  only when it equals the main model's own choice, so output and replay
+  equal a run without drafting; rejection sampling is the other value, and
+  a durable record names the rule. The other options were exact match
+  only, and rejection sampling at positive temperature with no setting.
+
+  Links: summary accepting drafted tokens is a setting with exact match and rejection sampling, exact match by default, named in the durable record.
+
+- **D41. Where the drafter lives (Mark, 2026-12-03):** "Same setting as
+  vision; off by default (Recommended)": Off, CPU, or the body's device,
+  off until P5's measurement shows a gain here. The other options were the
+  same setting defaulting to CPU, and to the body's device.
+
+  Links: summary the drafter has the vision tower's placement setting, Off or Cpu or Body, and is off by default.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -299,11 +332,8 @@ only; the gate-and-up matrix and whole-model speed are measured in P3.
 
 Fork 2 (the transformers licence) is closed by F10.
 
-3. **What P5 is measured against (D3, from F11).** The reference D5 names
-   does not load or use `mtp.safetensors`. The candidates: another
-   runtime the model card lists that does use it, if one does; the
-   config and tensor names alone, with no parity check; or leaving the
-   head unbuilt until a reference exists. Ruled before P5.
+Fork 3 (what P5 is measured against) is closed by D38: vLLM's drafter is
+the port source, checked against a separate PyTorch transcription (F27).
 
 ## Phases
 
@@ -369,7 +399,7 @@ The 23-layer vision encoder and projector, and an image input path in esp.
 `mtp.safetensors` loaded and used as the reference uses it.
 - Done when: its outputs match the reference, and what it buys (tokens per
   second, or nothing at inference) is measured and recorded.
-- Needs: P3.
+- Needs: P3, D38 to D41.
 
 ### P6. Split across devices
 The model run through Distillery's mesh host across two devices.
@@ -1070,6 +1100,55 @@ The model run through Distillery's mesh host across two devices.
     the same.
   - P4 is done: the model-level done-condition (F24) and the image path
     through the provider, decision driver and journal (F25, F26).
+- **F27 (2026-12-03).** What the prediction head is, and where it is
+  implemented. `mtp.safetensors` is a draft model for speculative decoding
+  (DSpark, arXiv 2607.05147): one pass proposes 7 tokens and the main
+  model checks them.
+  - **The file.** 635,801,416 bytes, SHA-256 `7c3b6513...4b10a1d2`, equal
+    to the hub's. 54 tensors, all bf16: three layers (`q_proj` 3072x2304,
+    `k_proj`, `v_proj`, `k_proj_ctx`, `v_proj_ctx` 1024x2304, `o_proj`,
+    `gate_proj` and `up_proj` 9216x2304, `down_proj`, five norms each),
+    `fuse_weight` 4x4, `mask_embed`, `norm`, and the Markov head
+    (`markov_w1` 201024x256, `rnn_proj` 768x5120 with bias, `hidden_out`
+    2304x256 with bias, a norm).
+  - **Where the code is.** `huggingface/transformers` main at `d10b4b48`
+    has none (0 code-search hits for `markov_rank`, `rnn_hidden` and
+    `mtp.safetensors`; `inkling` hits). `vllm-project/vllm` at `eca2dfec`
+    (Apache-2.0) has it: `vllm/models/inkling2/nvidia/dspark.py`,
+    `nvidia/ops/dspark.py`, `speculator.py`, `configs.py`. It runs on CUDA
+    with Triton kernels and FlashInfer norms only. SGLang and llama.cpp
+    (`src/models/dspark.cpp`, MIT) carry it too; neither was read in
+    full. The files read are kept in `Code/testing/distillery/vllm-dspark/`
+    with the commit.
+  - **What it reads from the main model** (`nvidia/loop.py` 353 to 411):
+    the running block state before layer visits 5, 23 and 41, counting the
+    three loop passes (layer 5; layer 11 on pass 1; layer 17 on pass 2),
+    and the final-norm output, four vectors of 2304 for each token the
+    main model has read.
+  - **Context.** Row `i` of `softmax(fuse_weight)` mixes the four, then
+    layer `i`'s `dflare_norm`; `kv_proj_ctx` gives keys and values for
+    every read token, the keys normed per head and rotated by position.
+  - **The block.** The anchor is the newest token, not yet read by the
+    main model: its normalized embedding, then 7 copies of `mask_embed`,
+    at the next 8 positions. Three pre-norm layers; attention sees the
+    context (the last 1024 positions before the block in layers 0 and 2,
+    all of it in layer 1) and the whole block in both directions; the MLP
+    is `silu(gate) * up`. A final norm, then the main model's output
+    embedding gives base logits at the 7 mask positions.
+  - **The Markov head.** A rank-256 state starts at zero. Each position
+    takes `rnn_proj([state, markov_w1[previous token], hidden, f_rnn])`,
+    where `f_rnn` is row 3 of the mix for the last read token; the three
+    chunks give `state = sigmoid(g) * state + (1 - sigmoid(g)) * tanh(c)`
+    and a latent `tanh(o)`. `hidden_out` folded into the output embedding
+    turns the latent into a bias on the logits, which are then soft-capped.
+    The previous token starts as the anchor and is then each drafted
+    token.
+  - **Rounding.** vLLM rounds to bf16 after each operation to match an
+    unpublished implementation. The check here is in float32, as D15's
+    was for the main model, so that rounding is not reproduced.
+  - **Not read:** how vLLM's sampler accepts drafts by rejection
+    sampling, and the DFlash base class's input preparation beyond its
+    layout notes.
 
 ## Progress
 
@@ -1098,3 +1177,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-03:** D32 to D35 recorded for the provider's image path.
 - **2026-12-03:** images go through the provider and the decision driver, and a GPU decision about an image replays only with that image (F25; D36, D37).
 - **2026-12-03:** P4 done: a journaled image run resumes with the caller's images (F26).
+- **2026-12-03:** P5 opened: the prediction head is a speculative-decoding drafter, implemented in vLLM (F27); fork 3 closed (D38), D39 to D41 recorded.

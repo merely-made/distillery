@@ -411,6 +411,25 @@ title = "The journal's resume takes images (Mark, 2026-12-03)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 summary = "distillery's inference lane resumes a journaled run that has images when the caller supplies images matching the recorded sizes and hashes."
 
+[decisions."inkling-body D38"]
+title = "The prediction head's source and check (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
+[decisions."inkling-body D39"]
+title = "The head's weights are downloaded (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "mtp.safetensors is fetched from the hub repository into the ignored models directory."
+
+[decisions."inkling-body D40"]
+title = "How drafted tokens are accepted (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "accepting drafted tokens is a setting with exact match and rejection sampling, exact match by default, named in the durable record."
+
+[decisions."inkling-body D41"]
+title = "Where the drafter lives (Mark, 2026-12-03)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+summary = "the drafter has the vision tower's placement setting, Off or Cpu or Body, and is off by default."
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
