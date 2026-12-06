@@ -20,7 +20,7 @@ holders = [
 crate = "aes-gcm"
 copies = ["0.10.3 from crates.io", "0.11.1 from crates.io"]
 holders = [
-  { holds = "0.10.3", holder = "noq-proto 1.5.0", class = "latest" },
+  { holds = "0.10.3", holder = "noq-proto 1.5.0", class = "still needs it", newer = "1.6.0" },
 ]
 
 [[duplicate]]
@@ -35,7 +35,7 @@ holders = [
 crate = "bit-set"
 copies = ["0.10.0 from crates.io", "0.8.0 from crates.io"]
 holders = [
-  { holds = "0.8.0", holder = "fancy-regex 0.17.0", class = "still needs it", newer = "0.20.2" },
+  { holds = "0.8.0", holder = "fancy-regex 0.17.0", class = "still needs it", newer = "0.21.0" },
 ]
 
 [[duplicate]]
@@ -237,14 +237,14 @@ holders = [
   { holds = "0.8.9", holder = "khronos-egl 6.0.0", class = "latest" },
   { holds = "0.8.9", holder = "nvml-wrapper 0.13.0", class = "latest" },
   { holds = "0.8.9", holder = "nvml-wrapper-sys 0.10.0", class = "latest" },
-  { holds = "0.8.9", holder = "wgpu-hal 30.0.2", class = "latest" },
+  { holds = "0.8.9", holder = "wgpu-hal 30.0.2", class = "still needs it", newer = "31.0.1" },
 ]
 
 [[duplicate]]
 crate = "lru"
 copies = ["0.18.5 from crates.io", "0.19.2 from crates.io"]
 holders = [
-  { holds = "0.18.5", holder = "n0-dns-resolver 0.1.1", class = "latest" },
+  { holds = "0.18.5", holder = "n0-dns-resolver 0.1.1", class = "still needs it", newer = "0.1.2" },
 ]
 
 [[duplicate]]
@@ -301,6 +301,31 @@ holders = [
 ]
 
 [[duplicate]]
+crate = "p2mere-core"
+copies = ["0.12.2 from crates.io", "0.13.0 from crates.io"]
+holders = [
+  { holds = "0.12.2", holder = "mere-transport 0.0.2", class = "family" },
+  { holds = "0.12.2", holder = "murm-sync 0.0.1", class = "family" },
+  { holds = "0.12.2", holder = "p2mere-discovery 0.12.2", class = "drops it", newer = "0.13.0" },
+  { holds = "0.12.2", holder = "p2mere-encryption 0.12.2", class = "drops it", newer = "0.13.0" },
+  { holds = "0.12.2", holder = "p2mere-net 0.12.2", class = "latest" },
+  { holds = "0.12.2", holder = "p2mere-store 0.12.2", class = "goes with it" },
+  { holds = "0.12.2", holder = "p2mere-sync 0.12.2", class = "drops it", newer = "0.13.0" },
+  { holds = "0.12.2", holder = "stickleback 0.4.0", class = "family" },
+]
+
+[[duplicate]]
+crate = "p2mere-store"
+copies = ["0.12.2 from crates.io", "0.13.0 from crates.io"]
+holders = [
+  { holds = "0.12.2", holder = "murm-sync 0.0.1", class = "family" },
+  { holds = "0.12.2", holder = "p2mere-discovery 0.12.2", class = "drops it", newer = "0.13.0" },
+  { holds = "0.12.2", holder = "p2mere-net 0.12.2", class = "latest" },
+  { holds = "0.12.2", holder = "p2mere-sync 0.12.2", class = "drops it", newer = "0.13.0" },
+  { holds = "0.12.2", holder = "stickleback 0.4.0", class = "family" },
+]
+
+[[duplicate]]
 crate = "polyval"
 copies = ["0.6.2 from crates.io", "0.7.3 from crates.io"]
 holders = [
@@ -354,9 +379,9 @@ holders = [
 crate = "rustc-hash"
 copies = ["1.1.0 from crates.io", "2.1.3 from crates.io"]
 holders = [
-  { holds = "1.1.0", holder = "naga 30.0.2", class = "latest" },
-  { holds = "1.1.0", holder = "naga-types 30.0.2", class = "latest" },
-  { holds = "1.1.0", holder = "wgpu-core 30.0.2", class = "latest" },
+  { holds = "1.1.0", holder = "naga 30.0.2", class = "still needs it", newer = "31.0.1" },
+  { holds = "1.1.0", holder = "naga-types 30.0.2", class = "still needs it", newer = "31.0.1" },
+  { holds = "1.1.0", holder = "wgpu-core 30.0.2", class = "still needs it", newer = "31.0.1" },
 ]
 
 [[duplicate]]
@@ -455,7 +480,7 @@ holders = [
   { holds = "0.62.2", holder = "accesskit_windows 0.35.2", class = "latest" },
   { holds = "0.62.2", holder = "genet-fontique 0.11.0", class = "family" },
   { holds = "0.62.2", holder = "iana-time-zone 0.1.65", class = "latest" },
-  { holds = "0.62.2", holder = "wgpu-hal 30.0.2", class = "latest" },
+  { holds = "0.62.2", holder = "wgpu-hal 30.0.2", class = "still needs it", newer = "31.0.1" },
   { holds = "0.62.2", holder = "windows 0.62.2", class = "drops it", newer = "0.101.0" },
   { holds = "0.62.2", holder = "windows-collections 0.3.2", class = "drops it", newer = "0.101.0" },
   { holds = "0.62.2", holder = "windows-future 0.3.2", class = "drops it", newer = "0.101.0" },
@@ -506,8 +531,8 @@ crate = "windows-result"
 copies = ["0.100.0 from crates.io", "0.4.1 from crates.io"]
 holders = [
   { holds = "0.4.1", holder = "ipconfig 0.3.4", class = "latest" },
-  { holds = "0.4.1", holder = "netwatch 0.20.2", class = "latest" },
-  { holds = "0.4.1", holder = "wgpu-hal 30.0.2", class = "latest" },
+  { holds = "0.4.1", holder = "netwatch 0.20.2", class = "still needs it", newer = "0.20.3" },
+  { holds = "0.4.1", holder = "wgpu-hal 30.0.2", class = "still needs it", newer = "31.0.1" },
   { holds = "0.4.1", holder = "windows-core 0.62.2", class = "goes with it" },
   { holds = "0.4.1", holder = "windows-registry 0.6.1", class = "drops it", newer = "0.101.0" },
 ]
@@ -527,7 +552,7 @@ holders = [
   { holds = "0.45.0", holder = "jni 0.21.1", class = "goes with it" },
   { holds = "0.52.0", holder = "ring 0.17.14", class = "latest" },
   { holds = "0.61.2", holder = "async-io 2.6.0", class = "latest" },
-  { holds = "0.61.2", holder = "async-signal 0.2.14", class = "latest" },
+  { holds = "0.61.2", holder = "async-signal 0.2.14", class = "drops it", newer = "0.2.15" },
   { holds = "0.61.2", holder = "cambium-desktop 0.1.0", class = "family" },
   { holds = "0.61.2", holder = "cambium-dialog 3.21.3", class = "family" },
   { holds = "0.61.2", holder = "colored 3.1.1", class = "latest" },
@@ -538,10 +563,10 @@ holders = [
   { holds = "0.61.2", holder = "ipconfig 0.3.4", class = "latest" },
   { holds = "0.61.2", holder = "mio 1.2.5", class = "latest" },
   { holds = "0.61.2", holder = "netdev 0.47.0", class = "still needs it", newer = "0.48.1" },
-  { holds = "0.61.2", holder = "noq-udp 1.5.0", class = "latest" },
+  { holds = "0.61.2", holder = "noq-udp 1.5.0", class = "still needs it", newer = "1.6.0" },
   { holds = "0.61.2", holder = "nu-ansi-term 0.50.3", class = "latest" },
-  { holds = "0.61.2", holder = "polling 3.11.0", class = "latest" },
-  { holds = "0.61.2", holder = "reflink-copy 0.1.33", class = "latest" },
+  { holds = "0.61.2", holder = "polling 3.11.0", class = "drops it", newer = "3.12.0" },
+  { holds = "0.61.2", holder = "reflink-copy 0.1.33", class = "still needs it", newer = "0.1.34" },
   { holds = "0.61.2", holder = "rustix 1.1.6", class = "latest" },
   { holds = "0.61.2", holder = "rustls-platform-verifier 0.7.1", class = "latest" },
   { holds = "0.61.2", holder = "schannel 0.1.30", class = "latest" },
