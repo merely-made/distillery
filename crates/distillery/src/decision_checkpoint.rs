@@ -63,7 +63,7 @@ pub struct CheckpointReceipt {
     pub placement: Placement,
     /// Session's base-model reference derived from config, shared weights and layers.
     pub model_ref: ManifestId,
-    /// Name, graphics backend and class of the bound discrete device.
+    /// Name, graphics backend and class of the bound device.
     pub device: String,
 }
 
@@ -79,6 +79,27 @@ pub fn load_checkpoint(
     placement: Placement,
     prompt: ChatPrompt,
 ) -> Result<(ModelDecider, CheckpointReceipt), DecideError> {
+    load_checkpoint_on(
+        directory,
+        model_id,
+        placement,
+        prompt,
+        crate::inference::GpuClasses::DiscreteOnly,
+    )
+}
+
+/// [`load_checkpoint`] on the first confirmed GPU that `classes` allows.
+///
+/// # Errors
+/// As [`load_checkpoint`]; with no allowed and confirmed adapter, the error
+/// names each class tried.
+pub fn load_checkpoint_on(
+    directory: &Path,
+    model_id: &str,
+    placement: Placement,
+    prompt: ChatPrompt,
+    classes: crate::inference::GpuClasses,
+) -> Result<(ModelDecider, CheckpointReceipt), DecideError> {
     let read = |name: &str| {
         std::fs::read(directory.join(name)).map_err(|e| DecideError::Failed(format!("{name}: {e}")))
     };
@@ -91,7 +112,7 @@ pub fn load_checkpoint(
         ));
     }
     let (device, facts) =
-        crate::inference::discrete_gpu_inference_device().map_err(DecideError::Unsupported)?;
+        crate::inference::gpu_inference_device(classes).map_err(DecideError::Unsupported)?;
     let format = match placement {
         Placement::ResidentQ8 => WeightFormat::Q8Block32,
         _ => WeightFormat::F32,

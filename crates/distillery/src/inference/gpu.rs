@@ -18,13 +18,49 @@ use esp::infer::{GenerationRequest, InferError, InferenceProvider, ModelCapabili
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+/// Which adapter classes inference may bind. The probe must confirm the class
+/// in every case: an unclassified adapter standing in for the requested one is
+/// always refused, whatever this allows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum GpuClasses {
+    /// A confirmed discrete GPU only.
+    #[default]
+    DiscreteOnly,
+    /// A confirmed discrete GPU if there is one, otherwise a confirmed
+    /// integrated GPU (Apple silicon, most laptops without a separate card).
+    DiscreteOrIntegrated,
+}
+
 /// Probe the first discrete adapter before constructing the lazy device.
 pub fn discrete_gpu_inference_device() -> Result<(DecoderDevice, GpuAdapterFacts), String> {
-    let kind = DecoderGpuKind::DiscreteGpu(0);
+    gpu_inference_device(GpuClasses::DiscreteOnly)
+}
+
+/// Probe for the first adapter of an allowed class, discrete first, before
+/// constructing the lazy device. The error names every class that was tried.
+pub fn gpu_inference_device(
+    classes: GpuClasses,
+) -> Result<(DecoderDevice, GpuAdapterFacts), String> {
+    match confirmed(DecoderGpuKind::DiscreteGpu(0), GpuDeviceType::Discrete) {
+        Ok(found) => Ok(found),
+        Err(discrete) => match classes {
+            GpuClasses::DiscreteOnly => Err(discrete),
+            GpuClasses::DiscreteOrIntegrated => {
+                confirmed(DecoderGpuKind::IntegratedGpu(0), GpuDeviceType::Integrated)
+                    .map_err(|integrated| format!("{discrete}; {integrated}"))
+            },
+        },
+    }
+}
+
+fn confirmed(
+    kind: DecoderGpuKind,
+    class: GpuDeviceType,
+) -> Result<(DecoderDevice, GpuAdapterFacts), String> {
     let facts = probe_gpu_adapter(kind.clone()).map_err(|error| error.to_string())?;
-    if facts.device_type != GpuDeviceType::Discrete || !facts.matched_requested_class {
+    if facts.device_type != class || !facts.matched_requested_class {
         return Err(format!(
-            "inference requested a discrete GPU, but the runtime would bind {facts}"
+            "inference requested a {class} GPU, but the runtime would bind {facts}"
         ));
     }
     Ok((DecoderDevice::wgpu(kind), facts))
