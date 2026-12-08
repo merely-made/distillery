@@ -25,6 +25,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use distillery::mesh_host::{HostConfig, ManualClock, MeshHost, Step, TransportBlobSpace};
 use distillery::{
     Distillery, LoraTrainerSettings, RetentionSettings, TRAINER_AUTODIFF,
     TRAINER_FINITE_DIFFERENCE, TRAINER_REQUEST_INPUT, TRAINER_RESOURCE, TrainReceipt, TrainRequest,
@@ -43,7 +44,6 @@ use mesh::{
     MeshEvent, MeshRetentionPolicy, MeshStore, PayloadRule, PolicyRevision, ResourceId,
     ResourceRegistry, SyncedMesh,
 };
-use distillery::mesh_host::{HostConfig, ManualClock, MeshHost, Step, TransportBlobSpace};
 use personae::{IdentityProvider, InMemoryProvider};
 use safetensors::tensor::{Dtype, TensorView};
 use tokio::sync::Mutex;
@@ -271,10 +271,10 @@ async fn run_trainer_job(
         ))
         .await
         .expect("bind transport");
-    let (endpoint, gossip) = transport.sync_parts().expect("sync parts");
+    let (endpoint, gossip) = transport.space_parts().expect("sync parts");
     let synced = SyncedMesh::join(
-        endpoint,
-        gossip,
+        &endpoint,
+        &gossip,
         MeshStore::in_memory_with_retention(retention(authority)),
         mesh,
     )

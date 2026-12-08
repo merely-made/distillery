@@ -340,8 +340,8 @@ async fn checkpoint_log_syncs_on_existing_transport_and_continues_on_device_b() 
         "device-b".into(),
         [9; 32],
     ));
-    let (ep, gossip) = a.sync_parts().unwrap();
-    ja.join(ep, gossip).await.unwrap();
+    let (ep, gossip) = a.space_parts().unwrap();
+    ja.join(&ep, &gossip).await.unwrap();
     let lane = open(ja.clone(), false);
     lane.ask_with_generation(ask(), sample()).unwrap();
     wait(&lane, |run| run.tokens >= 3);
@@ -349,8 +349,8 @@ async fn checkpoint_log_syncs_on_existing_transport_and_continues_on_device_b() 
     let paused = wait(&lane, |run| run.state == RunStateV1::Paused);
     // B joins after A paused: this proves offline log reconciliation as well
     // as live continuation, without inventing a second work transport.
-    let (ep, gossip) = b.sync_parts().unwrap();
-    jb.join(ep, gossip).await.unwrap();
+    let (ep, gossip) = b.space_parts().unwrap();
+    jb.join(&ep, &gossip).await.unwrap();
     let end = Instant::now() + Duration::from_secs(25);
     loop {
         if jb.retained_record("one").is_ok_and(|record| {

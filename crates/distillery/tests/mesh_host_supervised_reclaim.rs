@@ -21,19 +21,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use personae::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
+use distillery::mesh_host::{Clock, HostConfig, ManualClock, MeshHost, ObservedConditions, Step};
+use mesh::MESH_AUTHOR_SALT;
 use mesh::resources::DelayedResource;
 use mesh::spec::{DeterminismClass, JobSpec};
-use mesh::MESH_AUTHOR_SALT;
 use mesh::{
     DevicePolicy, HostFacts, JobId, JobState, LeasePhase, LeasePolicy, LeaseTerms, MemoryBlobSpace,
     MeshEvent, MeshStore, ReclaimReason, ResourceId, ResourceRegistry, SyncedMesh,
 };
-use distillery::mesh_host::{Clock, HostConfig, ManualClock, MeshHost, ObservedConditions, Step};
 use muniment::MemoryBackend;
+use murm_sync::IrohOverlay;
+use personae::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
 use proofs::BlobRef;
 use std::collections::BTreeSet;
-use murm_sync::IrohOverlay;
 use transport::IrohTransport;
 
 const MESH: [u8; 32] = [0x4d; 32];
@@ -88,10 +88,16 @@ async fn two_peers() -> (IrohOverlay, IrohOverlay) {
     let alice_provider = Arc::new(InMemoryProvider::from_seed([70; 32]));
     let bob_provider = Arc::new(InMemoryProvider::from_seed([71; 32]));
     let alice_id = transport::PeerID::from_public_key(
-        alice_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap().public_key(),
+        alice_provider
+            .derived_keypair(MESH_AUTHOR_SALT)
+            .unwrap()
+            .public_key(),
     );
     let bob_id = transport::PeerID::from_public_key(
-        bob_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap().public_key(),
+        bob_provider
+            .derived_keypair(MESH_AUTHOR_SALT)
+            .unwrap()
+            .public_key(),
     );
 
     let alice = murm_sync::IrohOverlay::builder()
@@ -137,8 +143,8 @@ async fn spawn_host(
     policy: DevicePolicy,
     unit_delay_ms: u64,
 ) -> (Host, Arc<ObservedConditions>) {
-    let (endpoint, gossip) = transport.sync_parts().expect("sync parts");
-    let synced = SyncedMesh::join(endpoint, gossip, MeshStore::in_memory(), MESH)
+    let (endpoint, gossip) = transport.space_parts().expect("sync parts");
+    let synced = SyncedMesh::join(&endpoint, &gossip, MeshStore::in_memory(), MESH)
         .await
         .expect("join");
     let blobs = Arc::new(MemoryBlobSpace::in_memory());

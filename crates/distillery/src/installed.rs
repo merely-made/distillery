@@ -20,11 +20,11 @@ use crate::mesh_host::{HostConfig, MeshHost};
 use insigne::DerivedKeyAttestation;
 use mesh::{MESH_AUTHOR_SALT, MeshStore, SyncedMesh};
 use muniment::Backend;
+use murm_sync::IrohOverlay;
+use murm_sync::overlay::MdnsDiscoveryMode;
 use personae::vault::ProfileId;
 use personae::{DerivedKeypair, Ed25519Keypair, IdentityError, IdentityProvider};
 use serde::{Deserialize, Serialize};
-use murm_sync::IrohOverlay;
-use murm_sync::overlay::MdnsDiscoveryMode;
 use transport::{IrohTransport, TransportError};
 
 use crate::{ResidentAuthority, ResidentError, ResidentSettings, ResidentStorage};
@@ -372,9 +372,9 @@ impl InstalledAuthority {
         let transport = Arc::new(overlay.mount(Arc::new(carrier)).await?);
         discovery.introduce(&transport, mesh_id).await?;
         let (endpoint, gossip) = transport
-            .sync_parts()
+            .space_parts()
             .ok_or(InstalledError::MissingGossip)?;
-        let synced = SyncedMesh::join(endpoint, gossip, store, mesh_id).await?;
+        let synced = SyncedMesh::join(&endpoint, &gossip, store, mesh_id).await?;
         let config = host_config(storage.space(), transport.carrier().clone());
         let host = MeshHost::new(synced, self.mesh_author()?, config);
         Ok(ResidentAuthority::new(host, transport, storage, settings)?)

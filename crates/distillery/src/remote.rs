@@ -415,14 +415,16 @@ mod tests {
         let poster_key = poster_provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
         let server_key = server_provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
 
-        let server_transport = IrohTransport::builder_for(&server_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
-            .bind()
-            .await
-            .unwrap();
-        let client_transport = IrohTransport::builder_for(&poster_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
-            .bind()
-            .await
-            .unwrap();
+        let server_transport =
+            IrohTransport::builder_for(&server_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                .bind()
+                .await
+                .unwrap();
+        let client_transport =
+            IrohTransport::builder_for(&poster_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                .bind()
+                .await
+                .unwrap();
         let clock = Arc::new(ManualClock::at(NOW));
         let service = RemoteSessionService::<Flex>::mount(
             &server_transport,
@@ -604,10 +606,11 @@ mod tests {
         let server_provider = InMemoryProvider::from_seed([32; 32]);
         let poster_key = poster_provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
         let server_key = server_provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
-        let server_carrier = IrohTransport::builder_for(&server_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
-            .bind()
-            .await
-            .unwrap();
+        let server_carrier =
+            IrohTransport::builder_for(&server_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                .bind()
+                .await
+                .unwrap();
         let server_transport = Arc::new(
             murm_sync::IrohOverlay::builder()
                 .gossip()
@@ -615,10 +618,11 @@ mod tests {
                 .await
                 .unwrap(),
         );
-        let client_transport = IrohTransport::builder_for(&poster_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
-            .bind()
-            .await
-            .unwrap();
+        let client_transport =
+            IrohTransport::builder_for(&poster_provider.derived_keypair(MESH_AUTHOR_SALT).unwrap())
+                .bind()
+                .await
+                .unwrap();
         let clock = Arc::new(ManualClock::at(NOW));
         let service = RemoteSessionService::<Flex>::mount(
             server_transport.carrier(),
@@ -632,8 +636,8 @@ mod tests {
         .await
         .unwrap();
 
-        let (endpoint, gossip) = server_transport.sync_parts().unwrap();
-        let synced = SyncedMesh::join(endpoint, gossip, MeshStore::in_memory(), MESH)
+        let (endpoint, gossip) = server_transport.space_parts().unwrap();
+        let synced = SyncedMesh::join(&endpoint, &gossip, MeshStore::in_memory(), MESH)
             .await
             .unwrap();
         let space = Arc::new(MemoryBlobSpace::in_memory());

@@ -10,13 +10,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use distillery::mesh_host::{HostConfig, ManualClock, MeshHost, Step, TransportBlobSpace};
 use distillery::{Distillery, RetentionSettings};
 use mesh::spec::{DeterminismClass, JobSpec};
 use mesh::{
     AvailabilityPolicy, ErasurePolicy, KeepBound, LeasePolicy, MESH_AUTHOR_SALT, MeshEvent,
     MeshRetentionPolicy, MeshStore, PayloadRule, PolicyRevision, ResourceId, SyncedMesh,
 };
-use distillery::mesh_host::{HostConfig, ManualClock, MeshHost, Step, TransportBlobSpace};
 use personae::{IdentityProvider, InMemoryProvider};
 use transport::{BlobStore, IrohTransport};
 
@@ -54,10 +54,10 @@ async fn the_port_drives_the_host_and_collects_only_after_checkpoint() {
         ))
         .await
         .expect("bind transport");
-    let (endpoint, gossip) = transport.sync_parts().expect("sync parts");
+    let (endpoint, gossip) = transport.space_parts().expect("sync parts");
     let synced = SyncedMesh::join(
-        endpoint,
-        gossip,
+        &endpoint,
+        &gossip,
         MeshStore::in_memory_with_retention(retention(authority)),
         MESH,
     )

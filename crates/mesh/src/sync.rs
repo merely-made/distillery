@@ -4,10 +4,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! Mesh sync over LogSync — the personal space's job log, replicated.
+//! Mesh sync over space sync — the personal space's job log, replicated.
 //!
 //! [`SyncedMesh`] runs the offline-catch-up + live lane for one mesh's job
-//! log: a `LogSync` (RBSR) session over the [`MeshStore`], reconciling
+//! log: a `space sync` (RBSR) session over the [`MeshStore`], reconciling
 //! operations a device missed while away and passing each received operation
 //! through the shared policy-before-insert processor. Where a receive-only
 //! consumer just folds, a mesh peer also *speaks*:
@@ -23,16 +23,16 @@
 //! addressed-mesh guard, the authoring path, and the [`JobBoard`] fold.
 //!
 //! It is **endpoint-decoupled**: `join` takes the overlay's
-//! [`CarrierHandle`] and [`Gossip`] (the host pulls them from its
-//! `IrohOverlay` via `sync_parts`), so the lib never builds a transport.
-//! The mesh id is the LogSync topic (and the operation's signed addressing
+//! [`SpaceHost`] and a [`PeerSource`] (the host pulls them from its
+//! `IrohOverlay` via `space_parts`), so the lib never builds a transport.
+//! The mesh id is the space sync topic (and the operation's signed addressing
 //! extension), so a session syncs exactly that mesh's log.
 
 use identity::Ed25519Keypair;
 use muniment::Backend;
-use p2panda_core::{Operation, SigningKey};
 use murm_sync::JoinedSpace;
-use murm_sync::{CarrierHandle, Gossip};
+use murm_sync::{PeerSource, SpaceHost};
+use p2panda_core::{Operation, SigningKey};
 
 use crate::board::JobBoard;
 use crate::retention::RetentionCheckpoint;
@@ -43,7 +43,7 @@ use crate::wire::{MeshEvent, MeshExt, MeshLogId, to_operation, to_prune_operatio
 // public surface (`mesh::SyncStatus` / `mesh::SyncRound`) stays stable.
 pub use murm_sync::{SyncRound, SyncStatus};
 
-/// A mesh sync failure (LogSync session setup, publish, or the store).
+/// A mesh sync failure (space sync session setup, publish, or the store).
 #[derive(Debug, thiserror::Error)]
 pub enum MeshSyncError {
     #[error("mesh sync: {0}")]
@@ -52,7 +52,7 @@ pub enum MeshSyncError {
     Store(#[from] MeshStoreError),
 }
 
-/// A device joined to a mesh's LogSync session.
+/// A device joined to a mesh's space sync session.
 ///
 /// Holds the store, the live publish lane, the session (kept alive), and the
 /// shared [`JoinedSpace`] draining reconciled operations into the store.
@@ -60,23 +60,23 @@ pub enum MeshSyncError {
 pub struct SyncedMesh<B: Backend + Clone + Send + 'static> {
     store: MeshStore<B>,
     mesh_id: [u8; 32],
-    /// The joined LogSync session (session + live lane + drain, drop-ordered):
+    /// The joined space sync session (session + live lane + drain, drop-ordered):
     /// reconciled operations flow through the `accept` closure below into the
     /// store, and authored operations publish onto the live lane.
     joined: JoinedSpace<MeshExt>,
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
-    /// Join a mesh's LogSync session over `store`, driven by the host's
-    /// `endpoint` + `gossip` (from its overlay's `sync_parts`).
+    /// Join a mesh's space sync session over `store`, driven by the host's
+    /// `host` and `peers` (from its overlay's `space_parts`).
     ///
     /// Spawns a background task that reconciles the mesh's log and drains
     /// each received operation into the store (verifying the signature and
     /// the addressed mesh, idempotent on the hash). The session syncs the
     /// topic `Topic::from(mesh_id)` in live mode.
     pub async fn join(
-        endpoint: CarrierHandle,
-        gossip: Gossip,
+        host: &SpaceHost,
+        peers: &impl PeerSource,
         store: MeshStore<B>,
         mesh_id: [u8; 32],
     ) -> Result<Self, MeshSyncError> {
@@ -85,10 +85,10 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
         // indexed write reports it as new.
         let accept_store = store.clone();
         let joined = JoinedSpace::join::<_, MeshLogId, _, _>(
+            host,
+            peers,
             stickleback::lane_id("mesh/v1", mesh_id),
             store.sync_store(),
-            endpoint,
-            gossip,
             mesh_id,
             move |op: Operation<MeshExt>| {
                 let store = accept_store.clone();
@@ -257,9 +257,9 @@ mod tests {
     use crate::worker::{HostOffer, WorkerAction, next_action};
     use identity::{IdentityProvider, InMemoryProvider};
     use muniment::MemoryBackend;
+    use murm_sync::IrohOverlay;
     use std::sync::Arc as StdArc;
     use std::time::Duration;
-    use murm_sync::IrohOverlay;
     use transport::IrohTransport;
 
     const MESH: [u8; 32] = [0x77; 32];
@@ -299,9 +299,9 @@ mod tests {
     }
 
     async fn join(t: &IrohOverlay) -> SyncedMesh<MemoryBackend> {
-        let (ep, gossip) = t.sync_parts().expect("sync parts");
+        let (ep, gossip) = t.space_parts().expect("sync parts");
         let store = MeshStore::in_memory();
-        SyncedMesh::join(ep, gossip, store, MESH)
+        SyncedMesh::join(&ep, &gossip, store, MESH)
             .await
             .expect("join")
     }
@@ -466,8 +466,8 @@ mod tests {
         alice_store.insert(&posted).await.unwrap();
         let id = JobId(*posted.hash.as_bytes());
 
-        let (a_ep, a_gossip) = alice_t.sync_parts().expect("alice sync parts");
-        let _alice = SyncedMesh::join(a_ep, a_gossip, alice_store, MESH)
+        let (a_ep, a_gossip) = alice_t.space_parts().expect("alice sync parts");
+        let _alice = SyncedMesh::join(&a_ep, &a_gossip, alice_store, MESH)
             .await
             .expect("alice join");
         let bob = join(&bob_t).await;

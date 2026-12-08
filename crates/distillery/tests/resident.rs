@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use distillery::mesh_host::{HostConfig, MeshHost, Step};
 use distillery::{
     ResidentAuthority, ResidentReceipt, ResidentSettings, ResidentStorage, RetentionSettings,
 };
@@ -17,7 +18,6 @@ use mesh::{
     AvailabilityPolicy, ErasurePolicy, KeepBound, LeasePolicy, MESH_AUTHOR_SALT, MeshEvent,
     MeshRetentionPolicy, MeshStore, PayloadRule, PolicyRevision, ResourceId, SyncedMesh,
 };
-use distillery::mesh_host::{HostConfig, MeshHost, Step};
 use personae::{IdentityProvider, InMemoryProvider};
 use transport::{BlobHash, BlobStore, IrohTransport};
 
@@ -75,10 +75,10 @@ async fn resident_lifecycle_ticks_maintains_persists_and_closes() {
             .await
             .expect("bind resident transport"),
     );
-    let (endpoint, gossip) = transport.sync_parts().expect("sync parts");
+    let (endpoint, gossip) = transport.space_parts().expect("sync parts");
     let synced = SyncedMesh::join(
-        endpoint,
-        gossip,
+        &endpoint,
+        &gossip,
         MeshStore::at_path_with_retention(&mesh_path, policy.clone())
             .expect("open resident mesh store"),
         MESH,

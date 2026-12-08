@@ -63,9 +63,9 @@ async fn resident_ingress_preserves_owner_expiry_and_shutdown() -> Result<()> {
             .await?,
     );
     let peer_before = endpoint.local_peer_id();
-    let (ep, gossip) = endpoint.sync_parts().ok_or("sync parts")?;
+    let (ep, gossip) = endpoint.space_parts().ok_or("sync parts")?;
     let store = MeshStore::at_path(&db)?;
-    let synced = SyncedMesh::join(ep, gossip, store, MESH).await?;
+    let synced = SyncedMesh::join(&ep, &gossip, store, MESH).await?;
     let host = MeshHost::new(
         synced,
         author.clone(),

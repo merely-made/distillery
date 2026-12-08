@@ -442,9 +442,9 @@ async fn exercise(
     }
     let mut synced = Vec::new();
     for transport in &transports {
-        let (endpoint, gossip) = transport.sync_parts().unwrap();
+        let (endpoint, gossip) = transport.space_parts().unwrap();
         synced.push(
-            SyncedMesh::join(endpoint, gossip, MeshStore::in_memory(), MESH)
+            SyncedMesh::join(&endpoint, &gossip, MeshStore::in_memory(), MESH)
                 .await
                 .unwrap(),
         );

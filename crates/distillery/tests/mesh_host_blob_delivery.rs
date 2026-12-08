@@ -21,18 +21,18 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use personae::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
+use distillery::mesh_host::{
+    HostConfig, ManualClock, MeshHost, ObservedConditions, Step, TransportBlobSpace,
+    TransportCourier,
+};
 use mesh::resources::DelayedResource;
 use mesh::spec::{DeterminismClass, JobSpec};
 use mesh::{
     DevicePolicy, HostFacts, JobId, JobState, LeasePolicy, LeaseTerms, MESH_AUTHOR_SALT, MeshEvent,
     MeshStore, ResourceId, ResourceRegistry, SyncedMesh,
 };
-use distillery::mesh_host::{
-    HostConfig, ManualClock, MeshHost, ObservedConditions, Step, TransportBlobSpace,
-    TransportCourier,
-};
 use muniment::MemoryBackend;
+use personae::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
 use proofs::BlobRef;
 use std::collections::BTreeSet;
 use transport::{BlobStore, IrohTransport};
@@ -85,8 +85,8 @@ impl Device {
         clock: Arc<ManualClock>,
         policy: DevicePolicy,
     ) -> (Host, Arc<TransportBlobSpace>) {
-        let (endpoint, gossip) = self.transport.sync_parts().expect("sync parts");
-        let synced = SyncedMesh::join(endpoint, gossip, MeshStore::in_memory(), MESH)
+        let (endpoint, gossip) = self.transport.space_parts().expect("sync parts");
+        let synced = SyncedMesh::join(&endpoint, &gossip, MeshStore::in_memory(), MESH)
             .await
             .expect("join");
 
@@ -95,7 +95,11 @@ impl Device {
         let space = Arc::new(TransportBlobSpace::for_mesh(self.blobs.clone(), MESH));
         let mut config = HostConfig::supervised(space.clone());
         config.registry = registry();
-        config.courier = Arc::new(TransportCourier::for_mesh(self.transport.carrier().clone(), self.blobs, MESH));
+        config.courier = Arc::new(TransportCourier::for_mesh(
+            self.transport.carrier().clone(),
+            self.blobs,
+            MESH,
+        ));
         config.clock = clock;
         config.conditions = Arc::new(ObservedConditions::spare());
         config.facts = HostFacts::cpu(4096);
@@ -192,6 +196,8 @@ async fn a_worker_runs_a_job_whose_inputs_it_never_held() {
     let alice_me = alice_kp.public_key().to_bytes();
     let bob_me = bob_device.keypair.public_key().to_bytes();
 
+    // The overlays outlive the hosts: gossip finds each lane's peers.
+    let _overlays = [alice_device.transport.clone(), bob_device.transport.clone()];
     let (mut alice, alice_blobs) = alice_device.into_host(clock.clone(), abstaining()).await;
     let (mut bob, bob_blobs) = bob_device
         .into_host(clock.clone(), DevicePolicy::permissive())

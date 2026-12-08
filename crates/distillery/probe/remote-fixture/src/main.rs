@@ -587,9 +587,9 @@ async fn run_remote(
     report_stage("service-mounted");
 
     let (endpoint, gossip) = server_transport
-        .sync_parts()
+        .space_parts()
         .ok_or_else(|| "server transport did not expose sync parts".to_string())?;
-    let synced = SyncedMesh::join(endpoint, gossip, MeshStore::in_memory(), MESH)
+    let synced = SyncedMesh::join(&endpoint, &gossip, MeshStore::in_memory(), MESH)
         .await
         .map_err(|error| error.to_string())?;
     let space = Arc::new(MemoryBlobSpace::in_memory());

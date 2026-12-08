@@ -51,9 +51,9 @@ use mesh::{
     registry::run_legacy,
 };
 use muniment::Backend;
+use murm_sync::IrohOverlay;
 use p2panda_core::Hash;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use murm_sync::IrohOverlay;
 use transport::IrohTransport;
 
 fn now_ms() -> u64 {
@@ -250,9 +250,9 @@ async fn run<B: Backend + Clone + Send + Sync + 'static>(
     mode: Mode,
 ) -> Result<(), String> {
     let (endpoint, gossip) = transport
-        .sync_parts()
+        .space_parts()
         .ok_or_else(|| "transport has no sync parts (gossip not enabled?)".to_string())?;
-    let synced = SyncedMesh::join(endpoint, gossip, store, mesh_id)
+    let synced = SyncedMesh::join(&endpoint, &gossip, store, mesh_id)
         .await
         .map_err(|e| format!("join mesh: {e}"))?;
 

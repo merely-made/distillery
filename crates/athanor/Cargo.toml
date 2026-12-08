@@ -124,6 +124,9 @@ too_many_lines = "warn"
 # one copy of each and their types agree (as in Mere's and Graphshell's host roots).
 eidetic = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 muniment = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
+# Webcue takes document-session-api from crates.io; Genet's crates here name
+# genet.git, so the graph holds one copy and its types agree.
+document-session-api = { git = "https://github.com/merely-made/genet.git", branch = "main" }
 # house patches --from https://github.com/merely-made/mere.git
 # Written by `house patches` (eidetic, crates/house) from the upstream's [patch.crates-io]; `house patches --check` fails when they drift.
 oxjsonld = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }

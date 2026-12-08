@@ -14,6 +14,7 @@ use chacha20poly1305::{
 };
 use eidetic::models::inference::{InferenceContinuation, InferenceRunRecord, InferenceRunStatus};
 use muniment::Backend;
+use murm_sync::JoinedSpace;
 use p2panda_core::{Body, Hash, Header, Operation, SigningKey, Topic, VerifyingKey};
 use p2panda_store::topics::TopicStore;
 use personae::Ed25519Keypair;
@@ -22,7 +23,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use stickleback::{
     Admission, MunimentStore, OperationPolicy, OperationProcessor, Reject, StoreTarget,
 };
-use murm_sync::JoinedSpace;
 use zeroize::{Zeroize, Zeroizing};
 
 mod semantics;
@@ -176,11 +176,21 @@ impl Delta {
 }
 
 fn check_answer_contract(record: &RunRecord) -> Result<(), String> {
-    if record.checkpoint.as_ref().is_some_and(|cp| cp.request.images != record.request.images) {
+    if record
+        .checkpoint
+        .as_ref()
+        .is_some_and(|cp| cp.request.images != record.request.images)
+    {
         return Err("checkpoint images differ from its retained generation request".into());
     }
-    if record.checkpoint.as_ref().is_some_and(|cp| cp.request.acceptance != record.request.acceptance) {
-        return Err("checkpoint acceptance rule differs from its retained generation request".into());
+    if record
+        .checkpoint
+        .as_ref()
+        .is_some_and(|cp| cp.request.acceptance != record.request.acceptance)
+    {
+        return Err(
+            "checkpoint acceptance rule differs from its retained generation request".into(),
+        );
     }
     if record
         .checkpoint
@@ -392,12 +402,17 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
     }
 
     /// Join the ask lane on the resident-owned endpoint and gossip overlay.
-    pub async fn join(
+    pub async fn join<P>(
         self: &Arc<Self>,
-        endpoint: murm_sync::CarrierHandle,
-        gossip: murm_sync::Gossip,
-    ) -> Result<(), String> {
-        self.open_sync(endpoint.clone(), gossip.clone()).await?;
+        host: &murm_sync::SpaceHost,
+        peers: &P,
+    ) -> Result<(), String>
+    where
+        P: murm_sync::PeerSource + Clone + 'static,
+    {
+        self.open_sync(host, peers).await?;
+        let host = host.clone();
+        let peers = peers.clone();
         let weak = Arc::downgrade(self);
         let wake = self.sync_wake.clone();
         let mut revision = self
@@ -428,8 +443,8 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
                 }
                 revision = current;
                 journal.sync_retry.store(false, Ordering::Release);
-                // LogSync has no public force-reconcile hook. Reopening its
-                // session advertises the retained frontier, so refused locked
+                // Space sync has no force-reconcile hook. Reopening the
+                // space advertises the retained frontier, so refused locked
                 // or causally early operations can be fetched again.
                 let previous = journal.joined.lock().unwrap().take();
                 if let Some(previous) = previous {
@@ -444,7 +459,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
                         eprintln!("close inference reconciliation before retry: {error}");
                     }
                 }
-                if let Err(error) = journal.open_sync(endpoint.clone(), gossip.clone()).await {
+                if let Err(error) = journal.open_sync(&host, &peers).await {
                     eprintln!("reopen inference reconciliation: {error}");
                     journal.sync_retry.store(true, Ordering::Release);
                 }
@@ -455,15 +470,15 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
 
     async fn open_sync(
         self: &Arc<Self>,
-        endpoint: murm_sync::CarrierHandle,
-        gossip: murm_sync::Gossip,
+        host: &murm_sync::SpaceHost,
+        peers: &impl murm_sync::PeerSource,
     ) -> Result<(), String> {
         let journal = Arc::downgrade(self);
         let joined = JoinedSpace::join::<_, ([u8; 32], [u8; 32]), _, _>(
+            host,
+            peers,
             stickleback::lane_id("inference/v1", self.policy.space),
             self.store.clone(),
-            endpoint,
-            gossip,
             self.policy.space,
             move |op| {
                 let journal = journal.clone();
@@ -1529,7 +1544,13 @@ mod tests {
     fn a_record_with_images_keeps_size_and_hash_and_refuses_legacy_readers() {
         use esp::infer::{Image, PixelFormat};
         let mut record = paused();
-        let image = Image::new(320, 240, PixelFormat::Rgb, (0..320 * 240 * 3).map(|i| (i % 251) as u8).collect()).unwrap();
+        let image = Image::new(
+            320,
+            240,
+            PixelFormat::Rgb,
+            (0..320 * 240 * 3).map(|i| (i % 251) as u8).collect(),
+        )
+        .unwrap();
         record.request.images = vec![image.clone()];
         assert_eq!(semantics::required(&record), Markers::of(&["images/v1"]));
         let mut delta = Delta {
@@ -1546,12 +1567,19 @@ mod tests {
             evidence_schema: None,
             answer_support: None,
         };
-        assert!(delta.check_semantics().is_err(), "the marker must name the images");
+        assert!(
+            delta.check_semantics().is_err(),
+            "the marker must name the images"
+        );
         delta.required_semantics = Markers::of(&["images/v1"]);
         delta.check_semantics().unwrap();
         // The entry is the record, not the 230 KB of pixels.
         let encoded = serde_json::to_vec(&delta).unwrap();
-        assert!(encoded.len() < 4096, "{} bytes against a 1 MiB cap", encoded.len());
+        assert!(
+            encoded.len() < 4096,
+            "{} bytes against a 1 MiB cap",
+            encoded.len()
+        );
         let back: Delta = serde_json::from_slice(&encoded).unwrap();
         let kept = &back.record.as_ref().unwrap().request.images;
         assert_eq!(kept, &vec![image]);
@@ -1572,14 +1600,23 @@ mod tests {
         };
         checkpoint.request.images = vec![Image::new(1, 1, PixelFormat::Rgb, vec![0; 3]).unwrap()];
         cut.checkpoint = Some(checkpoint);
-        assert!(check_answer_contract(&cut).unwrap_err().contains("images differ"));
+        assert!(
+            check_answer_contract(&cut)
+                .unwrap_err()
+                .contains("images differ")
+        );
         // The journal carries it and reads it back.
         let journal = journal("a");
         journal.append(&record).unwrap();
         let loaded = journal.load().unwrap();
         assert_eq!(loaded[0].request.images, record.request.images);
         assert!(!loaded[0].request.images[0].has_pixels());
-        let body = pollster::block_on(journal.operations()).unwrap()[0].body.as_ref().unwrap().to_bytes().len();
+        let body = pollster::block_on(journal.operations()).unwrap()[0]
+            .body
+            .as_ref()
+            .unwrap()
+            .to_bytes()
+            .len();
         assert!(body < 8192, "{body} sealed bytes against the 1 MiB cap");
     }
     fn paused() -> RunRecord {
