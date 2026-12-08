@@ -20,7 +20,7 @@ use crate::mesh_host::discovery::DiscoveryPlan;
 use crate::mesh_host::{HostConfig, MeshHost};
 use crate::presence::{PresentError, Presence};
 use insigne::DerivedKeyAttestation;
-use mesh::{MESH_AUTHOR_SALT, MeshAuthor, MeshStore, SyncedMesh};
+use mesh::{Accepted, MESH_AUTHOR_SALT, MeshAuthor, MeshStore, SyncedMesh};
 use muniment::Backend;
 use murm_sync::IrohOverlay;
 use murm_sync::overlay::MdnsDiscoveryMode;
@@ -385,11 +385,16 @@ impl InstalledAuthority {
     /// after receiving this resident's blob space, so the device owner supplies
     /// its own scheduler, resources, conditions, and policy without Distillery
     /// fabricating any of them.
+    ///
+    /// `accepted` is the opener's rule (D57): the personas whose devices the
+    /// mesh admits at its door. This device's own persona is always added
+    /// (D65). The mesh is always joined behind that gate.
     pub async fn bind_resident<B, F>(
         self,
         mesh_id: [u8; 32],
         store: MeshStore<B>,
         settings: ResidentSettings,
+        accepted: Accepted,
         host_config: F,
     ) -> Result<ResidentAuthority<B>, InstalledError>
     where
@@ -400,6 +405,7 @@ impl InstalledAuthority {
             mesh_id,
             store,
             settings,
+            accepted,
             DiscoveryPlan::off(),
             None,
             |space, _transport| host_config(space),
@@ -411,12 +417,15 @@ impl InstalledAuthority {
     /// when the plan says so, and each listed peer introduced to the
     /// transport before the mesh joins. `port` fixes the listen port (`None`
     /// or 0: system-chosen); a port in use fails the bind. `host_config` also receives the bound
-    /// transport, which a courier needs to fetch over.
+    /// transport, which a courier needs to fetch over. `accepted` as for
+    /// [`bind_resident`](Self::bind_resident).
+    #[allow(clippy::too_many_arguments)]
     pub async fn bind_resident_discovering<B, F>(
         self,
         mesh_id: [u8; 32],
         store: MeshStore<B>,
         settings: ResidentSettings,
+        accepted: Accepted,
         discovery: DiscoveryPlan,
         port: Option<u16>,
         host_config: F,
@@ -428,6 +437,7 @@ impl InstalledAuthority {
         // Both keys before anything binds: a locked custody binds nothing.
         let key = blocking(|| self.transport_identity())?;
         let author = self.mesh_author()?;
+        let (gate, offer) = self.door(&accepted)?;
         let paths = self.paths(mesh_id);
         let storage =
             ResidentStorage::open(paths.blob_store_root(), mesh_id, settings.blob_gc_every).await?;
@@ -448,14 +458,14 @@ impl InstalledAuthority {
         let (endpoint, gossip) = transport
             .space_parts()
             .ok_or(InstalledError::MissingGossip)?;
-        let synced = SyncedMesh::join(&endpoint, &gossip, store, mesh_id).await?;
+        let synced = SyncedMesh::join_gated(&endpoint, &gossip, store, mesh_id, gate).await?;
         let config = host_config(storage.space(), transport.carrier().clone());
         let host = MeshHost::new(synced, author, config);
         let mut resident = ResidentAuthority::new(host, transport, storage, settings)?;
         // A device in custody presents its documents before it does anything
         // else. One that cannot is closed again, so a later bind starts clean.
         if let Keys::Custody(custody) = &self.keys {
-            resident.keep_presence(Presence::new(custody.clone()));
+            resident.keep_presence(Presence::new(custody.clone(), offer.unwrap_or_default()));
             if let Err(error) = resident.present_first().await {
                 // The close future is not `Send` and this one must stay so:
                 // close from a blocking thread.
@@ -512,5 +522,6 @@ fn hex(bytes: [u8; 32]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+mod door;
 #[cfg(test)]
 mod tests;

@@ -99,6 +99,8 @@ enum TickRecord {
     DevicePresented,
     /// Presenting failed; non-fatal.
     PresentFailed { error: String },
+    /// The mesh's door refused peers or closed sessions since the last pass.
+    DoorActivity { refused: u64, closed: u64 },
     /// The supervisor itself failed, so the resident loop is ending.
     SupervisorFailed { error: String },
     /// The caller's shutdown signal won the lifecycle race.
@@ -122,6 +124,13 @@ impl From<&ResidentReceipt> for TickRecord {
             ResidentReceipt::DevicePresented => Self::DevicePresented,
             ResidentReceipt::PresentFailed { error } => Self::PresentFailed {
                 error: error.clone(),
+            },
+            ResidentReceipt::DoorActivity {
+                refused_at_door,
+                closed_by_rejudge,
+            } => Self::DoorActivity {
+                refused: *refused_at_door,
+                closed: *closed_by_rejudge,
             },
             ResidentReceipt::SupervisorFailed { error } => Self::SupervisorFailed {
                 error: error.clone(),

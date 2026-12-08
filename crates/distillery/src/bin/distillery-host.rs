@@ -29,7 +29,9 @@
 //! answers; `identity.wait_for_custody = false` makes it exit instead.
 //!
 //! On start the host prints one `listening` line with its carrier key, its
-//! author key, the mesh id and a ticket. A peer listing this host needs the carrier key
+//! author key, its persona's did:key, the mesh id and a ticket. Other hosts
+//! name this persona in `accept_personas` by that did:key; `--check` prints
+//! it too, with the personas this host accepts. A peer listing this host needs the carrier key
 //! and one of the addresses in the ticket; the port is chosen by the system
 //! each run unless `port` is set.
 
@@ -39,8 +41,7 @@ use std::process::ExitCode;
 use distillery::ResidentReceipt;
 use distillery::mesh_host::Step;
 use distillery::mesh_host::app::{self, AppError};
-use distillery::mesh_host::settings::{HostSettings, to_hex};
-use transport::Transport;
+use distillery::mesh_host::settings::HostSettings;
 
 fn usage() -> ExitCode {
     eprintln!("usage: distillery-host --settings <file.toml> [--check]");
@@ -98,19 +99,12 @@ async fn run(settings: HostSettings) -> Result<(), AppError> {
             last = said;
         }
     });
-    let mut resident = tokio::select! {
+    let hosting = tokio::select! {
         started = started => started?,
         _ = tokio::signal::ctrl_c() => return Ok(()),
     };
-    let key = to_hex(&resident.transport().carrier().local_peer_id().to_bytes());
-    let author = to_hex(&resident.authority().host().me());
-    let ticket = resident
-        .transport()
-        .ticket()
-        .await
-        .map_err(|e| AppError::Other(format!("ticket: {e}")))?;
-    let mesh = to_hex(&resident.authority().host().synced().mesh_id());
-    println!("listening key={key} author={author} mesh={mesh} ticket={ticket}");
+    println!("{}", hosting.listening_line().await?);
+    let mut resident = hosting.resident;
     let stop = async {
         let _ = tokio::signal::ctrl_c().await;
     };

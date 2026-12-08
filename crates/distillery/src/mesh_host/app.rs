@@ -11,12 +11,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use insigne::document::did_key::did_key;
 use mesh::{
-    AvailabilityPolicy, ErasurePolicy, HostFacts, KeepBound, LeasePolicy, MeshRetentionPolicy,
+    Accepted, AvailabilityPolicy, ErasurePolicy, HostFacts, KeepBound, LeasePolicy, MeshRetentionPolicy,
     MeshStore, PayloadRule, PolicyRevision,
 };
 use muniment::RedbBackend;
 use personae::vault::ProfileId;
+use transport::Transport;
 
 use crate::mesh_custody::CustodyError;
 use crate::mesh_host::courier::TransportCourier;
@@ -95,24 +97,82 @@ pub fn resident_settings(settings: &HostSettings) -> ResidentSettings {
     }
 }
 
-/// What `--check` prints: the effective settings and the carrier key other
-/// hosts list, or why there is none (custody locked or unreachable).
+/// What `--check` prints: the effective settings, the carrier key other
+/// hosts list and this host's persona, or why there are none (custody
+/// locked or unreachable), and the personas it accepts.
 pub fn describe(settings: &HostSettings) -> String {
     let mut out = format!("{settings:#?}\nidentity source: {}\n", settings.identity.source);
-    match carrier_key(settings) {
-        Ok(key) => out.push_str(&format!(
-            "carrier key (list this on peers): {}\n",
-            to_hex(&key)
-        )),
-        Err(error) => out.push_str(&format!("{error}\n")),
+    let persona = match keys(settings) {
+        Ok((carrier, persona)) => {
+            out.push_str(&format!(
+                "carrier key (list this on peers): {}\npersona: {}\n",
+                to_hex(&carrier),
+                did_key(&persona)
+            ));
+            Some(persona)
+        },
+        Err(error) => {
+            out.push_str(&format!("{error}\n"));
+            None
+        },
+    };
+    out.push_str(&accepting(settings, persona));
+    out
+}
+
+/// The personas a host accepts, as did:keys: its own, then the settings'.
+fn accepting(settings: &HostSettings, own: Option<[u8; 32]>) -> String {
+    let listed = match settings.accepted_personas() {
+        Ok(listed) => listed,
+        Err(error) => return format!("{error}\n"),
+    };
+    let mut out = String::from("accepts personas:\n");
+    match own {
+        Some(own) => out.push_str(&format!("  {} (this host's own)\n", did_key(&own))),
+        None => out.push_str("  this host's own\n"),
+    }
+    for master in listed.iter().filter(|master| Some(**master) != own) {
+        out.push_str(&format!("  {}\n", did_key(master)));
     }
     out
 }
 
-fn carrier_key(settings: &HostSettings) -> Result<[u8; 32], AppError> {
+/// This host's carrier key and its persona's master key.
+fn keys(settings: &HostSettings) -> Result<([u8; 32], [u8; 32]), AppError> {
     match settings.identity.is_custodian() {
-        true => custodian::carrier_key(settings),
-        false => seed::carrier_key(settings),
+        true => custodian::keys(settings),
+        false => seed::keys(settings),
+    }
+}
+
+/// A started host and the persona it speaks for.
+pub struct Hosting {
+    /// The bound resident.
+    pub resident: ResidentAuthority<RedbBackend>,
+    /// The persona's master key.
+    pub persona: [u8; 32],
+}
+
+impl Hosting {
+    /// The line a started host prints: where it can be reached, and as whom.
+    ///
+    /// # Errors
+    ///
+    /// The transport gave no ticket.
+    pub async fn listening_line(&self) -> Result<String, AppError> {
+        let resident = &self.resident;
+        let key = to_hex(&resident.transport().carrier().local_peer_id().to_bytes());
+        let author = to_hex(&resident.authority().host().me());
+        let ticket = resident
+            .transport()
+            .ticket()
+            .await
+            .map_err(|e| AppError::Other(format!("ticket: {e}")))?;
+        let mesh = to_hex(&resident.authority().host().synced().mesh_id());
+        let persona = did_key(&self.persona);
+        Ok(format!(
+            "listening key={key} author={author} persona={persona} mesh={mesh} ticket={ticket}"
+        ))
     }
 }
 
@@ -136,7 +196,7 @@ mod custodian {
         )
     }
 
-    pub fn carrier_key(_: &HostSettings) -> Result<[u8; 32], AppError> {
+    pub fn keys(_: &HostSettings) -> Result<([u8; 32], [u8; 32]), AppError> {
         Err(refused())
     }
 
@@ -157,7 +217,7 @@ mod seed {
         )
     }
 
-    pub fn carrier_key(_: &HostSettings) -> Result<[u8; 32], AppError> {
+    pub fn keys(_: &HostSettings) -> Result<([u8; 32], [u8; 32]), AppError> {
         Err(refused())
     }
 
@@ -173,12 +233,12 @@ mod seed {
 pub async fn start_when_custody_answers(
     settings: &HostSettings,
     waiting: impl FnMut(&AppError),
-) -> Result<ResidentAuthority<RedbBackend>, AppError> {
+) -> Result<Hosting, AppError> {
     let retry = settings
         .identity
         .waits_for_custody()
         .then(|| settings.identity.custody_retry());
-    retrying(retry, waiting, || start(settings)).await
+    retrying(retry, waiting, || host(settings)).await
 }
 
 /// Run `attempt` until it gives anything but [`AppError::CustodyWaiting`],
@@ -204,6 +264,11 @@ where
 
 /// Bind a resident host from settings: one attempt.
 pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBackend>, AppError> {
+    Ok(host(settings).await?.resident)
+}
+
+/// [`start`], keeping the persona the host speaks for.
+pub async fn host(settings: &HostSettings) -> Result<Hosting, AppError> {
     settings.validate()?;
     std::fs::create_dir_all(&settings.data_root)
         .map_err(|e| AppError::Other(format!("data_root: {e}")))?;
@@ -213,6 +278,8 @@ pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBack
         Some(named) => named,
         None => authority.personal_mesh_id()?,
     };
+    let persona = authority.master_public_key();
+    let accepted = Accepted::new(settings.accepted_personas()?);
     let paths = authority.paths(mesh_id);
     paths
         .prepare()
@@ -253,6 +320,7 @@ pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBack
             mesh_id,
             store,
             resident_settings(settings),
+            accepted,
             discovery_plan(settings)?,
             settings.listen_port(),
             move |space: Arc<TransportBlobSpace>, transport| {
@@ -283,7 +351,7 @@ pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBack
             .await
             .map_err(|e| AppError::Other(format!("announce: {e}")))?;
     }
-    Ok(resident)
+    Ok(Hosting { resident, persona })
 }
 
 #[cfg(test)]

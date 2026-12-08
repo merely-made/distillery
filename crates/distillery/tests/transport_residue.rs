@@ -102,7 +102,9 @@ async fn bind(
         bind: transport::BindIps::LOOPBACK,
     };
     authority
-        .bind_resident(MESH, store, settings, |space| HostConfig::supervised(space))
+        .bind_resident(MESH, store, settings, mesh::Accepted::default(), |space| {
+            HostConfig::supervised(space)
+        })
         .await
         .unwrap()
 }

@@ -18,6 +18,13 @@ bind = "wildcard"
 # A port already in use stops the host with an error naming it.
 # port = 41234
 
+# The personas whose devices this host lets into its mesh, each named by the
+# did:key another host prints as `persona=` on its "listening" line and in
+# --check. This host's own persona is always let in. A device of any other
+# persona is refused at the door, before anything syncs. Hex keys are refused:
+# write the did:key.
+# accept_personas = ["did:key:z6Mk..."]
+
 [identity]
 # required. The Personae profile name this installation speaks as.
 profile = "inkling-host"

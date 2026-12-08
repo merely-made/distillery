@@ -114,6 +114,7 @@ async fn try_bind(
             mesh_id,
             store,
             settings,
+            mesh::Accepted::default(),
             DiscoveryPlan::off(),
             port,
             move |space: Arc<TransportBlobSpace>, transport| {

@@ -54,10 +54,6 @@ path = "crates/mesh/src/store.rs"
 reason = "The mesh's store of record — muniment behind the p2panda-store adapter. Existing source-size debt; a responsibility split must preserve MeshStoreError, StoredCheckpoint, MeshPolicy and existing module visibility."
 
 [[exception]]
-path = "crates/mesh/src/sync.rs"
-reason = "Mesh sync over LogSync — the personal space's job log, replicated. Existing source-size debt; a responsibility split must preserve MeshSyncError, SyncedMesh and existing module visibility."
-
-[[exception]]
 path = "crates/mesh/src/worker.rs"
 reason = "The worker's decision function. Existing source-size debt; a responsibility split must preserve HostOffer, WorkerAction and existing module visibility."
 

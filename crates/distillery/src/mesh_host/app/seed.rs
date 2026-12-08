@@ -40,13 +40,14 @@ pub fn read_identity(settings: &HostSettings) -> Result<InMemoryProvider, AppErr
     Ok(InMemoryProvider::from_seed(*seed))
 }
 
-/// The transport key: the attested mesh author key (ruling 92, D58).
-pub fn carrier_key(settings: &HostSettings) -> Result<[u8; 32], AppError> {
+/// The transport key, the attested mesh author key (ruling 92, D58), and
+/// the persona's master key.
+pub fn keys(settings: &HostSettings) -> Result<([u8; 32], [u8; 32]), AppError> {
     let provider = read_identity(settings)?;
     let key = provider
         .derive_keypair(MESH_AUTHOR_SALT)
         .map_err(|e| AppError::Identity(e.to_string()))?;
-    Ok(key.public_key().to_bytes())
+    Ok((key.public_key().to_bytes(), provider.master_public_key().to_bytes()))
 }
 
 /// The installed authority over the seed, keys derived and attested.

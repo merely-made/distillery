@@ -151,7 +151,9 @@ async fn binding_requires_mesh_and_device_facts_from_the_caller() {
     };
 
     let resident = authority
-        .bind_resident(MESH, store, settings, |space| HostConfig::supervised(space))
+        .bind_resident(MESH, store, settings, mesh::Accepted::default(), |space| {
+            HostConfig::supervised(space)
+        })
         .await
         .unwrap();
     // The settings' loopback bind reaches the endpoint (long-runs L2).

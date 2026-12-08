@@ -15,6 +15,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use insigne::document::did_key::public_key_from_did_key;
 use mesh::{DevicePolicy, LeasePolicy, NetworkClass, ResourceId};
 use serde::Deserialize;
 
@@ -47,6 +48,11 @@ pub struct HostSettings {
     /// restart. Absent or 0 lets the system choose one each run.
     #[serde(default)]
     pub port: Option<u16>,
+    /// The personas whose devices this host admits to its mesh (persona
+    /// document D57, D65), each as its master key's `did:key:z6Mk...`. This
+    /// host's own persona is always admitted. Empty: only its own.
+    #[serde(default)]
+    pub accept_personas: Vec<String>,
     pub identity: IdentitySettings,
     #[serde(default)]
     pub discovery: DiscoverySettings,
@@ -339,6 +345,7 @@ impl HostSettings {
     pub fn validate(&self) -> Result<(), SettingsError> {
         let bad = |m: String| Err(SettingsError::Invalid(m));
         self.mesh_id_bytes()?;
+        self.accepted_personas()?;
         if self.bind != "wildcard" && self.bind != "loopback" {
             return bad(format!("bind {:?} is not \"wildcard\" or \"loopback\"", self.bind));
         }
@@ -362,6 +369,12 @@ impl HostSettings {
             .transpose()
     }
 
+    /// The master keys `accept_personas` names. A 64-hex entry is refused
+    /// with a message naming the did:key form (D65).
+    pub fn accepted_personas(&self) -> Result<Vec<[u8; 32]>, SettingsError> {
+        self.accept_personas.iter().map(|entry| persona_key(entry)).collect()
+    }
+
     pub fn loopback(&self) -> bool {
         self.bind == "loopback"
     }
@@ -370,6 +383,22 @@ impl HostSettings {
     pub fn listen_port(&self) -> Option<u16> {
         self.port.filter(|p| *p != 0)
     }
+}
+
+/// A persona's master key from its `did:key`.
+fn persona_key(entry: &str) -> Result<[u8; 32], SettingsError> {
+    let entry = entry.trim();
+    public_key_from_did_key(entry).map_err(|error| {
+        let hex = entry.len() == 64 && entry.bytes().all(|b| b.is_ascii_hexdigit());
+        SettingsError::Invalid(match hex {
+            true => format!(
+                "accept_personas {entry:?} is hex; name a persona by its master key's did:key, \"did:key:z6Mk...\", as a host prints it on its listening line"
+            ),
+            false => format!(
+                "accept_personas {entry:?} is not a persona's did:key (\"did:key:z6Mk...\"): {error}"
+            ),
+        })
+    })
 }
 
 /// 64 hex characters to 32 bytes.
@@ -469,6 +498,24 @@ path = "seed.hex"
         assert!(parse(&format!("{MIN}timeout_secs = 0\n")).is_err());
         assert!(parse(&format!("{MIN}path = \"seed.hex\"\n")).is_err());
         assert!(parse(&MIN.replace("custodian", "vault")).is_err());
+    }
+
+    /// D65: personas are named by did:key; hex is refused with a message
+    /// naming the form.
+    #[test]
+    fn accepted_personas_are_did_keys_and_hex_is_refused() {
+        let master = personae::Ed25519Keypair::from_seed([7; 32]).public_key().to_bytes();
+        let did = insigne::document::did_key::did_key(&master);
+        assert!(parse(MIN).unwrap().accepted_personas().unwrap().is_empty());
+        let named = parse(&format!("accept_personas = [\"{did}\"]\n{MIN}")).unwrap();
+        assert_eq!(named.accepted_personas().unwrap(), vec![master]);
+
+        let hex = to_hex(&master);
+        let error = parse(&format!("accept_personas = [\"{hex}\"]\n{MIN}")).unwrap_err();
+        let said = error.to_string();
+        assert!(said.contains("is hex") && said.contains("did:key:z6Mk"), "{said}");
+        let error = parse(&format!("accept_personas = [\"{did}\", \"z6Mk\"]\n{MIN}")).unwrap_err();
+        assert!(error.to_string().contains("is not a persona's did:key"), "{error}");
     }
 
     #[cfg(not(feature = "seed-identity"))]

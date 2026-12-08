@@ -19,6 +19,7 @@ use mesh::{
     BlobRef, JobId, LeaseTerms, MESH_AUTHOR_SALT, MeshEvent, ResourceId,
 };
 use distillery::mesh_host::Step;
+use insigne::document::did_key::did_key;
 use personae::{IdentityProvider, InMemoryProvider};
 
 use distillery::mesh_host::app;
@@ -36,6 +37,7 @@ fn settings(dir: &Path, seed: u8, peers: &str, extra: &str) -> HostSettings {
 data_root = {root:?}
 mesh_id = "{mesh}"
 bind = "loopback"
+accept_personas = [{accepted}]
 [identity]
 profile = "host-{seed}"
 source = "seed-file"
@@ -51,11 +53,22 @@ blob_gc_secs = 3600
 "#,
         root = dir.join("data").display().to_string(),
         mesh = to_hex(&MESH),
+        accepted = accepted(),
         seed_path = seed_path.display().to_string(),
     );
     let file = dir.join("host.toml");
     std::fs::write(&file, text).unwrap();
     HostSettings::load(&file).unwrap()
+}
+
+/// Both hosts' personas, so each admits the other to the named mesh (D57).
+fn accepted() -> String {
+    [0xa1, 0xb2]
+        .map(|seed| {
+            let master = InMemoryProvider::from_seed([seed; 32]).master_public_key();
+            format!("{:?}", did_key(&master.to_bytes()))
+        })
+        .join(", ")
 }
 
 /// A file of `len` bytes that does not repeat, written a block at a time.
@@ -265,8 +278,7 @@ async fn deliveries_land_in_the_step_stream_pieces_by_manifest_and_a_miss_is_rec
         dir_a.path(),
         0xa1,
         "",
-        "[device]
-allowed_resources = [\"mesh.echo/v1\"]",
+        "[device]\nallowed_resources = [\"mesh.echo/v1\"]",
     ))
     .await
     .expect("host a");
@@ -280,11 +292,7 @@ allowed_resources = [\"mesh.echo/v1\"]",
         .unwrap()
         .port();
     let listed = format!(r#"{{ key = "{}", addr = "127.0.0.1:{port}" }}"#, to_hex(&key_a));
-    let courier = "[courier]
-timeout_secs = 5
-retries = 1
-retry_wait_ms = 10
-cancel_poll_ms = 50";
+    let courier = "[courier]\ntimeout_secs = 5\nretries = 1\nretry_wait_ms = 10\ncancel_poll_ms = 50";
     let mut b = app::start(&settings(dir_b.path(), 0xb2, &listed, courier))
         .await
         .expect("host b");

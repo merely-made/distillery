@@ -66,6 +66,8 @@
 //! - [`sync`] — [`SyncedMesh`], mirroring Standing's synced Moot: the LogSync
 //!   catch-up + live session over the store, plus the device's authoring
 //!   path ([`SyncedMesh::author`]) and a real, non-placebo [`SyncStatus`].
+//! - [`gate`]: who a mesh admits at the door, the opener's [`Accepted`]
+//!   personas, and attestations as proofs for attested devices.
 //!
 //! See the
 //! [mesh M2 plan](https://github.com/merely-made/mere/blob/main/design_docs/archive_docs/2026-08-09_completed_plans/2026-06-30_personal_mesh_substrate_m2_plan.md)
@@ -80,6 +82,7 @@ pub mod board;
 pub mod directory;
 pub mod drop_export;
 mod fold;
+pub mod gate;
 pub mod ident;
 pub mod lease;
 pub mod namespace;
@@ -103,6 +106,7 @@ pub use author::{MeshAuthor, SigningRefusal};
 pub use board::{Job, JobBoard, JobId, JobState};
 pub use directory::{DeviceDirectory, MESH_AUTHOR_SALT, PresentationFault, attests, presents};
 pub use drop_export::{MeshDropPriorities, MeshDropPrivacy, MeshDropProfile, MeshDropSelector};
+pub use gate::{Accepted, attestation_proof, mesh_gate};
 pub use ident::{IdentError, ImplementationId, ResourceId};
 pub use lease::{
     LeaseActivity, LeaseEnd, LeaseEpoch, LeaseId, LeaseProgress, LeaseRecord, LeaseTerms,

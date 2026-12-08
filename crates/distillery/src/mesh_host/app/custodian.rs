@@ -49,15 +49,16 @@ fn mesh(settings: &HostSettings, identity: Arc<CustodyIdentity>) -> CustodianMes
     CustodianMesh::new(identity, settings.identity.device_name.clone())
 }
 
-/// This device's carrier key, which peers list.
-pub fn carrier_key(settings: &HostSettings) -> Result<[u8; 32], AppError> {
+/// This device's carrier key, which peers list, and its persona's master key.
+pub fn keys(settings: &HostSettings) -> Result<([u8; 32], [u8; 32]), AppError> {
     let custody = mesh(settings, connect(settings)?);
     let key = custody.carrier_keypair().map_err(|error| {
         AppError::Identity(format!("this device's carrier key: {error}"))
     })?;
-    Ok(personae::CarrierKeypair::keypair(&key)
+    let carrier = personae::CarrierKeypair::keypair(&key)
         .public_key()
-        .to_bytes())
+        .to_bytes();
+    Ok((carrier, custody.master_public_key()))
 }
 
 /// The installed authority over this device's keys in custody.

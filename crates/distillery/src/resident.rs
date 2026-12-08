@@ -24,6 +24,8 @@ use transport::{BlobError, BlobStore};
 
 use crate::{Distillery, DistilleryError, MaintenanceReport, RetentionSettings};
 
+mod door;
+
 /// Owner-selected cadence and retention behavior for one resident authority.
 ///
 /// There is deliberately no `Default`: a process entry point must project an
@@ -161,6 +163,14 @@ pub enum ResidentReceipt {
         /// Display form of the failure.
         error: String,
     },
+    /// The mesh's door refused peers, or closed sessions on judging them
+    /// again (D67), since the last maintenance pass.
+    DoorActivity {
+        /// Peers refused at the door since the last pass.
+        refused_at_door: u64,
+        /// Sessions closed on judging them again since the last pass.
+        closed_by_rejudge: u64,
+    },
     /// The supervisor itself failed, so the resident loop is ending.
     SupervisorFailed {
         /// Display form of the fatal supervisor error.
@@ -219,6 +229,7 @@ pub struct ResidentAuthority<B: Backend + Clone + Send + Sync + 'static> {
     settings: ResidentSettings,
     ingress: Option<IngressHandle<B>>,
     presence: Option<Presence>,
+    door: door::DoorSeen,
     #[cfg(feature = "inference-stages")]
     stages: Vec<Arc<crate::inference_stage::StageService>>,
 }
@@ -246,6 +257,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> ResidentAuthority<B> {
             settings,
             ingress: None,
             presence: None,
+            door: door::DoorSeen::default(),
             #[cfg(feature = "inference-stages")]
             stages: Vec::new(),
         })
@@ -255,7 +267,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> ResidentAuthority<B> {
     /// [`present_if_changed`](Self::present_if_changed), which the run loop
     /// calls on the maintenance cadence.
     pub fn set_presence(&mut self, custody: Arc<dyn MeshCustody>) {
-        self.keep_presence(Presence::new(custody));
+        self.keep_presence(Presence::new(custody, Default::default()));
     }
 
     pub(crate) fn keep_presence(&mut self, presence: Presence) {
@@ -477,12 +489,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> ResidentAuthority<B> {
                         },
                     };
                     observe(receipt, self.authority.board().await?);
-                    let presented = match self.present_if_changed().await {
-                        Ok(true) => Some(ResidentReceipt::DevicePresented),
-                        Ok(false) => None,
-                        Err(error) => Some(ResidentReceipt::PresentFailed { error }),
-                    };
-                    if let Some(receipt) = presented {
+                    for receipt in self.after_maintenance().await {
                         observe(receipt, self.authority.board().await?);
                     }
                 }

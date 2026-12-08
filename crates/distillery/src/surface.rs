@@ -221,6 +221,12 @@ fn receipt_label(receipt: &ResidentReceipt) -> String {
         ResidentReceipt::PresentFailed { error } => {
             format!("Resident receipt: presenting documents failed ({error})")
         },
+        ResidentReceipt::DoorActivity {
+            refused_at_door,
+            closed_by_rejudge,
+        } => format!(
+            "Resident receipt: mesh door refused {refused_at_door}, closed {closed_by_rejudge} sessions"
+        ),
         ResidentReceipt::SupervisorFailed { error } => {
             format!("Resident receipt: supervisor failed ({error})")
         },
