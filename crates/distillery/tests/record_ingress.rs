@@ -68,7 +68,7 @@ async fn resident_ingress_preserves_owner_expiry_and_shutdown() -> Result<()> {
     let synced = SyncedMesh::join(&ep, &gossip, store, MESH).await?;
     let host = MeshHost::new(
         synced,
-        author.clone(),
+        mesh::MeshAuthor::in_process(&author),
         HostConfig::supervised(storage.space()),
     );
     let mut resident = ResidentAuthority::new(host, endpoint.clone(), storage, settings)?;

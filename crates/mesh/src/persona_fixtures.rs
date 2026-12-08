@@ -6,6 +6,9 @@
 
 //! Test personas: signed persona and device documents for devices whose
 //! author key and carrier key are their own (persona document D4, D53).
+//!
+//! Test-only: built under `cfg(test)` and, for other crates' tests, behind
+//! the `fixtures` feature. The keys come from fixed seeds.
 
 use std::convert::Infallible;
 
@@ -17,13 +20,17 @@ use insigne::document::persona::PersonaDocument;
 use crate::author::MeshAuthor;
 use crate::wire::MeshEvent;
 
+/// The time every fixture document is signed at.
 pub const CREATED: &str = "2026-12-08T00:00:00Z";
+/// The label each fixture device lists its author and carrier key under.
 pub const LABEL: &str = "mesh";
 
+/// The keypair made from a seed of `seed` repeated.
 pub fn key(seed: u8) -> Ed25519Keypair {
     Ed25519Keypair::from_seed([seed; 32])
 }
 
+/// The public key of [`key`].
 pub fn public(seed: u8) -> [u8; 32] {
     key(seed).public_key().to_bytes()
 }
@@ -39,21 +46,30 @@ fn text(object: serde_json::Map<String, serde_json::Value>) -> String {
 /// One device of a test persona, by seeds.
 #[derive(Clone, Copy)]
 pub struct Seeds {
+    /// The device's tag in the persona document.
     pub tag: &'static str,
+    /// Seed of the key that signs the device document.
     pub document: u8,
+    /// Seed of the author key.
     pub author: u8,
+    /// Seed of the carrier key.
     pub carrier: u8,
 }
 
 /// A listed device: its author, carrier key, and both signed documents.
 pub struct ListedDevice {
+    /// The device's author, naming the persona and signing in process.
     pub author: MeshAuthor,
+    /// The carrier key the device document lists.
     pub carrier: [u8; 32],
+    /// The signed persona document, as text.
     pub persona_document: String,
+    /// The signed device document, as text.
     pub device_document: String,
 }
 
 impl ListedDevice {
+    /// The author key.
     pub fn author_key(&self) -> [u8; 32] {
         self.author.public_key()
     }

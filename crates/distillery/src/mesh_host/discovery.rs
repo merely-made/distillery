@@ -11,7 +11,8 @@ use std::net::SocketAddr;
 use murm_sync::IrohOverlay;
 use transport::{PeerAddr, PeerID, TransportError};
 
-/// A peer a person listed: its transport key and where to reach it.
+/// A peer a person listed: its carrier key, the key its transport binds,
+/// and where to reach it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListedPeerAddr {
     pub key: [u8; 32],

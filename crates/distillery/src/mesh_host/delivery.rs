@@ -57,7 +57,7 @@ impl DeliverySettings {
 /// How a courier fetch went, as the courier saw it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FetchReport {
-    /// The peer that served the blob, when one did.
+    /// The carrier key of the peer that served the blob, when one did.
     pub served_by: Option<[u8; 32]>,
     /// Attempts made across all peers. Zero means no lane tried anything.
     pub attempts: u32,
@@ -70,7 +70,7 @@ pub struct FetchReport {
 pub enum DeliveryOutcome {
     /// The device already held it.
     Held,
-    /// Fetched and verified from `from`.
+    /// Fetched and verified from the device at carrier key `from`.
     Delivered { from: [u8; 32], attempts: u32 },
     /// Nobody served it within the settings' attempts.
     Failed {

@@ -87,7 +87,7 @@ async fn resident_lifecycle_ticks_maintains_persists_and_closes() {
     .expect("join resident mesh");
     let host = MeshHost::new(
         synced,
-        author.clone(),
+        mesh::MeshAuthor::in_process(&author),
         HostConfig::supervised(space.clone()),
     );
     let mut resident = ResidentAuthority::new(host, transport, storage, settings)

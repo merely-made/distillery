@@ -27,6 +27,7 @@ pub struct StageOffer {
 }
 
 pub(super) struct StageReservation {
+    /// The author behind the reserving peer's carrier.
     poster: [u8; 32],
     input: mesh::BlobRef,
     until: std::time::Instant,
@@ -74,7 +75,9 @@ pub fn library_stage_catalog<B: eidetic::Store + Send + 'static>(
 }
 
 impl StageService {
-    fn discovery_permitted(&self, peer: [u8; 32]) -> Result<(), String> {
+    /// The author behind `peer`, a carrier key, when both it and this worker
+    /// may discover and reserve.
+    pub(super) fn discovery_permitted(&self, peer: [u8; 32]) -> Result<[u8; 32], String> {
         if self.stopped.load(Ordering::SeqCst)
             || self.private_locked.load(Ordering::SeqCst)
             || self.busy.load(Ordering::SeqCst)
@@ -83,7 +86,9 @@ impl StageService {
         }
         let state = self.state.read().unwrap();
         let board = state.board.as_ref().ok_or("stage board unavailable")?;
-        for author in [self.author, peer] {
+        self.carried(board)?;
+        let poster = self.poster_at(board, peer)?;
+        for author in [self.author, poster] {
             if !board
                 .devices()
                 .master_of(&author)
@@ -92,7 +97,15 @@ impl StageService {
                 return Err("stage discovery requires current keyed graph readers".into());
             }
         }
-        Ok(())
+        Ok(poster)
+    }
+
+    /// The author whose carrier the session's peer is.
+    fn poster_at(&self, board: &JobBoard, peer: [u8; 32]) -> Result<[u8; 32], String> {
+        PeerID::from_bytes(&peer)
+            .ok()
+            .and_then(|peer| crate::mesh_host::carrier::author_at(board.devices(), &peer))
+            .ok_or_else(|| "stage peer is no known device's carrier".to_string())
     }
 
     pub(super) fn reservation_permits(&self, job: &mesh::Job) -> bool {
@@ -120,11 +133,18 @@ impl StageService {
             let input = mesh::BlobRef::blake3(
                 &serde_json::to_vec(&call.request).map_err(|e| e.to_string())?,
             );
+            let poster = {
+                let state = self.state.read().unwrap();
+                state
+                    .board
+                    .as_ref()
+                    .and_then(|board| self.poster_at(board, peer).ok())
+            };
             {
                 let mut pending = self.reservation.lock().unwrap();
                 if pending
                     .as_ref()
-                    .is_some_and(|r| r.poster == peer && r.input == input)
+                    .is_some_and(|r| Some(r.poster) == poster && r.input == input)
                 {
                     pending.take();
                 }
@@ -156,19 +176,19 @@ impl StageService {
         })
         .await
         .map_err(|e| e.to_string())??;
-        self.discovery_permitted(peer)?;
+        let poster = self.discovery_permitted(peer)?;
         let response = if call.operation == StageOperation::Reserve {
             let input = mesh::BlobRef::blake3(
                 &serde_json::to_vec(&call.request).map_err(|e| e.to_string())?,
             );
             let mut pending = self.reservation.lock().unwrap();
             if pending.as_ref().is_some_and(|r| {
-                r.until > std::time::Instant::now() && (r.poster != peer || r.input != input)
+                r.until > std::time::Instant::now() && (r.poster != poster || r.input != input)
             }) {
                 return Err("stage preparation already reserved".into());
             }
             *pending = Some(StageReservation {
-                poster: peer,
+                poster,
                 input,
                 until: std::time::Instant::now() + self.settings.call_timeout,
             });

@@ -600,7 +600,7 @@ async fn exercise(
             memory_mib: 2048,
             gpu: profile.loader == "burn-wgpu",
         };
-        let mut host = MeshHost::new(sync, keys[i + 1].clone(), config);
+        let mut host = MeshHost::new(sync, mesh::MeshAuthor::in_process(&keys[i + 1]), config);
         host.set_gpu_access(worker_access[i].clone());
         hosts.push(host);
         conditions.push(condition);

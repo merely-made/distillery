@@ -97,7 +97,7 @@ pub struct DiscoverySettings {
     /// Look for peers on the local network.
     #[serde(default = "yes")]
     pub mdns: bool,
-    /// Known peers, by transport key and address.
+    /// Known peers, by carrier key and address.
     #[serde(default)]
     pub peers: Vec<ListedPeer>,
 }
@@ -119,7 +119,8 @@ fn yes() -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListedPeer {
-    /// The peer's transport key: 64 hex characters, printed by its `--check`.
+    /// The peer's carrier key, the key its transport binds: 64 hex
+    /// characters, printed by its `--check`.
     pub key: String,
     /// `host:port`, printed by its start-up line.
     pub addr: SocketAddr,

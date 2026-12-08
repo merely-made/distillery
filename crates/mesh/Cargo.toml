@@ -14,6 +14,9 @@ path = "src/lib.rs"
 
 [features]
 admitted-ingress = ["dep:transport", "dep:notochord", "dep:serde_json", "tokio/io-util", "tokio/sync", "tokio/macros"]
+# Test personas with signed persona and device documents, for other crates'
+# tests (`persona_fixtures`). Off by default; enabled only in dev-dependencies.
+fixtures = ["dep:serde_json"]
 
 [dependencies]
 murm-sync.workspace = true

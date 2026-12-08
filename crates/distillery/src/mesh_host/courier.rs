@@ -46,8 +46,9 @@ pub enum CourierError {
 
 /// Brings a named blob onto this device from somebody who has it.
 pub trait BlobCourier: Send + Sync {
-    /// Try each candidate in turn. `from` holds mesh **author** keys, which
-    /// are transport addresses since the vault lock plan's ruling 92.
+    /// Try each candidate in turn. `from` holds **carrier** keys, the
+    /// transport keys the board gives each source device
+    /// ([`carrier_of`](crate::mesh_host::carrier::carrier_of)).
     ///
     /// `Ok(false)` means nobody served it — a fact about the ring, not a fault.
     fn fetch<'a>(
@@ -378,8 +379,8 @@ impl BlobCourier for TransportCourier {
         Box::pin(async move {
             let hash = blob_hash(blob)?;
             let mut report = FetchReport::default();
-            for author in from {
-                let Ok(peer) = PeerID::from_bytes(author) else {
+            for carrier in from {
+                let Ok(peer) = PeerID::from_bytes(carrier) else {
                     continue;
                 };
                 for attempt in 0..=self.settings.retries {
@@ -391,7 +392,7 @@ impl BlobCourier for TransportCourier {
                         .await
                     {
                         Ok(Ok(())) => {
-                            report.served_by = Some(*author);
+                            report.served_by = Some(*carrier);
                             return Ok(report);
                         },
                         Ok(Err(err)) => report.last_error = Some(err.to_string()),

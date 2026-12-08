@@ -669,7 +669,7 @@ mod tests {
         };
         config.policy = mesh::DevicePolicy::conservative();
         config.lease = LeasePolicy { max_skew_ms: 0 };
-        let host = MeshHost::new(synced, server_key.clone(), config);
+        let host = MeshHost::new(synced, mesh::MeshAuthor::in_process(&server_key), config);
         let mut distillery =
             Distillery::new(host, Arc::new(NoCustody), RetentionSettings::default());
         distillery.attach_remote_sessions(service.clone());

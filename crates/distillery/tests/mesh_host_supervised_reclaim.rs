@@ -159,7 +159,7 @@ async fn spawn_host(
     config.policy = policy;
     config.lease = EXACT;
 
-    (MeshHost::new(synced, keypair, config), conditions)
+    (MeshHost::new(synced, mesh::MeshAuthor::in_process(&keypair), config), conditions)
 }
 
 /// Tick both hosts until `done` holds over everything either has done. Ticking

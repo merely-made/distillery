@@ -12,7 +12,9 @@ use mesh::{
     spec::CheckpointClass,
 };
 use muniment::Backend;
+use std::collections::BTreeSet;
 
+use crate::mesh_host::carrier::carrier_of;
 use crate::mesh_host::deliver::deliver_inputs;
 use crate::mesh_host::delivery::DeliveryOutcome;
 use crate::mesh_host::host::MeshHost;
@@ -113,24 +115,29 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
     /// Who to ask for a job's inputs, best first.
     ///
     /// The poster is the obvious holder — it named the bytes, so it had them.
-    /// Every other attested device follows, because a peer that already fetched
-    /// the blob is just as good a source and the directory knows who they are.
-    /// This device is never in the list: it has already looked locally.
+    /// Every other known device, attested or listed, follows in author order,
+    /// because a peer that already fetched the blob is just as good a source
+    /// and the directory knows who they are. This device is never in the
+    /// list: it has already looked locally.
     ///
-    /// Sources are author keys, which are transport addresses (ruling 92).
+    /// Sources are carrier keys: an attested author's own key, a listed
+    /// author's carrier key ([`carrier_of`]). An author the board knows no
+    /// carrier for is left out.
     pub(super) fn blob_sources(&self, board: &mesh::JobBoard, posted_by: [u8; 32]) -> Vec<[u8; 32]> {
         let directory = board.devices();
-        let mut sources: Vec<[u8; 32]> = Some(posted_by)
-            .filter(|author| *author != self.me && directory.is_attested(author))
-            .into_iter()
+        let others: BTreeSet<[u8; 32]> = directory
+            .entries()
+            .map(|(author, _)| *author)
+            .chain(directory.listed_entries().map(|(author, _)| author))
+            .filter(|author| *author != posted_by)
             .collect();
-        sources.extend(
-            directory
-                .entries()
-                .map(|(author, _)| *author)
-                .filter(|author| *author != posted_by && *author != self.me),
-        );
-        sources
+        Some(posted_by)
+            .into_iter()
+            .chain(others)
+            .filter(|author| *author != self.me)
+            .filter_map(|author| carrier_of(directory, &author))
+            .map(|carrier| carrier.to_bytes())
+            .collect()
     }
 
     /// Spawn a run off the decision loop.

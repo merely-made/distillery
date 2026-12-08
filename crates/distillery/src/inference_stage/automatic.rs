@@ -4,13 +4,19 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! Resident-owned placement: attested keyed peers, live offers and real leases.
+//! Resident-owned placement: known keyed peers, live offers and real leases.
+//!
+//! Stages are posted to and leased by authors, and dialled at each author's
+//! carrier key ([`carrier_of`]). The planner plans nothing until the board
+//! gives its own author this transport's key as carrier.
 
 use super::*;
 use esp::infer::decoder::stage::{StageCapacity, assign_ranges};
 use esp::infer::library::ResolvedInferenceRow;
 use std::sync::atomic::AtomicU64;
 use tokio::sync::{mpsc, oneshot};
+
+use crate::mesh_host::carrier::{author_at, carrier_of, is_carrier};
 
 pub use crate::inference_protocol::AutomaticStageSettings;
 
@@ -90,21 +96,18 @@ impl StagePlanner {
     pub fn new(
         transport: Arc<IrohTransport>,
         mesh: [u8; 32],
-        signer: personae::Ed25519Keypair,
+        signer: mesh::MeshAuthor,
         clock: Arc<dyn Clock>,
         policy: mesh::LeasePolicy,
         readers: Arc<StageReaders>,
         settings: AutomaticStageSettings,
     ) -> Result<Arc<Self>, String> {
         settings.validate()?;
-        if signer.public_key().to_bytes() != transport.local_peer_id().to_bytes() {
-            return Err("stage planner transport differs from mesh author".into());
-        }
         let (sender, receiver) = mpsc::channel(1);
         Ok(Arc::new(Self {
             transport,
             mesh,
-            signer: mesh::MeshAuthor::in_process(&signer),
+            signer,
             clock,
             policy,
             readers,
@@ -118,16 +121,41 @@ impl StagePlanner {
         }))
     }
 
+    /// Whether this planner and the device at carrier `peer` may share
+    /// stages: the board gives this planner's author its transport key, and
+    /// both authors' personas are current readers.
     fn permits(&self, peer: PeerID) -> bool {
         let board = self.board.read().unwrap();
-        [self.transport.local_peer_id().to_bytes(), peer.to_bytes()]
-            .iter()
-            .all(|author| {
-                board
-                    .devices()
-                    .master_of(author)
-                    .is_some_and(|root| (self.readers)(root))
-            })
+        let devices = board.devices();
+        let me = self.signer.public_key();
+        if !is_carrier(devices, &me, &self.transport.local_peer_id()) {
+            return false;
+        }
+        let Some(other) = author_at(devices, &peer) else {
+            return false;
+        };
+        [me, other].iter().all(|author| {
+            devices
+                .master_of(author)
+                .is_some_and(|root| (self.readers)(root))
+        })
+    }
+
+    /// The carrier `author` is dialled at, when the planner may share
+    /// stages with it.
+    fn permitted_carrier(&self, author: &[u8; 32]) -> Option<PeerID> {
+        let peer = carrier_of(self.board.read().unwrap().devices(), author)?;
+        self.permits(peer).then_some(peer)
+    }
+
+    /// Why the planner plans nothing yet, if the board does not give its
+    /// author this transport's key as carrier.
+    fn uncarried(&self) -> Option<String> {
+        let board = self.board.read().unwrap();
+        let me = self.signer.public_key();
+        (!is_carrier(board.devices(), &me, &self.transport.local_peer_id())).then(|| {
+            "stage board does not list this transport as the planner author's carrier".into()
+        })
     }
 
     /// Owner-only planning diagnostic. Planning receives public model metadata,
@@ -152,7 +180,7 @@ impl StagePlanner {
         for (peer, request, requires) in command.stages {
             if command.reply.is_closed()
                 || command.until <= std::time::Instant::now()
-                || !PeerID::from_bytes(&peer).is_ok_and(|p| self.permits(p))
+                || self.permitted_carrier(&peer).is_none()
             {
                 result = Err("stage plan expired or graph authority changed".into());
                 break;
@@ -244,26 +272,39 @@ impl StagePlanner {
         let ceiling = total.saturating_sub(*costs.last().ok_or("empty model")?);
         let mut offers = BTreeMap::new();
         let assignments = loop {
-            let candidates: Vec<_> = self
-                .board
-                .read()
-                .unwrap()
-                .devices()
-                .entries()
-                .filter_map(|(author, root)| {
-                    (*author != self.transport.local_peer_id().to_bytes() && (self.readers)(*root))
-                        .then_some(*author)
-                })
-                .take(self.settings.max_peers)
-                .collect();
+            if let Some(reason) = self.uncarried() {
+                *self.last_unavailable.lock().unwrap() = Some(reason);
+                tokio::time::sleep(Duration::from_millis(self.settings.discovery_every_ms)).await;
+                continue;
+            }
+            let me = self.signer.public_key();
+            let candidates: Vec<_> = {
+                let board = self.board.read().unwrap();
+                let devices = board.devices();
+                let known: BTreeSet<_> = devices
+                    .entries()
+                    .map(|(author, _)| *author)
+                    .chain(devices.listed_entries().map(|(author, _)| author))
+                    .collect();
+                known
+                    .into_iter()
+                    .filter(|author| {
+                        *author != me
+                            && devices
+                                .master_of(author)
+                                .is_some_and(|root| (self.readers)(root))
+                    })
+                    .take(self.settings.max_peers)
+                    .collect()
+            };
             let mut tasks = tokio::task::JoinSet::new();
             for author in candidates {
-                let Ok(peer) = PeerID::from_bytes(&author) else {
-                    continue;
-                };
-                if !self.permits(peer) || offers.contains_key(&author) {
+                if offers.contains_key(&author) {
                     continue;
                 }
+                let Some(peer) = self.permitted_carrier(&author) else {
+                    continue;
+                };
                 let transport = self.transport.clone();
                 let req = request.clone();
                 let timeout = Duration::from_millis(self.settings.discovery_timeout_ms);
@@ -294,7 +335,7 @@ impl StagePlanner {
                     Err(error) => errors.push(error.to_string()),
                 }
             }
-            offers.retain(|author, _| PeerID::from_bytes(author).is_ok_and(|p| self.permits(p)));
+            offers.retain(|author, _| self.permitted_carrier(author).is_some());
             let capacities: Vec<_> = offers
                 .iter()
                 .map(|(device, offer)| StageCapacity {
@@ -324,10 +365,9 @@ impl StagePlanner {
         };
         let mut hidden_limit = self.settings.max_hidden_bytes;
         for assignment in assignments {
-            let peer = PeerID::from_bytes(&assignment.device).map_err(|e| e.to_string())?;
-            if !self.permits(peer) {
-                return Err("stage peer retired".into());
-            }
+            let peer = self
+                .permitted_carrier(&assignment.device)
+                .ok_or("stage peer retired")?;
             let offer = &offers[&assignment.device];
             if (offer.requires.compute == mesh::ComputeClass::Gpu) != (loader == "burn-wgpu") {
                 return Err("stage compute class disagrees with backend".into());
@@ -389,15 +429,17 @@ impl StagePlanner {
                         if holder != *author {
                             return Err("stage lease assigned elsewhere".into());
                         }
+                        let peer = carrier_of(board.devices(), author)
+                            .ok_or("stage peer has no known carrier")?;
                         peers.push(StagePeer {
-                            peer: PeerID::from_bytes(author).map_err(|e| e.to_string())?,
+                            peer,
                             credential: mesh::RemoteSessionClaim::signed(
                                 &self.signer,
                                 self.mesh,
                                 *job,
                                 lease,
                                 epoch,
-                                *author,
+                                peer.to_bytes(),
                                 0,
                             )
                             .map_err(|e| e.to_string())?
@@ -439,3 +481,6 @@ impl StagePlanner {
         Ok(chain)
     }
 }
+
+#[cfg(test)]
+mod tests;

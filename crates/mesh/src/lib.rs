@@ -83,8 +83,8 @@ mod fold;
 pub mod ident;
 pub mod lease;
 pub mod namespace;
-#[cfg(test)]
-mod persona_fixtures;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod persona_fixtures;
 pub mod policy;
 pub mod projection;
 pub mod registry;

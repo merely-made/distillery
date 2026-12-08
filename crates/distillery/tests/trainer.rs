@@ -292,7 +292,7 @@ async fn run_trainer_job(
     let mut config = HostConfig::supervised(space.clone());
     config.registry = registry;
     config.clock = Arc::new(ManualClock::at(1_000));
-    let host = MeshHost::new(synced, author.clone(), config);
+    let host = MeshHost::new(synced, mesh::MeshAuthor::in_process(&author), config);
     let mut distillery = Distillery::new(host, space.clone(), RetentionSettings::default());
 
     // 3. Post the trainer job: one staged request, explicit refs and

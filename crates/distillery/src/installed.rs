@@ -376,7 +376,11 @@ impl InstalledAuthority {
             .ok_or(InstalledError::MissingGossip)?;
         let synced = SyncedMesh::join(&endpoint, &gossip, store, mesh_id).await?;
         let config = host_config(storage.space(), transport.carrier().clone());
-        let host = MeshHost::new(synced, self.mesh_author()?, config);
+        let host = MeshHost::new(
+            synced,
+            mesh::MeshAuthor::in_process(&self.mesh_author()?),
+            config,
+        );
         Ok(ResidentAuthority::new(host, transport, storage, settings)?)
     }
 }

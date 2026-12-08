@@ -164,7 +164,8 @@ impl Drop for StageRuntime {
 /// Owner factory invoked on a blocking worker inside a supervised lease.
 pub type StageFactory =
     dyn Fn(&StageRequest, &JobControl) -> Result<StageRuntime, String> + Send + Sync;
-/// Live current-epoch personal graph membership, queried by attested root.
+/// Live current-epoch personal graph membership, queried by the persona
+/// master key behind an author, attested or listed.
 /// The resident supplies this from its existing key-group owner.
 pub type StageReaders = dyn Fn([u8; 32]) -> bool + Send + Sync;
 
@@ -294,7 +295,8 @@ pub struct StageService {
 
 impl StageService {
     /// Mount one bounded, serial stage service. Admission remains closed until
-    /// the owner projects a board and its supervised resource becomes active.
+    /// the owner projects a board that gives `author` this transport's key as
+    /// its carrier, and its supervised resource becomes active.
     pub async fn mount(
         transport: Arc<IrohTransport>,
         mesh: [u8; 32],
@@ -306,9 +308,6 @@ impl StageService {
         readers: Arc<StageReaders>,
     ) -> Result<Arc<Self>, String> {
         settings.validate()?;
-        if transport.local_peer_id().to_bytes() != author {
-            return Err("stage transport must be the attested mesh author".into());
-        }
         transport
             .register_bounded_alpn(Alpn::new(STAGE_ALPN), 4, settings.call_timeout)
             .map_err(|e| e.to_string())?;
@@ -375,9 +374,24 @@ impl StageService {
     pub fn set_catalog(&self, catalog: Arc<StageCatalog>) {
         *self.catalog.write().unwrap() = Some(catalog);
     }
-    /// Authenticated transport/mesh-author identity of this worker.
+    /// Authenticated transport key of this worker: the carrier its claims
+    /// name. An attested author's carrier is the author key itself.
     pub fn server_peer(&self) -> [u8; 32] {
+        self.transport.local_peer_id().to_bytes()
+    }
+    /// The mesh author this worker leases stages as.
+    pub fn author(&self) -> [u8; 32] {
         self.author
+    }
+    /// Whether the board gives this worker's author its transport key as
+    /// carrier. Until it does, the worker admits nothing.
+    fn carried(&self, board: &JobBoard) -> Result<(), String> {
+        let peer = self.transport.local_peer_id();
+        if crate::mesh_host::carrier::is_carrier(board.devices(), &self.author, &peer) {
+            Ok(())
+        } else {
+            Err("stage board does not list this transport as its author's carrier".into())
+        }
     }
     /// Owner diagnostic only; contains protocol/authority errors, never hidden values.
     pub fn last_refusal(&self) -> Option<String> {
@@ -450,6 +464,7 @@ impl StageService {
             return Err("stage service closed".into());
         }
         let board = state.board.as_ref().ok_or("stage board not observed")?;
+        self.carried(board)?;
         for author in [claim.client(), self.author] {
             let root = board
                 .devices()
@@ -464,7 +479,7 @@ impl StageService {
                 mesh_id: self.mesh,
                 board,
                 server_author: self.author,
-                server_peer: self.author,
+                server_peer: self.server_peer(),
                 connected_peer: peer,
                 requested_device: 0,
                 offered_devices: &BTreeSet::from([0]),
@@ -746,6 +761,9 @@ impl MeshResource for StageResource {
         let Some(board) = state.board.as_ref() else {
             return false;
         };
+        if self.0.carried(board).is_err() {
+            return false;
+        }
         [self.0.author, job.posted_by].iter().all(|author| {
             board
                 .devices()
@@ -930,6 +948,9 @@ impl StageCall {
         }
     }
 }
+
+#[cfg(test)]
+mod listed_tests;
 
 #[cfg(test)]
 mod tests {

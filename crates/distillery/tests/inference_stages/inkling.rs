@@ -193,7 +193,7 @@ async fn two_endpoints(factories: Vec<Arc<StageFactory>>, row: ManifestId) -> Ou
             memory_mib: 2048,
             gpu: false,
         };
-        hosts.push(MeshHost::new(sync, keys[i + 1].clone(), config));
+        hosts.push(MeshHost::new(sync, mesh::MeshAuthor::in_process(&keys[i + 1]), config));
         requests.push(request);
     }
     let steps = Arc::new(Mutex::new(Vec::new()));

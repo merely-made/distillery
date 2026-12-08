@@ -68,7 +68,7 @@ async fn the_port_drives_the_host_and_collects_only_after_checkpoint() {
     let clock = Arc::new(ManualClock::at(1_000));
     let mut config = HostConfig::supervised(space.clone());
     config.clock = clock;
-    let host = MeshHost::new(synced, author.clone(), config);
+    let host = MeshHost::new(synced, mesh::MeshAuthor::in_process(&author), config);
     let mut distillery = Distillery::new(
         host,
         space.clone(),

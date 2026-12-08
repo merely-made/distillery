@@ -106,7 +106,7 @@ impl Device {
         config.policy = policy;
         config.lease = EXACT;
 
-        let host = MeshHost::new(synced, self.keypair, config);
+        let host = MeshHost::new(synced, mesh::MeshAuthor::in_process(&self.keypair), config);
         host.announce(self.provider.attest_derived_key(MESH_AUTHOR_SALT).unwrap())
             .await
             .expect("announce");

@@ -48,6 +48,7 @@
 
 pub mod courier;
 pub mod app;
+pub mod carrier;
 pub mod config;
 pub mod deliver;
 pub mod delivery;

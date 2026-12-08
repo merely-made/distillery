@@ -64,8 +64,8 @@ pub enum Step {
     },
     /// A job input was already on this device, so nothing was fetched.
     InputHeld { job: JobId, blob: mesh::BlobRef },
-    /// A job input was fetched from `from` and verified. `attempts` counts
-    /// every try across peers.
+    /// A job input was fetched from the device at carrier key `from` and
+    /// verified. `attempts` counts every try across peers.
     Delivered {
         job: JobId,
         blob: mesh::BlobRef,

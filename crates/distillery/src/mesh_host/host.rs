@@ -15,7 +15,6 @@ use mesh::{
     SyncedMesh, WorkerAction, next_action_with_availability, spec::CheckpointClass,
 };
 use muniment::Backend;
-use personae::Ed25519Keypair;
 
 pub use crate::mesh_host::config::{BlobSpace, HostConfig};
 use crate::mesh_host::courier::BlobCourier;
@@ -54,12 +53,12 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         self.config.facts.gpu |= gpu;
         Ok(())
     }
-    pub fn new(synced: SyncedMesh<B>, keypair: Ed25519Keypair, config: HostConfig) -> Self {
-        let me = keypair.public_key().to_bytes();
+    /// A host that signs as `author`, wherever its key is held.
+    pub fn new(synced: SyncedMesh<B>, author: mesh::MeshAuthor, config: HostConfig) -> Self {
         Self {
             synced,
-            signer: mesh::MeshAuthor::in_process(&keypair),
-            me,
+            me: author.public_key(),
+            signer: author,
             config,
             inflight: BTreeMap::new(),
             gpu: None,

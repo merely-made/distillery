@@ -48,7 +48,9 @@ thiserror = "2"
 toml = "1"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 p2panda-core = { package = "p2mere-core", version = ">=0.13.0" }
-transport.workspace = true
+# `directory`: a listed device's carrier key, looked up in its persona's
+# documents (persona document D45).
+transport = { workspace = true, features = ["directory"] }
 burn-backend = { version = "=0.23.0-pre.3", optional = true }
 burn-ir = { version = "=0.23.0-pre.3", optional = true }
 burn-remote = { version = "=0.23.0-pre.3", default-features = false, features = ["client", "server", "iroh"], optional = true }
@@ -94,6 +96,8 @@ notochord = { workspace = true, features = ["tokio"] }
 stickleback.workspace = true
 # Tests and examples bind throwaway identities (vault lock plan, ruling 96).
 transport = { workspace = true, features = ["test-identity"] }
+# Test personas whose devices' author and carrier keys differ (D53).
+mesh = { workspace = true, features = ["fixtures"] }
 burn-flex = { version = "=0.23.0-pre.3", features = ["default"] }
 gemot.workspace = true
 mien.workspace = true
