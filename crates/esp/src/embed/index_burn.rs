@@ -344,7 +344,7 @@ mod tests {
             &queries,
             &corpus,
             4,
-            &Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(0)),
+            &Device::wgpu(crate::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0),
         );
         assert_eq!(cpu.len(), gpu.len());
         for (rc, rg) in cpu.iter().zip(&gpu) {
@@ -369,7 +369,7 @@ mod tests {
     fn crossover_cpu_flat_vs_gpu_batched() {
         use std::time::Instant;
         let cpu_device = Device::flex();
-        let gpu_device = Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(0));
+        let gpu_device = Device::wgpu(crate::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
         let d = 384; // a realistic embedding dimension (MiniLM-class)
         let k = 10;
 

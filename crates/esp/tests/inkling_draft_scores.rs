@@ -21,7 +21,6 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 #[cfg(feature = "decoder-wgpu")]
-use burn::tensor::DeviceKind;
 use burn::tensor::{Device, Int, Tensor, TensorData};
 use esp::infer::decoder::Body;
 use esp::infer::inkling::{Checkpoint, DraftPlacement, InklingConfig, InklingModel, InklingSettings};
@@ -86,7 +85,7 @@ fn rows(t: Tensor<2>) -> Vec<Vec<f32>> {
 
 #[cfg(feature = "decoder-wgpu")]
 fn gpu_device() -> Device {
-    Device::wgpu(DeviceKind::DiscreteGpu(0))
+    Device::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0)
 }
 
 #[cfg(not(feature = "decoder-wgpu"))]

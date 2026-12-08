@@ -34,11 +34,8 @@ fn real_cpu_layer_streaming_matches_reference() {
 #[test]
 #[ignore = "requires pinned ESP_SMOLLM2_DIR, ESP_STREAMING_WORK_DIR and a discrete GPU"]
 fn real_gpu_layer_streaming_matches_reference() {
-    use esp::infer::decoder::{DecoderGpuKind, GpuDeviceType, probe_gpu_adapter};
-    let kind = DecoderGpuKind::DiscreteGpu(0);
-    let facts = probe_gpu_adapter(kind.clone()).unwrap();
-    assert_eq!(facts.device_type, GpuDeviceType::Discrete);
-    assert!(facts.matched_requested_class);
+    // The best GPU, its class confirmed: discrete, else integrated.
+    let (kind, facts) = esp::infer::decoder::best_gpu().unwrap();
     eprintln!("streamed inference adapter: {facts}");
     run(DecoderDevice::wgpu(kind), "burn-wgpu");
 }

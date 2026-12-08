@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use burn::tensor::activation::sigmoid;
 use burn::tensor::quantization::{QuantScheme, QuantStore, QuantValue, ScaleDtype};
-use burn::tensor::{DType, Device, DeviceKind, Tensor, TensorData};
+use burn::tensor::{DType, Device, Tensor, TensorData};
 use esp::infer::inkling::checkpoint::StoredMatrix;
 use esp::infer::inkling::quant::e4m3;
 use esp::infer::inkling::{Checkpoint, Expert, InklingConfig};
@@ -235,7 +235,7 @@ fn the_gpu_probe() {
     let (hidden, inter) = (text.hidden_size, text.intermediate_size);
     let caps = (text.mlp_gate_softcap, text.mlp_up_softcap);
     let mut checkpoint = Checkpoint::open(&directory, &config).unwrap();
-    let device = Device::wgpu(DeviceKind::DiscreteGpu(0));
+    let device = Device::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
     experts(&mut checkpoint, &device, hidden, inter, caps);
     ordinary::run(&mut checkpoint, &device, hidden);
 }

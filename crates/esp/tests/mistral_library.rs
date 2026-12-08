@@ -212,11 +212,11 @@ fn streamed_mistral_cpu_matches_reference() {
 #[test]
 #[ignore = "requires pinned Mistral checkpoint, explicit work root and a discrete GPU"]
 fn streamed_mistral_gpu_matches_reference() {
-    use esp::infer::decoder::{DecoderGpuKind, probe_gpu_adapter};
-    let adapter = probe_gpu_adapter(DecoderGpuKind::DiscreteGpu(0)).unwrap();
+    use esp::infer::decoder::probe_gpu_adapter;
+    let adapter = probe_gpu_adapter(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0).unwrap();
     assert!(adapter.matched_requested_class, "{adapter}");
     run(
-        DecoderDevice::wgpu(DecoderGpuKind::DiscreteGpu(0)),
+        DecoderDevice::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0),
         "burn-wgpu",
     );
 }

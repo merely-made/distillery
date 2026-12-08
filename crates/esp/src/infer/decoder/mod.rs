@@ -79,7 +79,7 @@ pub use model::{DecoderModel, KvCache, LoadedDecoder};
 #[cfg(feature = "decoder-wgpu")]
 use burn::tensor::Device;
 #[cfg(feature = "decoder-wgpu")]
-pub use gpu_probe::{DecoderGpuKind, GpuAdapterFacts, GpuDeviceType, probe_gpu_adapter};
+pub use gpu_probe::{DecoderGpuKind, GpuAdapterFacts, GpuDeviceType, best_gpu, probe_gpu_adapter};
 #[cfg(feature = "decoder-lora")]
 pub use lora::{PEFT_LORA_NDARRAY_LOADER, PeftLoraAdapterLoader};
 pub use provider::{DecoderGeneration, DecoderProvider};

@@ -12,7 +12,6 @@
 use std::path::PathBuf;
 
 #[cfg(feature = "decoder-wgpu")]
-use burn::tensor::DeviceKind;
 use burn::tensor::{Device, Int, Tensor, TensorData};
 use esp::infer::InferError;
 use esp::infer::decoder::Body;
@@ -28,7 +27,7 @@ const ROWS_TOLERANCE: f32 = 1e-5;
 fn device() -> Device {
     match std::env::var("ESP_INKLING_DEVICE").as_deref() {
         #[cfg(feature = "decoder-wgpu")]
-        Ok("gpu") => Device::wgpu(DeviceKind::DiscreteGpu(0)),
+        Ok("gpu") => Device::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0),
         #[cfg(not(feature = "decoder-wgpu"))]
         Ok("gpu") => panic!("ESP_INKLING_DEVICE=gpu needs feature decoder-wgpu"),
         Ok("cpu") | Err(_) => Device::flex(),

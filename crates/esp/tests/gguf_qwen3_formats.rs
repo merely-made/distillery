@@ -55,7 +55,7 @@ fn device(loader: &str) -> DecoderDevice {
         return DecoderDevice::flex();
     }
     assert_eq!(loader, "burn-wgpu");
-    let kind = esp::infer::decoder::DecoderGpuKind::DiscreteGpu(0);
+    let kind = esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0;
     let facts = esp::infer::decoder::probe_gpu_adapter(kind.clone()).unwrap();
     assert!(facts.matched_requested_class, "no discrete GPU: {facts:?}");
     DecoderDevice::wgpu(kind)

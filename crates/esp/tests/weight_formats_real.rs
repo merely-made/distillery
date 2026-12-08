@@ -127,13 +127,8 @@ fn measure_real_weight_format() {
         assert_eq!(loader, "burn-wgpu");
         #[cfg(feature = "decoder-wgpu")]
         {
-            let kind = esp::infer::decoder::DecoderGpuKind::DiscreteGpu(0);
-            let facts = esp::infer::decoder::probe_gpu_adapter(kind.clone()).unwrap();
-            assert!(facts.matched_requested_class);
-            assert_eq!(
-                facts.device_type,
-                esp::infer::decoder::GpuDeviceType::Discrete
-            );
+            // The best GPU, its class confirmed: discrete, else integrated.
+            let (kind, _facts) = esp::infer::decoder::best_gpu().unwrap();
             DecoderDevice::wgpu(kind)
         }
         #[cfg(not(feature = "decoder-wgpu"))]
