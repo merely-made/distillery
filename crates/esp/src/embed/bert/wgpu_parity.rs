@@ -27,7 +27,7 @@ fn cpu_device() -> Device {
     Device::flex()
 }
 fn gpu_device() -> Device {
-    Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(0))
+    Device::wgpu(crate::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0)
 }
 
 /// Deterministic pseudo-weights: smooth, small, salt-separated so no two

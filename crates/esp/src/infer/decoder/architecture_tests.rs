@@ -314,6 +314,6 @@ fn gpu_architecture_streaming_and_stages_match_reference() {
         "qwen2_moe",
         "qwen2_moe_normalized",
     ] {
-        check_on(name, Device::wgpu(DecoderGpuKind::DiscreteGpu(0)));
+        check_on(name, Device::wgpu(crate::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0));
     }
 }

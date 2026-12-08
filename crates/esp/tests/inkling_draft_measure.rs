@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use burn::tensor::{Device, DeviceKind, Int, Tensor};
+use burn::tensor::{Device, Int, Tensor};
 use esp::infer::InferError;
 use esp::infer::chat::ChatMessage;
 use esp::infer::decoder::{Body, ImageSlot, TokenPicker, generate_ids_with};
@@ -192,7 +192,7 @@ fn what_drafting_buys_on_the_laptop_gpu() {
     let mut vram = VramPeak::start();
     let config = InklingConfig::from_json_bytes(&std::fs::read(directory.join("config.json")).unwrap()).unwrap();
     let checkpoint = Checkpoint::open(&directory, &config).unwrap();
-    let device = Device::wgpu(DeviceKind::DiscreteGpu(0));
+    let device = Device::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
     let settings = InklingSettings { draft: placement, ..InklingSettings::gpu(gigabytes << 30, 0) };
     let started = Instant::now();
     let inner = InklingModel::load(checkpoint, &settings, &device).unwrap();

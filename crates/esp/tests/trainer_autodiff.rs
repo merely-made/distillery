@@ -289,15 +289,15 @@ fn cases_with_different_lengths_are_refused_by_name() {
     );
 }
 
-/// The same loss-decrease claim on the discrete GPU.
+/// The same loss-decrease claim on the best GPU (discrete, else integrated).
 ///
 /// Strict improvement only: f32 summation order differs between the ndarray
 /// and wgpu lanes, so the numbers are not expected to reproduce the CPU
 /// run's — the v0 GPU receipt's posture, unchanged.
 #[test]
 #[cfg(feature = "decoder-wgpu")]
-fn training_strictly_reduces_the_loss_on_the_discrete_gpu() {
-    let device = Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(0));
+fn training_strictly_reduces_the_loss_on_the_gpu() {
+    let device = Device::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
     let settings = settings(&["v_proj"], 8);
     let cases = train_cases();
 
@@ -320,7 +320,7 @@ fn training_strictly_reduces_the_loss_on_the_discrete_gpu() {
         );
     }
     println!(
-        "autodiff v1 discrete gpu: loss {:.6} -> {:.6} over {} steps, cold {cold:?}, warm {warm:?}",
+        "autodiff v1 gpu: loss {:.6} -> {:.6} over {} steps, cold {cold:?}, warm {warm:?}",
         trained.initial_loss, trained.trained_loss, settings.steps,
     );
 }

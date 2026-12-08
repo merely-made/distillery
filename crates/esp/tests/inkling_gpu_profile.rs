@@ -19,7 +19,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use burn::tensor::{DType, Device, DeviceKind, Int, Tensor, TensorData};
+use burn::tensor::{DType, Device, Int, Tensor, TensorData};
 use esp::infer::decoder::Body;
 use esp::infer::inkling::{Checkpoint, InklingConfig, InklingModel, InklingSettings, probe};
 use serde::Deserialize;
@@ -69,7 +69,7 @@ fn where_a_gpu_token_goes() {
 
     let config = InklingConfig::from_json_bytes(&std::fs::read(directory.join("config.json")).unwrap()).unwrap();
     let checkpoint = Checkpoint::open(&directory, &config).unwrap();
-    let device = Device::wgpu(DeviceKind::DiscreteGpu(0));
+    let device = Device::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
     let model = InklingModel::load(checkpoint, &InklingSettings::gpu(gigabytes << 30, host_gigabytes << 30), &device).unwrap();
     println!("sync per span: {sync}, {tokens} tokens, {gigabytes} GiB of experts on the device, {host_gigabytes} GiB on the host");
 
@@ -161,7 +161,7 @@ fn where_a_gpu_token_goes() {
 #[test]
 #[ignore = "needs the laptop GPU"]
 fn a_widen_in_isolation() {
-    let device = Device::wgpu(DeviceKind::DiscreteGpu(0));
+    let device = Device::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
     for (rows, columns) in [(2304usize, 3072usize), (2304, 1152), (3072, 2304), (2304, 32_768)] {
         let make = |dtype: DType, size: usize| {
             let data = TensorData::try_from_bytes_vec((0..rows * columns).flat_map(|_| if size == 4 { [0u8, 0, 0x80, 0x3f] } else { [0u8, 0x3c, 0, 0] }.into_iter().take(size)).collect::<Vec<u8>>(), [rows, columns], dtype).unwrap();

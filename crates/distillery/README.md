@@ -40,8 +40,8 @@ and retains its source bytes alongside the render settings. `ModelDecider`
 binds that renderer and the provider's content identities to an ESP model
 session. Each checkpoint carries the session identity and template hash.
 `ModelDecider::replay` checks both before replaying the recorded tokens.
-`discrete_gpu_decider` (with `inference-gpu`) binds the decoder loaded on
-the first discrete GPU. The module knows nothing of who
+`gpu_decider` (with `inference-gpu`) binds the decoder loaded on
+the first discrete GPU, else the first integrated one. The module knows nothing of who
 asks or of what a decision authorizes. `tests/decision_turn.rs` runs a real
 turn and is ignored without `ESP_QWEN3_DIR`.
 

@@ -42,11 +42,8 @@ fn library_cpu_matches_independent_greedy_reference() {
 #[test]
 #[ignore = "requires pinned ESP_SMOLLM2_DIR and a discrete GPU"]
 fn library_gpu_matches_independent_greedy_reference() {
-    use esp::infer::decoder::{DecoderGpuKind, GpuDeviceType, probe_gpu_adapter};
-    let kind = DecoderGpuKind::DiscreteGpu(0);
-    let adapter = probe_gpu_adapter(kind.clone()).unwrap();
-    assert_eq!(adapter.device_type, GpuDeviceType::Discrete);
-    assert!(adapter.matched_requested_class);
+    // The best GPU, its class confirmed: discrete, else integrated.
+    let (kind, adapter) = esp::infer::decoder::best_gpu().unwrap();
     library_matches_reference(
         DecoderDevice::wgpu(kind),
         "burn-wgpu",

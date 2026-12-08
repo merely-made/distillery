@@ -423,7 +423,7 @@ mod tests {
     #[cfg(feature = "decoder-wgpu")]
     #[test]
     fn gpu_preserves_half_and_multiplies_imported_blocks() {
-        let device = Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(0));
+        let device = Device::wgpu(crate::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
         for format in [
             WeightFormat::F16,
             WeightFormat::Q8Block32,
@@ -436,7 +436,7 @@ mod tests {
     #[cfg(feature = "decoder-wgpu")]
     #[test]
     fn gpu_q4_real_projection_shape_fits_workgroup_memory() {
-        let device = Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(0));
+        let device = Device::wgpu(crate::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
         check(device.clone(), WeightFormat::Q4Block32, 960, 30);
         check(device, WeightFormat::Q4Block32, 960, 1);
     }
@@ -457,7 +457,7 @@ mod tests {
             .filter(|(name, _, _)| !name.starts_with("model.layers."))
             .cloned()
             .collect();
-        let device = Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(0));
+        let device = Device::wgpu(crate::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
         let mut baseline: Option<Vec<f32>> = None;
         for format in [
             WeightFormat::F16,

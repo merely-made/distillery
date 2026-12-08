@@ -236,7 +236,7 @@ fn qwen3_cpu_model_row() {
 fn qwen2_gpu_model_row() {
     run(
         "qwen2",
-        DecoderDevice::wgpu(esp::infer::decoder::DecoderGpuKind::DiscreteGpu(0)),
+        DecoderDevice::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0),
         "burn-wgpu",
     );
 }
@@ -246,7 +246,7 @@ fn qwen2_gpu_model_row() {
 fn qwen3_gpu_model_row() {
     run(
         "qwen3",
-        DecoderDevice::wgpu(esp::infer::decoder::DecoderGpuKind::DiscreteGpu(0)),
+        DecoderDevice::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0),
         "burn-wgpu",
     );
 }

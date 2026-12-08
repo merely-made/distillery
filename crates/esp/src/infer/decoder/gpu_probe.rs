@@ -292,6 +292,36 @@ fn facts(info: wgpu::AdapterInfo, matched_requested_class: bool) -> GpuAdapterFa
 
 /// On the browser there is one device and no enumeration, so there is nothing
 /// to mirror and nothing this probe could add over simply asking for it.
+/// The best GPU this machine has: the first discrete adapter, otherwise the
+/// first integrated one (Apple silicon, most laptops without a separate card).
+/// Each is taken only when the probe confirms its class, never through the
+/// unclassified fallback list. The refusal names both classes it tried.
+///
+/// # Errors
+/// [`InferError::Backend`] when neither class is present and confirmed.
+#[cfg(not(target_family = "wasm"))]
+pub fn best_gpu() -> Result<(DecoderGpuKind, GpuAdapterFacts), InferError> {
+    let confirmed = |kind: DecoderGpuKind, class: GpuDeviceType| {
+        let facts = probe_gpu_adapter(kind.clone())?;
+        if facts.device_type == class && facts.matched_requested_class {
+            Ok((kind, facts))
+        } else {
+            Err(InferError::Backend(format!(
+                "a {class} GPU was requested, but the runtime would bind {facts}"
+            )))
+        }
+    };
+    confirmed(DecoderGpuKind::DiscreteGpu(0), GpuDeviceType::Discrete).or_else(|discrete| {
+        confirmed(DecoderGpuKind::IntegratedGpu(0), GpuDeviceType::Integrated)
+            .map_err(|integrated| InferError::Backend(format!("{discrete}; {integrated}")))
+    })
+}
+
+#[cfg(target_family = "wasm")]
+pub fn best_gpu() -> Result<(DecoderGpuKind, GpuAdapterFacts), InferError> {
+    probe_gpu_adapter(DecoderGpuKind::DefaultDevice).map(|facts| (DecoderGpuKind::DefaultDevice, facts))
+}
+
 #[cfg(target_family = "wasm")]
 pub fn probe_gpu_adapter(_kind: DecoderGpuKind) -> Result<GpuAdapterFacts, InferError> {
     Err(InferError::Backend(
@@ -305,26 +335,61 @@ pub fn probe_gpu_adapter(_kind: DecoderGpuKind) -> Result<GpuAdapterFacts, Infer
 mod tests {
     use super::*;
 
-    /// The forcing question, on real hardware: the discrete GPU this machine
-    /// has is the one the runtime would bind, and it is reported as discrete
-    /// rather than substituted from the unclassified list.
-    #[test]
-    fn the_discrete_probe_names_a_real_discrete_adapter() {
-        let facts = probe_gpu_adapter(DecoderGpuKind::DiscreteGpu(0))
-            .expect("this machine has a discrete GPU on the auto backend");
-        println!("discrete adapter 0: {facts}");
+    /// The forcing question, on real hardware: the adapter of `class` this
+    /// machine has is the one the runtime would bind, and it is reported as
+    /// that class rather than substituted from the unclassified list. A
+    /// machine without one says so and passes: the other class's test, and
+    /// `best_gpu`'s, still run.
+    fn probe_names_a_real(kind: DecoderGpuKind, class: GpuDeviceType) {
+        let facts = match probe_gpu_adapter(kind.clone()) {
+            Ok(facts) => facts,
+            Err(refusal) => {
+                println!("no {class} GPU here, skipped: {refusal}");
+                return;
+            },
+        };
+        println!("{kind:?}: {facts}");
         assert_eq!(
-            facts.device_type,
-            GpuDeviceType::Discrete,
-            "an adapter reported as anything but discrete means cubecl substituted one: {facts:?}"
+            facts.device_type, class,
+            "an adapter reported as another class means cubecl substituted one: {facts:?}"
         );
         assert!(
             facts.matched_requested_class,
-            "a discrete answer that came out of the unclassified fallback list is the \
-             silent substitution this probe exists to catch: {facts:?}"
+            "an answer that came out of the unclassified fallback list is the silent \
+             substitution this probe exists to catch: {facts:?}"
         );
         assert!(!facts.name.trim().is_empty(), "{facts:?}");
         assert!(!facts.backend.trim().is_empty(), "{facts:?}");
+    }
+
+    #[test]
+    fn the_discrete_probe_names_a_real_discrete_adapter() {
+        probe_names_a_real(DecoderGpuKind::DiscreteGpu(0), GpuDeviceType::Discrete);
+    }
+
+    #[test]
+    fn the_integrated_probe_names_a_real_integrated_adapter() {
+        probe_names_a_real(DecoderGpuKind::IntegratedGpu(0), GpuDeviceType::Integrated);
+    }
+
+    /// The GPU tests bind `best_gpu`: discrete first, integrated otherwise,
+    /// each confirmed as its class.
+    #[test]
+    fn the_best_gpu_is_a_confirmed_discrete_or_integrated_adapter() {
+        let (kind, facts) = best_gpu().expect("this machine has a discrete or integrated GPU");
+        println!("best: {kind:?}: {facts}");
+        let class = match kind {
+            DecoderGpuKind::DiscreteGpu(0) => GpuDeviceType::Discrete,
+            DecoderGpuKind::IntegratedGpu(0) => GpuDeviceType::Integrated,
+            other => panic!("best_gpu chose {other:?}"),
+        };
+        assert_eq!(facts.device_type, class, "{facts:?}");
+        assert!(facts.matched_requested_class, "{facts:?}");
+        if probe_gpu_adapter(DecoderGpuKind::DiscreteGpu(0))
+            .is_ok_and(|discrete| discrete.device_type == GpuDeviceType::Discrete && discrete.matched_requested_class)
+        {
+            assert_eq!(class, GpuDeviceType::Discrete, "a confirmed discrete GPU comes first");
+        }
     }
 
     /// The absent case is a refusal carrying the index it could not satisfy —

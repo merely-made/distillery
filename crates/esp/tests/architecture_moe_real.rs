@@ -14,7 +14,7 @@ use eidetic::{
     typed::{TypedPayload, save_typed},
 };
 use esp::infer::decoder::{
-    DecoderConfig, DecoderDevice, DecoderGpuKind, checkpoint::CheckpointReader,
+    DecoderConfig, DecoderDevice, checkpoint::CheckpointReader,
     streaming::StreamingOptions,
 };
 use esp::infer::layer_library::import_layered_model;
@@ -120,8 +120,8 @@ fn larger_than_ram_moe_completes_with_selected_expert_streaming() {
     };
     let resolved = pollster::block_on(resolve_library_session(&mut store, row)).unwrap();
     let store = Arc::new(Mutex::new(store));
-    let device = DecoderDevice::wgpu(DecoderGpuKind::DiscreteGpu(0));
-    let adapter = esp::infer::decoder::probe_gpu_adapter(DecoderGpuKind::DiscreteGpu(0)).unwrap();
+    let device = DecoderDevice::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
+    let adapter = esp::infer::decoder::probe_gpu_adapter(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0).unwrap();
     assert!(
         adapter.matched_requested_class,
         "requested discrete GPU: {adapter}"

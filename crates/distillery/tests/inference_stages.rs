@@ -286,7 +286,7 @@ async fn real_smollm2_f16_stages_match_and_recover_under_supervised_leases() {
 fn device(loader: &str) -> DecoderDevice {
     match loader {
         #[cfg(feature = "inference-gpu")]
-        "burn-wgpu" => DecoderDevice::wgpu(esp::infer::decoder::DecoderGpuKind::DiscreteGpu(0)),
+        "burn-wgpu" => DecoderDevice::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0),
         "burn-flex" => DecoderDevice::flex(),
         _ => DecoderDevice::flex(),
     }

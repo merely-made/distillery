@@ -61,7 +61,7 @@ fn qwen3_makes_one_schema_bound_decision_that_replays() {
     let (device, placement) = if std::env::var_os("ESP_DECISION_CPU").is_some() {
         (DecoderDevice::flex(), "burn-flex".to_string())
     } else {
-        let (device, facts) = distillery::inference::discrete_gpu_inference_device().unwrap();
+        let (device, facts) = distillery::inference::best_gpu_inference_device().unwrap();
         (device, format!("burn-wgpu on {facts}"))
     };
     let loaded = Instant::now();

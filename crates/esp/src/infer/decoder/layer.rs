@@ -270,7 +270,7 @@ mod tests_wgpu {
         let cpu = layer_out(&config, &Device::flex());
         let gpu = layer_out(
             &config,
-            &Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(0)),
+            &Device::wgpu(crate::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0),
         );
         let max_diff = cpu
             .iter()

@@ -18,9 +18,9 @@ use std::time::Instant;
 
 use burn::tensor::activation::sigmoid;
 use burn::tensor::quantization::{QuantScheme, QuantStore, QuantValue, QuantizedBytes, ScaleDtype};
-use burn::tensor::{DType, Device, DeviceKind, Tensor, TensorData};
+use burn::tensor::{DType, Device, Tensor, TensorData};
 use esp::infer::decoder::weight_format::{WeightFormat, convert_artifact, extract};
-use esp::infer::decoder::{DecoderGpuKind, probe_gpu_adapter};
+use esp::infer::decoder::probe_gpu_adapter;
 use esp::infer::inkling::{Checkpoint, Expert, InklingConfig};
 use safetensors::SafeTensors;
 use safetensors::tensor::{Dtype, TensorView};
@@ -358,8 +358,8 @@ fn expert_layouts_compared() {
     let (hidden, inter) = (text.hidden_size, text.intermediate_size);
     let caps = (text.mlp_gate_softcap, text.mlp_up_softcap);
     let mut checkpoint = Checkpoint::open(&directory, &config).unwrap();
-    let device = Device::wgpu(DeviceKind::DiscreteGpu(0));
-    match probe_gpu_adapter(DecoderGpuKind::DiscreteGpu(0)) {
+    let device = Device::wgpu(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0);
+    match probe_gpu_adapter(esp::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0) {
         Ok(facts) => println!("adapter: {facts}"),
         Err(error) => println!("adapter probe failed: {error:?}"),
     }

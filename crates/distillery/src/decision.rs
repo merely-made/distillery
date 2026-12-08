@@ -165,14 +165,14 @@ pub use inkling::streamed_blob_id;
 pub use inkling::inkling_gpu_decider;
 
 /// Load a decoder from its config, tokenizer and safetensors bytes onto the
-/// first discrete GPU and bind it to `render`. The rendered prompt is taken
+/// first discrete GPU, else the first integrated one, and bind it to `render`. The rendered prompt is taken
 /// literally; `template_eos` names an end-of-turn token the base config
 /// lacks. The placement the runtime bound is part of the provider identity.
 ///
 /// # Errors
-/// When no discrete adapter would be bound or the decoder does not load.
+/// When no discrete or integrated adapter would be bound or the decoder does not load.
 #[cfg(feature = "inference-gpu")]
-pub fn discrete_gpu_decider(
+pub fn gpu_decider(
     config: &[u8],
     tokenizer: &[u8],
     weights: &[u8],
@@ -182,7 +182,7 @@ pub fn discrete_gpu_decider(
 ) -> Result<ModelDecider, DecideError> {
     use esp::infer::decoder::DecoderProvider;
     let (device, facts) =
-        crate::inference::discrete_gpu_inference_device().map_err(DecideError::Unsupported)?;
+        crate::inference::best_gpu_inference_device().map_err(DecideError::Unsupported)?;
     let placement = format!("burn-wgpu on {facts}");
     let provider =
         DecoderProvider::from_bytes(config, tokenizer, weights, model_id, placement, &device)?
