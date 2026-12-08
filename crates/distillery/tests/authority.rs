@@ -90,7 +90,7 @@ async fn the_port_drives_the_host_and_collects_only_after_checkpoint() {
         .host()
         .synced()
         .author(
-            &author,
+            &mesh::MeshAuthor::in_process(&author),
             &MeshEvent::JobPostedV2 {
                 spec: Box::new(JobSpec::simple(
                     ResourceId::parse("mesh.blake3/v1").unwrap(),

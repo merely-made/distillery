@@ -20,7 +20,7 @@
 //! A job's identity is its posting operation's hash (content-addressed, like
 //! everything on the DAG).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use p2panda_core::Operation;
 use serde::{Deserialize, Serialize};
@@ -192,6 +192,9 @@ impl JobBoard {
         let mut retained: BTreeMap<JobId, LeaseRecord> = BTreeMap::new();
         // Which device is behind each author key.
         let mut devices = DeviceDirectory::default();
+        // Presented documents, taken once every operation is gathered.
+        let mut persona_documents = BTreeSet::new();
+        let mut device_documents = BTreeSet::new();
 
         // Seed the gather maps from the accepted checkpoint. The all-zero
         // synthetic claim key sorts before any real operation hash, preserving
@@ -246,6 +249,10 @@ impl JobBoard {
                 continue;
             }
             let author = *op.header.verifying_key.as_bytes();
+            let named = op.header.extensions.persona;
+            if let Some(master) = named {
+                devices.name(author, master);
+            }
             match event {
                 MeshEvent::JobPosted { kind, payload, .. } => {
                     posted.insert(
@@ -385,9 +392,28 @@ impl JobBoard {
                     // Defence in depth behind the store's admission check.
                     devices.admit(author, &attestation);
                 },
+                MeshEvent::DevicePresented {
+                    persona_document,
+                    device_document,
+                } => {
+                    // Defence in depth behind the store's admission check.
+                    if crate::directory::presents(
+                        author,
+                        named,
+                        &persona_document,
+                        &device_document,
+                    )
+                    .is_ok()
+                    {
+                        persona_documents.insert(persona_document);
+                        device_documents.insert(device_document);
+                    }
+                },
                 MeshEvent::RetentionCheckpoint { .. } | MeshEvent::HistoryPruned { .. } => {},
             }
         }
+
+        devices.take_presented(persona_documents, device_documents);
 
         // Resolve phase.
         let mut jobs = BTreeMap::new();
@@ -502,7 +528,7 @@ impl JobBoard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire::to_operation;
+    use crate::wire::in_process::to_operation;
     use identity::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
     use serde::Serialize;
 

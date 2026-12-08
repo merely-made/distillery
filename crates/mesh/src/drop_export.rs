@@ -144,6 +144,7 @@ impl MeshDropSelector {
             // content at all — and a catch-up without it cannot resolve who to
             // fetch blobs from, so it always travels.
             MeshEvent::DeviceAttested { .. }
+            | MeshEvent::DevicePresented { .. }
             | MeshEvent::JobClaimed { .. }
             | MeshEvent::HistoryPruned { .. } => true,
         }
@@ -152,7 +153,9 @@ impl MeshDropSelector {
     fn priority(&self, event: &MeshEvent) -> u32 {
         match event {
             // Nothing else can be acted on without knowing who the authors are.
-            MeshEvent::DeviceAttested { .. } => self.priorities.retention_checkpoint,
+            MeshEvent::DeviceAttested { .. } | MeshEvent::DevicePresented { .. } => {
+                self.priorities.retention_checkpoint
+            },
             MeshEvent::RetentionCheckpoint { .. } => self.priorities.retention_checkpoint,
             MeshEvent::HistoryPruned { .. } => self.priorities.history_pruned,
             MeshEvent::JobDone { .. }
@@ -213,7 +216,8 @@ mod tests {
 
     use crate::retention::{JobBoardSnapshot, LogFrontier, PolicyRevision, RetentionCheckpoint};
     use crate::store::MeshStore;
-    use crate::wire::{JobKind, to_operation};
+    use crate::wire::JobKind;
+    use crate::wire::in_process::to_operation;
 
     const MESH: [u8; 32] = [0x4d; 32];
 

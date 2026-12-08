@@ -310,7 +310,7 @@ async fn post_job(
         .host()
         .synced()
         .author(
-            poster_key,
+            &mesh::MeshAuthor::in_process(poster_key),
             &MeshEvent::JobPostedV2 {
                 spec: Box::new(
                     JobSpec::simple(
@@ -366,7 +366,7 @@ async fn remote_provider(
     model_dir: &Path,
 ) -> Result<(Arc<BertEmbeddingProvider>, f64, Device), String> {
     let credential = RemoteSessionClaim::signed(
-        poster_key,
+        &mesh::MeshAuthor::in_process(poster_key),
         MESH,
         run.job,
         run.lease,
@@ -374,6 +374,7 @@ async fn remote_provider(
         service.server_peer(),
         0,
     )
+    .map_err(|error| error.to_string())?
     .encode()
     .map_err(|error| error.to_string())?;
     let endpoint = client.endpoint().clone();
@@ -623,7 +624,7 @@ async fn run_remote(
         .host()
         .synced()
         .author(
-            &poster_key,
+            &mesh::MeshAuthor::in_process(&poster_key),
             &MeshEvent::DeviceAttested {
                 attestation: Box::new(
                     poster_provider
@@ -638,7 +639,7 @@ async fn run_remote(
         .host()
         .synced()
         .author(
-            &server_key,
+            &mesh::MeshAuthor::in_process(&server_key),
             &MeshEvent::DeviceAttested {
                 attestation: Box::new(
                     server_provider
@@ -653,7 +654,7 @@ async fn run_remote(
         .host()
         .synced()
         .author(
-            &poster_key,
+            &mesh::MeshAuthor::in_process(&poster_key),
             &MeshEvent::JobPostedV2 {
                 spec: Box::new(
                     JobSpec::simple(
@@ -878,7 +879,7 @@ async fn run_remote(
         .host()
         .synced()
         .author(
-            &server_key,
+            &mesh::MeshAuthor::in_process(&server_key),
             &MeshEvent::LeaseRevokedByOwner {
                 job: closed_job.0,
                 lease: closed_run.lease.0,

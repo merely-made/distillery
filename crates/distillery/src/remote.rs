@@ -450,7 +450,7 @@ mod tests {
         )
         .leased(LeaseTerms::new(60_000, 10_000));
         let post = to_operation(
-            &poster_key,
+            &mesh::MeshAuthor::in_process(&poster_key),
             MESH,
             &MeshEvent::JobPostedV2 {
                 spec: Box::new(spec.clone()),
@@ -459,10 +459,11 @@ mod tests {
             },
             0,
             None,
-        );
+        )
+        .unwrap();
         let job = JobId(*post.hash.as_bytes());
         let holder_claim = to_operation(
-            &server_key,
+            &mesh::MeshAuthor::in_process(&server_key),
             MESH,
             &MeshEvent::JobClaimed {
                 job: job.0,
@@ -470,9 +471,10 @@ mod tests {
             },
             0,
             None,
-        );
+        )
+        .unwrap();
         let grant = to_operation(
-            &server_key,
+            &mesh::MeshAuthor::in_process(&server_key),
             MESH,
             &MeshEvent::LeaseGranted {
                 job: job.0,
@@ -482,10 +484,11 @@ mod tests {
             },
             1,
             Some(*holder_claim.hash.as_bytes()),
-        );
+        )
+        .unwrap();
         let lease = LeaseId(*grant.hash.as_bytes());
         let poster_attestation = to_operation(
-            &poster_key,
+            &mesh::MeshAuthor::in_process(&poster_key),
             MESH,
             &MeshEvent::DeviceAttested {
                 attestation: Box::new(
@@ -496,9 +499,10 @@ mod tests {
             },
             1,
             Some(*post.hash.as_bytes()),
-        );
+        )
+        .unwrap();
         let server_attestation = to_operation(
-            &server_key,
+            &mesh::MeshAuthor::in_process(&server_key),
             MESH,
             &MeshEvent::DeviceAttested {
                 attestation: Box::new(
@@ -509,7 +513,8 @@ mod tests {
             },
             2,
             Some(*grant.hash.as_bytes()),
-        );
+        )
+        .unwrap();
         service.refresh(JobBoard::fold(
             MESH,
             [
@@ -548,8 +553,17 @@ mod tests {
         .expect("resource activation");
 
         let credential =
-            RemoteSessionClaim::signed(&poster_key, MESH, job, lease, 0, service.server_peer(), 0)
-                .encode()
+            RemoteSessionClaim::signed(
+                &mesh::MeshAuthor::in_process(&poster_key),
+                MESH,
+                job,
+                lease,
+                0,
+                service.server_peer(),
+                0,
+            )
+            .unwrap()
+            .encode()
                 .unwrap();
         let client_endpoint = client_transport.endpoint().clone();
         let remote = burn_remote::HostSpec::iroh(
@@ -664,7 +678,7 @@ mod tests {
             .host()
             .synced()
             .author(
-                &poster_key,
+                &mesh::MeshAuthor::in_process(&poster_key),
                 &MeshEvent::DeviceAttested {
                     attestation: Box::new(
                         poster_provider
@@ -679,7 +693,7 @@ mod tests {
             .host()
             .synced()
             .author(
-                &server_key,
+                &mesh::MeshAuthor::in_process(&server_key),
                 &MeshEvent::DeviceAttested {
                     attestation: Box::new(
                         server_provider
@@ -694,7 +708,7 @@ mod tests {
             .host()
             .synced()
             .author(
-                &poster_key,
+                &mesh::MeshAuthor::in_process(&poster_key),
                 &MeshEvent::JobPostedV2 {
                     spec: Box::new(
                         JobSpec::simple(
@@ -738,8 +752,17 @@ mod tests {
         );
 
         let credential =
-            RemoteSessionClaim::signed(&poster_key, MESH, job, lease, 0, service.server_peer(), 0)
-                .encode()
+            RemoteSessionClaim::signed(
+                &mesh::MeshAuthor::in_process(&poster_key),
+                MESH,
+                job,
+                lease,
+                0,
+                service.server_peer(),
+                0,
+            )
+            .unwrap()
+            .encode()
                 .unwrap();
         let client_endpoint = client_transport.endpoint().clone();
         let remote = burn_remote::HostSpec::iroh(

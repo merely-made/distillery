@@ -316,7 +316,7 @@ async fn run_trainer_job(
         .host()
         .synced()
         .author(
-            &author,
+            &mesh::MeshAuthor::in_process(&author),
             &MeshEvent::JobPostedV2 {
                 spec: Box::new(JobSpec::simple(
                     ResourceId::parse(TRAINER_RESOURCE).unwrap(),

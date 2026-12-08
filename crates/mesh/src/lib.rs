@@ -23,6 +23,8 @@
 //! - [`wire`] — job events as signed `Operation<MeshExt>`s (the mesh id is the
 //!   signed addressing extension, so an op cannot replay into another mesh).
 //!   Two generations coexist: M1's inline pair and V2's spec/output pair.
+//! - [`author`] — the [`MeshAuthor`]: an author key, the persona its
+//!   operations name, and a signer that may hold the key elsewhere.
 //! - [`board`] — the [`JobBoard`]: a **deterministic, order-independent fold**
 //!   of the op log into job state (`posted → claimed → done | committed`).
 //!   Claim races resolve identically on every peer (lowest claim-op hash
@@ -73,6 +75,7 @@
 //! and did not build — blob delivery above all — are the
 //! [mesh host lanes plan](https://github.com/merely-made/mere/blob/main/design_docs/mere_docs/implementation_strategy/2026-08-09_mesh_host_lanes_plan.md).
 
+pub mod author;
 pub mod board;
 pub mod directory;
 pub mod drop_export;
@@ -80,6 +83,8 @@ mod fold;
 pub mod ident;
 pub mod lease;
 pub mod namespace;
+#[cfg(test)]
+mod persona_fixtures;
 pub mod policy;
 pub mod projection;
 pub mod registry;
@@ -93,8 +98,9 @@ pub mod sync;
 pub mod wire;
 pub mod worker;
 
+pub use author::{MeshAuthor, SigningRefusal};
 pub use board::{Job, JobBoard, JobId, JobState};
-pub use directory::{DeviceDirectory, MESH_AUTHOR_SALT, attests};
+pub use directory::{DeviceDirectory, MESH_AUTHOR_SALT, PresentationFault, attests, presents};
 pub use drop_export::{MeshDropPriorities, MeshDropPrivacy, MeshDropProfile, MeshDropSelector};
 pub use ident::{IdentError, ImplementationId, ResourceId};
 pub use lease::{

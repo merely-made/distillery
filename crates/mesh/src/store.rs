@@ -185,6 +185,18 @@ impl OperationPolicy<MeshExt> for MeshPolicy<'_> {
                             "an attestation must be signed by the author's own master key",
                         ));
                     },
+                    MeshEvent::DevicePresented {
+                        persona_document,
+                        device_document,
+                    } => {
+                        crate::directory::presents(
+                            *operation.header.verifying_key.as_bytes(),
+                            operation.header.extensions.persona,
+                            persona_document,
+                            device_document,
+                        )
+                        .map_err(|fault| Reject::new(fault.code(), fault.to_string()))?;
+                    },
                     _ => {},
                 }
                 Ok(Admission::keep(target))
@@ -544,7 +556,8 @@ mod tests {
         AvailabilityPolicy, ErasurePolicy, KeepBound, MeshRetentionPolicy, PayloadRule,
         PolicyRevision,
     };
-    use crate::wire::{JobKind, MeshEvent, to_operation, to_prune_operation};
+    use crate::wire::in_process::{to_operation, to_prune_operation};
+    use crate::wire::{JobKind, MeshEvent};
     use identity::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
 
     const MESH: [u8; 32] = [0x4d; 32];

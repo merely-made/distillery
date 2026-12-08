@@ -50,10 +50,6 @@ path = "crates/mesh/src/registry.rs"
 reason = "The one registry, and the one route from a job to its committed output. Existing source-size debt; a responsibility split must preserve ResourceRegistry, RegistryError, RunError and existing module visibility."
 
 [[exception]]
-path = "crates/mesh/src/remote.rs"
-reason = "Lease-bound authority for a remote compute session. Existing source-size debt; a responsibility split must preserve RemoteSessionClaim, RemoteAdmission, RemoteClaimError and existing module visibility."
-
-[[exception]]
 path = "crates/mesh/src/store.rs"
 reason = "The mesh's store of record — muniment behind the p2panda-store adapter. Existing source-size debt; a responsibility split must preserve MeshStoreError, StoredCheckpoint, MeshPolicy and existing module visibility."
 

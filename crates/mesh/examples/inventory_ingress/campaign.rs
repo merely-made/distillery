@@ -26,7 +26,7 @@ use transport::{IrohTransport, Transport};
 
 fn originals() -> Vec<Operation<mesh::MeshExt>> {
     let provider = InMemoryProvider::from_seed([23; 32]);
-    let key = provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
+    let key = mesh::MeshAuthor::in_process(&provider.derive_keypair(MESH_AUTHOR_SALT).unwrap());
     let mut operations = Vec::new();
     let mut backlink = None;
     for index in 0..4 {
@@ -43,7 +43,7 @@ fn originals() -> Vec<Operation<mesh::MeshExt>> {
             nonce: index as u64,
             at_ms: 1000 + index as u64,
         };
-        let operation = to_operation(&key, MESH, &event, index, backlink);
+        let operation = to_operation(&key, MESH, &event, index, backlink).unwrap();
         backlink = Some(*operation.hash.as_bytes());
         operations.push(operation);
     }
@@ -375,7 +375,9 @@ pub async fn run(peer: &Path) -> Result<Value> {
         .position(|s| s == signature)
         .ok_or("signature offset")?;
     header[offset] ^= 1;
-    let author = InMemoryProvider::from_seed([23; 32]).derive_keypair(MESH_AUTHOR_SALT)?;
+    let author = mesh::MeshAuthor::in_process(
+        &InMemoryProvider::from_seed([23; 32]).derive_keypair(MESH_AUTHOR_SALT)?,
+    );
     let event = MeshEvent::JobPostedV2 {
         spec: Box::new(JobSpec::simple(
             ResourceId::parse("mesh.echo/v1")?,
@@ -388,7 +390,7 @@ pub async fn run(peer: &Path) -> Result<Value> {
         nonce: 100,
         at_ms: 1000,
     };
-    let wrong = to_operation(&author, [0x99; 32], &event, 0, None);
+    let wrong = to_operation(&author, [0x99; 32], &event, 0, None)?;
     for (label, bytes) in [
         ("damaged body", encode_cbor(&bad_body)?),
         ("damaged signature", encode_cbor(&bad_signature)?),

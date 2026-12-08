@@ -102,7 +102,7 @@ async fn resident_lifecycle_ticks_maintains_persists_and_closes() {
         .host()
         .synced()
         .author(
-            &author,
+            &mesh::MeshAuthor::in_process(&author),
             &MeshEvent::JobPostedV2 {
                 spec: Box::new(JobSpec::simple(
                     ResourceId::parse("mesh.blake3/v1").unwrap(),

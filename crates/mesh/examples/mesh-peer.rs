@@ -44,10 +44,10 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use identity::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
+use identity::{IdentityProvider, InMemoryProvider};
 use mesh::{
     DevicePolicy, HostFacts, HostOffer, JobControl, JobState, MemoryBlobSpace, MeshEvent,
-    MeshStore, ResourceRegistry, SyncedMesh, WorkerAction, next_action, registry::run_job,
+    MeshAuthor, MeshStore, ResourceRegistry, SyncedMesh, WorkerAction, next_action, registry::run_job,
     registry::run_legacy,
 };
 use muniment::Backend;
@@ -161,10 +161,12 @@ async fn main() -> Result<(), String> {
     let seed = env_hash("MESH_SEED")?;
 
     let provider = InMemoryProvider::from_seed(seed);
-    let author: Ed25519Keypair = provider
-        .derive_keypair(b"mesh-author")
-        .map_err(|e| format!("derive author key: {e}"))?;
-    let me = author.public_key().to_bytes();
+    let author = MeshAuthor::in_process(
+        &provider
+            .derive_keypair(b"mesh-author")
+            .map_err(|e| format!("derive author key: {e}"))?,
+    );
+    let me = author.public_key();
 
     let carrier = IrohTransport::builder(provider.master_keypair())
         .bind()
@@ -244,7 +246,7 @@ async fn main() -> Result<(), String> {
 async fn run<B: Backend + Clone + Send + Sync + 'static>(
     store: MeshStore<B>,
     transport: Arc<IrohOverlay>,
-    author: Ed25519Keypair,
+    author: MeshAuthor,
     me: [u8; 32],
     mesh_id: [u8; 32],
     mode: Mode,

@@ -127,7 +127,14 @@ mod tests {
         }
 
         fn author(&mut self, event: &MeshEvent) -> Operation<MeshExt> {
-            let op = to_operation(&self.keypair, MESH, event, self.seq, self.backlink);
+            let op = to_operation(
+                &mesh::MeshAuthor::in_process(&self.keypair),
+                MESH,
+                event,
+                self.seq,
+                self.backlink,
+            )
+            .unwrap();
             self.seq += 1;
             self.backlink = Some(*op.hash.as_bytes());
             op

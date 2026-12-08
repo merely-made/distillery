@@ -235,7 +235,7 @@ async fn post(
     nonce: u64,
 ) -> JobId {
     let event = MeshEvent::JobPostedV2 { spec: Box::new(spec), nonce, at_ms: now_ms() };
-    let op = host.authority().host().synced().author(author, &event).await.unwrap();
+    let op = host.authority().host().synced().author(&mesh::MeshAuthor::in_process(author), &event).await.unwrap();
     JobId(*op.hash.as_bytes())
 }
 

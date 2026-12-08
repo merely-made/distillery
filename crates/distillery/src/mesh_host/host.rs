@@ -31,7 +31,8 @@ pub use crate::mesh_host::step::{HostError, Step};
 /// possible at all.
 pub struct MeshHost<B: Backend + Clone + Send + Sync + 'static> {
     pub(super) synced: SyncedMesh<B>,
-    pub(super) keypair: Ed25519Keypair,
+    /// The mesh author this host signs as.
+    pub(super) signer: mesh::MeshAuthor,
     pub(super) me: [u8; 32],
     pub(super) config: HostConfig,
     pub(super) inflight: BTreeMap<JobId, InFlight>,
@@ -57,7 +58,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         let me = keypair.public_key().to_bytes();
         Self {
             synced,
-            keypair,
+            signer: mesh::MeshAuthor::in_process(&keypair),
             me,
             config,
             inflight: BTreeMap::new(),
@@ -209,7 +210,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
     pub async fn checkpoint(&self) -> Result<mesh::RetentionCheckpoint, HostError> {
         let (_, checkpoint) = self
             .synced
-            .checkpoint(&self.keypair, self.config.clock.now_ms())
+            .checkpoint(&self.signer, self.config.clock.now_ms())
             .await?;
         Ok(checkpoint)
     }

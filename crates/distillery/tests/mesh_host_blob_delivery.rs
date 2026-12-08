@@ -218,7 +218,7 @@ async fn a_worker_runs_a_job_whose_inputs_it_never_held() {
     let posted = alice
         .synced()
         .author(
-            &alice_kp,
+            &mesh::MeshAuthor::in_process(&alice_kp),
             &MeshEvent::JobPostedV2 {
                 spec: Box::new(leased_spec(input.clone())),
                 nonce: 1,

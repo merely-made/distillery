@@ -219,7 +219,7 @@ async fn a_reclaimed_host_stops_before_it_says_so_and_the_other_finishes() {
     let posted = alice
         .synced()
         .author(
-            &alice_kp,
+            &mesh::MeshAuthor::in_process(&alice_kp),
             &MeshEvent::JobPostedV2 {
                 spec: Box::new(leased_spec()),
                 nonce: 1,

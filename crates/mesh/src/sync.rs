@@ -28,12 +28,12 @@
 //! The mesh id is the space sync topic (and the operation's signed addressing
 //! extension), so a session syncs exactly that mesh's log.
 
-use identity::Ed25519Keypair;
 use muniment::Backend;
 use murm_sync::JoinedSpace;
 use murm_sync::{PeerSource, SpaceHost};
-use p2panda_core::{Operation, SigningKey};
+use p2panda_core::{Operation, VerifyingKey};
 
+use crate::author::{MeshAuthor, SigningRefusal};
 use crate::board::JobBoard;
 use crate::retention::RetentionCheckpoint;
 use crate::store::{MeshStore, MeshStoreError};
@@ -50,6 +50,9 @@ pub enum MeshSyncError {
     Backend(String),
     #[error(transparent)]
     Store(#[from] MeshStoreError),
+    /// The author's signer made no signature; nothing was stored or published.
+    #[error("mesh author: {0}")]
+    Signing(#[from] SigningRefusal),
 }
 
 /// A device joined to a mesh's space sync session.
@@ -115,30 +118,32 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
         self.mesh_id
     }
 
-    /// Sign `event` at `keypair`'s next log position, persist it, and push it
+    /// Sign `event` at `author`'s next log position, persist it, and push it
     /// onto the live lane. Returns the operation (its hash is the job id when
     /// the event is a `JobPosted`).
     ///
     /// One authoring path per device key: concurrent `author` calls with the
-    /// same keypair would race the log position. M1 hosts (the peer bin, the
+    /// same author would race the log position (each device has its own
+    /// author key, persona document D4). M1 hosts (the peer bin, the
     /// P6 actor) drive one job loop per device, which satisfies this by
     /// construction.
     pub async fn author(
         &self,
-        keypair: &Ed25519Keypair,
+        author: &MeshAuthor,
         event: &MeshEvent,
     ) -> Result<Operation<MeshExt>, MeshSyncError> {
-        self.author_event(keypair, event, false).await
+        self.author_event(author, event, false).await
     }
 
     async fn author_event(
         &self,
-        keypair: &Ed25519Keypair,
+        author: &MeshAuthor,
         event: &MeshEvent,
         prune: bool,
     ) -> Result<Operation<MeshExt>, MeshSyncError> {
-        let author = SigningKey::from_bytes(&keypair.to_seed()).verifying_key();
-        let latest = self.store.latest_in(&author, event.log_id()).await?;
+        let writer = VerifyingKey::from_bytes(&author.public_key())
+            .map_err(|_| SigningRefusal::InvalidWriter)?;
+        let latest = self.store.latest_in(&writer, event.log_id()).await?;
         let (seq_num, backlink) = match latest {
             Some(prev) => (prev.header.seq_num + 1, Some(*prev.hash.as_bytes())),
             None => (0, None),
@@ -150,15 +155,15 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
                 ));
             };
             to_prune_operation(
-                keypair,
+                author,
                 self.mesh_id,
                 *checkpoint,
                 *at_ms,
                 seq_num,
                 backlink,
-            )
+            )?
         } else {
-            to_operation(keypair, self.mesh_id, event, seq_num, backlink)
+            to_operation(author, self.mesh_id, event, seq_num, backlink)?
         };
         if !self.store.accept(self.mesh_id, &op).await? {
             return Err(MeshSyncError::Backend(
@@ -174,13 +179,13 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
     /// Author an owner checkpoint from the current board and event-log frontier.
     pub async fn checkpoint(
         &self,
-        keypair: &Ed25519Keypair,
+        author: &MeshAuthor,
         at_ms: u64,
     ) -> Result<(Operation<MeshExt>, RetentionCheckpoint), MeshSyncError> {
         let checkpoint = self.store.build_checkpoint(self.mesh_id, at_ms).await?;
         let operation = self
             .author_event(
-                keypair,
+                author,
                 &MeshEvent::RetentionCheckpoint {
                     checkpoint: Box::new(checkpoint.clone()),
                 },
@@ -193,7 +198,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
     /// Prune this author's event-log prefix beneath the latest checkpoint.
     pub async fn prune_history(
         &self,
-        keypair: &Ed25519Keypair,
+        author: &MeshAuthor,
         at_ms: u64,
     ) -> Result<Operation<MeshExt>, MeshSyncError> {
         let checkpoint = self
@@ -202,7 +207,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
             .await?
             .ok_or_else(|| MeshSyncError::Backend("no accepted retention checkpoint".into()))?;
         self.author_event(
-            keypair,
+            author,
             &MeshEvent::HistoryPruned {
                 checkpoint: checkpoint.operation,
                 at_ms,
@@ -332,13 +337,13 @@ mod tests {
         let alice = join(&alice_t).await;
         let bob = join(&bob_t).await;
 
-        let alice_kp = InMemoryProvider::from_seed([60; 32])
+        let alice_kp = MeshAuthor::in_process(&InMemoryProvider::from_seed([60; 32])
             .derive_keypair(b"mesh-author")
-            .unwrap();
-        let bob_kp = InMemoryProvider::from_seed([61; 32])
+            .unwrap());
+        let bob_kp = MeshAuthor::in_process(&InMemoryProvider::from_seed([61; 32])
             .derive_keypair(b"mesh-author")
-            .unwrap();
-        let bob_me = bob_kp.public_key().to_bytes();
+            .unwrap());
+        let bob_me = bob_kp.public_key();
 
         // A posts.
         let posted = alice
@@ -447,9 +452,9 @@ mod tests {
     async fn a_late_joiner_catches_up_on_an_existing_log() {
         let (alice_t, bob_t) = two_peers().await;
 
-        let alice_kp = InMemoryProvider::from_seed([60; 32])
+        let alice_kp = MeshAuthor::in_process(&InMemoryProvider::from_seed([60; 32])
             .derive_keypair(b"mesh-author")
-            .unwrap();
+            .unwrap());
         let alice_store = MeshStore::in_memory();
         let posted = to_operation(
             &alice_kp,
@@ -462,7 +467,8 @@ mod tests {
             },
             0,
             None,
-        );
+        )
+        .unwrap();
         alice_store.insert(&posted).await.unwrap();
         let id = JobId(*posted.hash.as_bytes());
 
@@ -500,13 +506,13 @@ mod tests {
         let alice = join(&alice_t).await;
         let bob = join(&bob_t).await;
 
-        let alice_kp = InMemoryProvider::from_seed([62; 32])
+        let alice_kp = MeshAuthor::in_process(&InMemoryProvider::from_seed([62; 32])
             .derive_keypair(b"mesh-author")
-            .unwrap();
-        let bob_kp = InMemoryProvider::from_seed([63; 32])
+            .unwrap());
+        let bob_kp = MeshAuthor::in_process(&InMemoryProvider::from_seed([63; 32])
             .derive_keypair(b"mesh-author")
-            .unwrap();
-        let bob_me = bob_kp.public_key().to_bytes();
+            .unwrap());
+        let bob_me = bob_kp.public_key();
 
         // 1. Alice stores a batch and posts its address — not its bytes.
         let batch = LexicalBatch::new(
@@ -659,14 +665,14 @@ mod tests {
         let alice = join(&alice_t).await;
         let bob = join(&bob_t).await;
 
-        let alice_kp = InMemoryProvider::from_seed([64; 32])
+        let alice_kp = MeshAuthor::in_process(&InMemoryProvider::from_seed([64; 32])
             .derive_keypair(b"mesh-author")
-            .unwrap();
-        let bob_kp = InMemoryProvider::from_seed([65; 32])
+            .unwrap());
+        let bob_kp = MeshAuthor::in_process(&InMemoryProvider::from_seed([65; 32])
             .derive_keypair(b"mesh-author")
-            .unwrap();
-        let alice_me = alice_kp.public_key().to_bytes();
-        let bob_me = bob_kp.public_key().to_bytes();
+            .unwrap());
+        let alice_me = alice_kp.public_key();
+        let bob_me = bob_kp.public_key();
 
         // Alice posts a lendable job. Both devices hold the input.
         let spec = JobSpec::simple(

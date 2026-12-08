@@ -121,7 +121,7 @@ async fn two_endpoints(factories: Vec<Arc<StageFactory>>, row: ManifestId) -> Ou
     for i in 0..3 {
         let attestation = Box::new(identities[i].attest_derived_key(MESH_AUTHOR_SALT).unwrap());
         synced[i]
-            .author(&keys[i], &MeshEvent::DeviceAttested { attestation })
+            .author(&mesh::MeshAuthor::in_process(&keys[i]), &MeshEvent::DeviceAttested { attestation })
             .await
             .unwrap();
     }
@@ -179,7 +179,7 @@ async fn two_endpoints(factories: Vec<Arc<StageFactory>>, row: ManifestId) -> Ou
             nonce: 40 + i as u64,
             at_ms: NOW,
         };
-        let post = poster.author(&keys[0], &event).await.unwrap();
+        let post = poster.author(&mesh::MeshAuthor::in_process(&keys[0]), &event).await.unwrap();
         jobs.push(JobId(*post.hash.as_bytes()));
         let mut registry = ResourceRegistry::new();
         registry.register(services[i].resource()).unwrap();
@@ -242,7 +242,7 @@ async fn two_endpoints(factories: Vec<Arc<StageFactory>>, row: ManifestId) -> Ou
         .map(|i| StagePeer {
             peer: transports[i + 1].local_peer_id(),
             credential: RemoteSessionClaim::signed(
-                &keys[0],
+                &mesh::MeshAuthor::in_process(&keys[0]),
                 MESH,
                 jobs[i],
                 leases[i],
@@ -250,6 +250,7 @@ async fn two_endpoints(factories: Vec<Arc<StageFactory>>, row: ManifestId) -> Ou
                 services[i].server_peer(),
                 0,
             )
+            .unwrap()
             .encode()
             .unwrap(),
             request: requests[i].clone(),

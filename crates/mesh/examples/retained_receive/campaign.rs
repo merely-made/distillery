@@ -25,7 +25,9 @@ pub async fn run(peer_path: &Path, quic: bool) -> Result<Value> {
     let peer_path = peer_path.canonicalize()?;
     let peer_digest = identity::file_digest(&peer_path)?;
     let mere_identity = identity::mere_identity()?;
-    let key = InMemoryProvider::from_seed([0x31; 32]).derive_keypair(MESH_AUTHOR_SALT)?;
+    let key = mesh::MeshAuthor::in_process(
+        &InMemoryProvider::from_seed([0x31; 32]).derive_keypair(MESH_AUTHOR_SALT)?,
+    );
     let event = MeshEvent::JobPostedV2 {
         spec: Box::new(JobSpec::simple(
             ResourceId::parse("mesh.blake3/v1")?,
@@ -38,7 +40,7 @@ pub async fn run(peer_path: &Path, quic: bool) -> Result<Value> {
         nonce: 1,
         at_ms: 42,
     };
-    let original = to_operation(&key, EXPECTED_MESH, &event, 0, None);
+    let original = to_operation(&key, EXPECTED_MESH, &event, 0, None)?;
     let record_bytes = encode_cbor(&operation_record(&original, true))?;
     let directory = tempfile::tempdir()?;
     let database = directory.path().join("receive.redb");
@@ -102,7 +104,7 @@ pub async fn run(peer_path: &Path, quic: bool) -> Result<Value> {
         "fresh_sent":generation["fresh_sent"]});
     transport_runs.push(recovered.observation());
 
-    let wrong_mesh = to_operation(&key, [0x99; 32], &event, 0, None);
+    let wrong_mesh = to_operation(&key, [0x99; 32], &event, 0, None)?;
     let mut bad_body = operation_record(&original, true);
     let DropRecord::Operation {
         inline_body: Some(body),

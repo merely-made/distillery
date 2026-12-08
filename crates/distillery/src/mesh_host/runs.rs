@@ -361,7 +361,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
     }
 
     pub(super) async fn author(&self, event: &MeshEvent) -> Result<[u8; 32], HostError> {
-        let op = self.synced.author(&self.keypair, event).await?;
+        let op = self.synced.author(&self.signer, event).await?;
         Ok(*op.hash.as_bytes())
     }
 }

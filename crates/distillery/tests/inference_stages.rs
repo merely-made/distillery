@@ -452,7 +452,7 @@ async fn exercise(
     for i in 0..3 {
         synced[i]
             .author(
-                &keys[i],
+                &mesh::MeshAuthor::in_process(&keys[i]),
                 &MeshEvent::DeviceAttested {
                     attestation: Box::new(
                         identities[i].attest_derived_key(MESH_AUTHOR_SALT).unwrap(),
@@ -577,7 +577,7 @@ async fn exercise(
         .leased(LeaseTerms::new(600_000, 60_000));
         let post = poster
             .author(
-                &keys[0],
+                &mesh::MeshAuthor::in_process(&keys[0]),
                 &MeshEvent::JobPostedV2 {
                     spec: Box::new(spec),
                     nonce: i as u64,
@@ -653,7 +653,7 @@ async fn exercise(
         .map(|i| StagePeer {
             peer: transports[i + 1].local_peer_id(),
             credential: RemoteSessionClaim::signed(
-                &keys[0],
+                &mesh::MeshAuthor::in_process(&keys[0]),
                 MESH,
                 jobs[i],
                 leases[i],
@@ -661,6 +661,7 @@ async fn exercise(
                 services[i].server_peer(),
                 0,
             )
+            .unwrap()
             .encode()
             .unwrap(),
             request: requests[i].clone(),

@@ -58,7 +58,8 @@ impl Device {
     }
 
     fn author(&mut self, event: &MeshEvent) -> Operation<MeshExt> {
-        let op = mesh::to_operation(&self.keypair, MESH, event, self.seq, self.backlink);
+        let author = mesh::MeshAuthor::in_process(&self.keypair);
+        let op = mesh::to_operation(&author, MESH, event, self.seq, self.backlink).unwrap();
         self.seq += 1;
         self.backlink = Some(*op.hash.as_bytes());
         op

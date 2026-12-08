@@ -67,7 +67,7 @@ impl Drop for Reservations {
 pub struct StagePlanner {
     transport: Arc<IrohTransport>,
     mesh: [u8; 32],
-    signer: personae::Ed25519Keypair,
+    signer: mesh::MeshAuthor,
     clock: Arc<dyn Clock>,
     policy: mesh::LeasePolicy,
     readers: Arc<StageReaders>,
@@ -104,7 +104,7 @@ impl StagePlanner {
         Ok(Arc::new(Self {
             transport,
             mesh,
-            signer,
+            signer: mesh::MeshAuthor::in_process(&signer),
             clock,
             policy,
             readers,
@@ -400,6 +400,7 @@ impl StagePlanner {
                                 *author,
                                 0,
                             )
+                            .map_err(|e| e.to_string())?
                             .encode()
                             .map_err(|e| e.to_string())?,
                             request: request.clone(),

@@ -98,7 +98,7 @@ async fn resident_ingress_preserves_owner_expiry_and_shutdown() -> Result<()> {
         DeterminismClass::Exact,
     );
     let op = mesh::to_operation(
-        &author,
+        &mesh::MeshAuthor::in_process(&author),
         MESH,
         &MeshEvent::JobPostedV2 {
             spec: Box::new(spec),
@@ -107,7 +107,7 @@ async fn resident_ingress_preserves_owner_expiry_and_shutdown() -> Result<()> {
         },
         0,
         None,
-    );
+    )?;
     let bytes = p2panda_core::cbor::encode_cbor(&stickleback::operation_record(&op, true))?;
     for outcome in ["inserted", "duplicate"] {
         let hello = client.hello("submit", &["submit"])?;

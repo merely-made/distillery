@@ -20,7 +20,9 @@ murm-sync.workspace = true
 transport = { workspace = true, features = ["notochord"], optional = true }
 notochord = { workspace = true, features = ["tokio"], optional = true }
 serde_json = { version = "1", optional = true }
-insigne = { workspace = true, features = ["verify"] }
+# `document`: the persona and device documents a device presents on the
+# board, held in insigne's directory (persona document D44, D53).
+insigne = { workspace = true, features = ["verify", "document"] }
 # The operation/signing substrate the job ops ride (the same signed
 # Operation<Ext> wire as Standing and Murm posts; mirrors Gemot's pin).
 p2panda-core = { package = "p2mere-core", version = ">=0.13.0" }
@@ -37,7 +39,8 @@ proofs.workspace = true
 # being a mesh dependency when the shared store moved to stickleback.)
 p2panda-store = { package = "p2mere-store", version = ">=0.13.0", default-features = false }
 # Shared validated operation store; live sync belongs to murm-sync.
-stickleback = { workspace = true }
+# `directory`: the lookup of an operation's persona through that directory (D55).
+stickleback = { workspace = true, features = ["directory"] }
 muniment = { workspace = true, features = ["redb"] }
 # The sync lane uses murm-sync's JoinedSpace over the domain store and
 # host-injected CarrierHandle/Gossip handles. It creates no endpoint and declares

@@ -262,7 +262,8 @@ mod tests {
     use crate::spec::{
         CheckpointClass, ComputeClass, DeterminismClass, JobSpec, ResourceRequirements,
     };
-    use crate::wire::{JobKind, MeshEvent, MeshExt, to_operation};
+    use crate::wire::in_process::to_operation;
+    use crate::wire::{JobKind, MeshEvent, MeshExt};
     use identity::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
     use p2panda_core::Operation;
     use proofs::BlobRef;
