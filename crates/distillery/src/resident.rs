@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::mesh_custody::MeshCustody;
 use crate::mesh_host::{MeshHost, Step, TransportBlobSpace};
+use crate::presence::Presence;
 use armillary::lifecycle::{CloseAction, CloseFuture, close_all};
 use mesh::JobBoard;
 use mesh::ingress::{IngressConfig, IngressHandle, IngressStats, RecordIngress};
@@ -151,6 +153,14 @@ pub enum ResidentReceipt {
         /// Display form of the maintenance refusal.
         error: String,
     },
+    /// This device presented its documents, because custody's differ from
+    /// the ones it last presented.
+    DevicePresented,
+    /// Presenting failed; the next maintenance tries again. Non-fatal.
+    PresentFailed {
+        /// Display form of the failure.
+        error: String,
+    },
     /// The supervisor itself failed, so the resident loop is ending.
     SupervisorFailed {
         /// Display form of the fatal supervisor error.
@@ -208,6 +218,7 @@ pub struct ResidentAuthority<B: Backend + Clone + Send + Sync + 'static> {
     storage: ResidentStorage,
     settings: ResidentSettings,
     ingress: Option<IngressHandle<B>>,
+    presence: Option<Presence>,
     #[cfg(feature = "inference-stages")]
     stages: Vec<Arc<crate::inference_stage::StageService>>,
 }
@@ -234,9 +245,45 @@ impl<B: Backend + Clone + Send + Sync + 'static> ResidentAuthority<B> {
             storage,
             settings,
             ingress: None,
+            presence: None,
             #[cfg(feature = "inference-stages")]
             stages: Vec::new(),
         })
+    }
+
+    /// Present this device's documents from `custody`: on each
+    /// [`present_if_changed`](Self::present_if_changed), which the run loop
+    /// calls on the maintenance cadence.
+    pub fn set_presence(&mut self, custody: Arc<dyn MeshCustody>) {
+        self.keep_presence(Presence::new(custody));
+    }
+
+    pub(crate) fn keep_presence(&mut self, presence: Presence) {
+        self.presence = Some(presence);
+    }
+
+    /// Present now, with the typed failure: the bind's first presentation.
+    pub(crate) async fn present_first(&mut self) -> Result<(), crate::presence::PresentError> {
+        match self.presence.as_mut() {
+            Some(presence) => presence.refresh(self.authority.host()).await.map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
+    /// Present custody's documents if they differ from the ones last
+    /// presented. Whether it presented; `false` with no presence set.
+    ///
+    /// # Errors
+    ///
+    /// Custody gave no documents, or authoring them was refused.
+    pub async fn present_if_changed(&mut self) -> Result<bool, String> {
+        match self.presence.as_mut() {
+            Some(presence) => presence
+                .refresh(self.authority.host())
+                .await
+                .map_err(|error| error.to_string()),
+            None => Ok(false),
+        }
     }
 
     /// The owner settings projected into this run.
@@ -430,6 +477,14 @@ impl<B: Backend + Clone + Send + Sync + 'static> ResidentAuthority<B> {
                         },
                     };
                     observe(receipt, self.authority.board().await?);
+                    let presented = match self.present_if_changed().await {
+                        Ok(true) => Some(ResidentReceipt::DevicePresented),
+                        Ok(false) => None,
+                        Err(error) => Some(ResidentReceipt::PresentFailed { error }),
+                    };
+                    if let Some(receipt) = presented {
+                        observe(receipt, self.authority.board().await?);
+                    }
                 }
             }
         }

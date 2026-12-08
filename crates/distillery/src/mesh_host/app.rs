@@ -12,14 +12,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mesh::{
-    AvailabilityPolicy, ErasurePolicy, HostFacts, KeepBound, LeasePolicy, MESH_AUTHOR_SALT,
-    MeshRetentionPolicy, MeshStore, PayloadRule, PolicyRevision,
+    AvailabilityPolicy, ErasurePolicy, HostFacts, KeepBound, LeasePolicy, MeshRetentionPolicy,
+    MeshStore, PayloadRule, PolicyRevision,
 };
 use muniment::RedbBackend;
 use personae::vault::ProfileId;
-use personae::{IdentityProvider, InMemoryProvider};
-use zeroize::Zeroizing;
 
+use crate::mesh_custody::CustodyError;
 use crate::mesh_host::courier::TransportCourier;
 use crate::mesh_host::discovery::{DiscoveryPlan, ListedPeerAddr};
 use crate::mesh_host::settings::{HostSettings, SettingsError, hex32, to_hex};
@@ -27,6 +26,13 @@ use crate::mesh_host::{HostConfig, TransportBlobSpace};
 use crate::{
     InstalledAuthority, InstalledError, ResidentAuthority, ResidentSettings, RetentionSettings,
 };
+
+#[cfg(feature = "custodian")]
+mod custodian;
+#[cfg(feature = "seed-identity")]
+mod seed;
+#[cfg(feature = "seed-identity")]
+pub use seed::read_identity;
 
 /// Why the host could not start.
 #[derive(Debug, thiserror::Error)]
@@ -36,10 +42,24 @@ pub enum AppError {
     /// A person has to supply the identity; the message says what.
     #[error("identity: {0}")]
     Identity(String),
+    /// The custodian is locked or not running: it may answer later (D62).
+    #[error("custody: {0}")]
+    CustodyWaiting(String),
     #[error(transparent)]
-    Installed(#[from] InstalledError),
+    Installed(InstalledError),
     #[error("{0}")]
     Other(String),
+}
+
+impl From<InstalledError> for AppError {
+    fn from(error: InstalledError) -> Self {
+        match error {
+            InstalledError::Custody(CustodyError::Locked) => {
+                Self::CustodyWaiting(CustodyError::Locked.to_string())
+            },
+            other => Self::Installed(other),
+        }
+    }
 }
 
 /// The settings projected into the discovery plan.
@@ -75,63 +95,124 @@ pub fn resident_settings(settings: &HostSettings) -> ResidentSettings {
     }
 }
 
-/// Read the seed file the settings name. The file text and the seed are
-/// wiped on drop.
-pub fn read_identity(settings: &HostSettings) -> Result<InMemoryProvider, AppError> {
-    let path = settings
-        .identity
-        .path
-        .as_ref()
-        .ok_or_else(|| AppError::Identity("identity.path is not set".into()))?;
-    let path = if path.is_absolute() {
-        path.clone()
-    } else {
-        settings.data_root.join(path)
-    };
-    let text = Zeroizing::new(std::fs::read_to_string(&path).map_err(|e| {
-        AppError::Identity(format!(
-            "cannot read the seed file {}: {e}. A person must create it: 64 hex characters from a secure random source, kept private to this machine",
-            path.display()
-        ))
-    })?);
-    let seed = Zeroizing::new(hex32(&text, "the seed file")?);
-    Ok(InMemoryProvider::from_seed(*seed))
-}
-
-/// What `--check` prints: the effective settings and the transport key other
-/// hosts list.
+/// What `--check` prints: the effective settings and the carrier key other
+/// hosts list, or why there is none (custody locked or unreachable).
 pub fn describe(settings: &HostSettings) -> String {
-    let mut out = format!(
-        "{settings:#?}\nidentity source: seed-file {}\n",
-        settings.identity.path.as_deref().map(|p| p.display().to_string()).unwrap_or_default()
-    );
-    match read_identity(settings).and_then(|provider| {
-        provider
-            .derive_keypair(MESH_AUTHOR_SALT)
-            .map_err(|e| AppError::Identity(e.to_string()))
-    }) {
+    let mut out = format!("{settings:#?}\nidentity source: {}\n", settings.identity.source);
+    match carrier_key(settings) {
         Ok(key) => out.push_str(&format!(
-            "transport key (list this on peers): {}\n",
-            to_hex(&key.public_key().to_bytes())
+            "carrier key (list this on peers): {}\n",
+            to_hex(&key)
         )),
         Err(error) => out.push_str(&format!("{error}\n")),
     }
     out
 }
 
-/// Bind a resident host from settings.
+fn carrier_key(settings: &HostSettings) -> Result<[u8; 32], AppError> {
+    match settings.identity.is_custodian() {
+        true => custodian::carrier_key(settings),
+        false => seed::carrier_key(settings),
+    }
+}
+
+/// Open the installed authority over the identity the settings name.
+async fn open(settings: &HostSettings) -> Result<InstalledAuthority, AppError> {
+    match settings.identity.is_custodian() {
+        true => custodian::open(settings).await,
+        false => seed::open(settings),
+    }
+}
+
+/// Builds without the custodian client refuse that source.
+#[cfg(not(feature = "custodian"))]
+mod custodian {
+    use super::{AppError, HostSettings, InstalledAuthority};
+
+    fn refused() -> AppError {
+        AppError::Identity(
+            "this build has no custodian client: build distillery-host with the `custodian` feature"
+                .into(),
+        )
+    }
+
+    pub fn carrier_key(_: &HostSettings) -> Result<[u8; 32], AppError> {
+        Err(refused())
+    }
+
+    pub async fn open(_: &HostSettings) -> Result<InstalledAuthority, AppError> {
+        Err(refused())
+    }
+}
+
+/// Builds without `seed-identity` read no master seed.
+#[cfg(not(feature = "seed-identity"))]
+mod seed {
+    use super::{AppError, HostSettings, InstalledAuthority};
+
+    fn refused() -> AppError {
+        AppError::Identity(
+            "source \"seed-file\" is for tests and fixtures, and this build reads no master seed"
+                .into(),
+        )
+    }
+
+    pub fn carrier_key(_: &HostSettings) -> Result<[u8; 32], AppError> {
+        Err(refused())
+    }
+
+    pub fn open(_: &HostSettings) -> Result<InstalledAuthority, AppError> {
+        Err(refused())
+    }
+}
+
+/// [`start`], and if the custodian is locked or not running and the settings
+/// say to wait (`identity.wait_for_custody`, D62), again every
+/// `identity.retry_secs` until it answers. `waiting` hears each such
+/// refusal. Nothing is bound while waiting.
+pub async fn start_when_custody_answers(
+    settings: &HostSettings,
+    waiting: impl FnMut(&AppError),
+) -> Result<ResidentAuthority<RedbBackend>, AppError> {
+    let retry = settings
+        .identity
+        .waits_for_custody()
+        .then(|| settings.identity.custody_retry());
+    retrying(retry, waiting, || start(settings)).await
+}
+
+/// Run `attempt` until it gives anything but [`AppError::CustodyWaiting`],
+/// pausing `retry` between attempts; with no `retry`, once.
+async fn retrying<T, F>(
+    retry: Option<Duration>,
+    mut waiting: impl FnMut(&AppError),
+    mut attempt: impl FnMut() -> F,
+) -> Result<T, AppError>
+where
+    F: Future<Output = Result<T, AppError>>,
+{
+    loop {
+        match (attempt().await, retry) {
+            (Err(error @ AppError::CustodyWaiting(_)), Some(retry)) => {
+                waiting(&error);
+                tokio::time::sleep(retry).await;
+            },
+            (other, _) => return other,
+        }
+    }
+}
+
+/// Bind a resident host from settings: one attempt.
 pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBackend>, AppError> {
     settings.validate()?;
-    let provider = read_identity(settings)?;
     std::fs::create_dir_all(&settings.data_root)
         .map_err(|e| AppError::Other(format!("data_root: {e}")))?;
     InstalledAuthority::configure(&settings.data_root, ProfileId(settings.identity.profile.clone()))?;
-    let authority = InstalledAuthority::open(
-        &settings.data_root,
-        Arc::new(provider),
-        String::from("seed file on this host's disk"),
-    )?;
-    let mesh_id = settings.mesh_id_bytes()?;
+    let authority = open(settings).await?;
+    let mesh_id = match settings.mesh_id_bytes()? {
+        Some(named) => named,
+        None => authority.personal_mesh_id()?,
+    };
     let paths = authority.paths(mesh_id);
     paths
         .prepare()
@@ -142,7 +223,7 @@ pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBack
     };
     let policy = MeshRetentionPolicy {
         revision: PolicyRevision(mesh_id),
-        checkpoint_authority: author.public_key().to_bytes(),
+        checkpoint_authority: author.public_key(),
         availability: AvailabilityPolicy {
             promised_floor: KeepBound::Forever,
         },
@@ -154,7 +235,11 @@ pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBack
     };
     let store = MeshStore::at_path_with_retention(paths.mesh_store_path(), policy)
         .map_err(|e| AppError::Other(format!("mesh store: {e}")))?;
-    let attestation = authority.mesh_author_attestation()?;
+    // An attested host announces; a host in custody presents at bind.
+    let attestation = match settings.identity.is_custodian() {
+        true => None,
+        false => Some(authority.mesh_author_attestation()?),
+    };
     let (delivery, device, facts) = (
         settings.courier.delivery(),
         settings.device.policy()?,
@@ -190,11 +275,16 @@ pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBack
             )),
             (other, _) => other.into(),
         })?;
-    resident
-        .authority()
-        .host()
-        .announce(attestation)
-        .await
-        .map_err(|e| AppError::Other(format!("announce: {e}")))?;
+    if let Some(attestation) = attestation {
+        resident
+            .authority()
+            .host()
+            .announce(attestation)
+            .await
+            .map_err(|e| AppError::Other(format!("announce: {e}")))?;
+    }
     Ok(resident)
 }
+
+#[cfg(test)]
+mod tests;

@@ -85,6 +85,14 @@ pub enum Step {
     },
     /// The owner reclaimed the device while an input was being fetched.
     DeliveryStopped { job: JobId, blob: mesh::BlobRef },
+    /// The author's signer refused, as a locked custodian does (persona
+    /// document D60). Nothing was stored or published; heartbeats stop, so
+    /// this device's leases lapse. What a stopped run earned is kept and
+    /// authored once the signer signs again (D61).
+    AuthoringRefused {
+        /// The signer's reason, in its words.
+        reason: String,
+    },
     Idle,
 }
 

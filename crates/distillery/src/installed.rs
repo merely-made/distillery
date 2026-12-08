@@ -15,36 +15,34 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::mesh_custody::{CustodyError, MeshCustody, blocking, custody_author};
 use crate::mesh_host::discovery::DiscoveryPlan;
 use crate::mesh_host::{HostConfig, MeshHost};
+use crate::presence::{PresentError, Presence};
 use insigne::DerivedKeyAttestation;
-use mesh::{MESH_AUTHOR_SALT, MeshStore, SyncedMesh};
+use mesh::{MESH_AUTHOR_SALT, MeshAuthor, MeshStore, SyncedMesh};
 use muniment::Backend;
 use murm_sync::IrohOverlay;
 use murm_sync::overlay::MdnsDiscoveryMode;
 use personae::vault::ProfileId;
-use personae::{DerivedKeypair, Ed25519Keypair, IdentityError, IdentityProvider};
+use personae::{CarrierKeypair, DerivedKeypair, DeviceKeypair, IdentityError, IdentityProvider};
 use serde::{Deserialize, Serialize};
 use transport::{IrohTransport, TransportError};
 
 use crate::{ResidentAuthority, ResidentError, ResidentSettings, ResidentStorage};
 
-/// Domain separator for the mesh this installed product joins when nobody
-/// named another one.
+/// The fixed context the personal mesh id is derived under (persona
+/// document D56): `blake3::derive_key` of it and the persona's UUID.
 ///
-/// The mesh id is **derived, not configured**: a personal mesh belongs to the
-/// profile that speaks for this installation, so asking an owner to type a
-/// 64-hex identifier would only invite them to mistype one and silently join
-/// nothing. Deriving it under a product-owned salt gives the same profile the
-/// same mesh on every device it unlocks, and gives a different profile a
-/// different one, with no stored value to drift. Every device holding one
-/// master shares a mesh; today each vault mints its own master, so in practice
-/// a mesh is one device's (vault lock plan §6, 2026-10-09).
-///
-/// The salt is product-owned rather than borrowed from
-/// [`MESH_AUTHOR_SALT`]: reusing the author's salt would make the mesh id equal
-/// the author key, so the name of the room and the name of the speaker would be
-/// the same string.
+/// The id is **derived, not configured**: a personal mesh belongs to the
+/// persona that speaks for this installation, so every device of it, and a
+/// machine that holds no master (D41), computes the same id. A different
+/// persona gets a different one, with no stored value to drift.
+pub const DISTILLERY_MESH_CONTEXT: &str = "distillery.personal-mesh.v1";
+
+/// The salt the personal mesh id was derived under before D56: the public
+/// key of a keypair derived from the master. No longer used; data under an
+/// id named this way stays where it is (D31).
 pub const DISTILLERY_MESH_SALT: &[u8] = b"distillery-personal-mesh";
 
 const DISTILLERY_DIR: &str = "distillery";
@@ -193,16 +191,50 @@ impl DistilleryPaths {
     }
 }
 
+/// The key a transport binds.
+pub enum TransportKey {
+    /// Derived from the master and attested: the mesh author key, which is
+    /// also the transport key (ruling 92; admitted until P5, D58).
+    Derived(DerivedKeypair),
+    /// This device's carrier key, released by custody (D3, D4).
+    Device(DeviceKeypair),
+}
+
+impl TransportKey {
+    /// The public key, which peers list and dial.
+    pub fn public_key(&self) -> [u8; 32] {
+        match self {
+            Self::Derived(key) => key.keypair().public_key().to_bytes(),
+            Self::Device(key) => key.keypair().public_key().to_bytes(),
+        }
+    }
+
+    fn builder(&self) -> transport::IrohTransportBuilder<'static> {
+        match self {
+            Self::Derived(key) => IrohTransport::builder_for(key),
+            Self::Device(key) => IrohTransport::builder_for(key),
+        }
+    }
+}
+
+/// Where the installed lane's keys come from.
+enum Keys {
+    /// An identity provider over the master: keys derived and attested.
+    Derived(Arc<dyn IdentityProvider>),
+    /// This device's own keys and documents, in custody.
+    Custody(Arc<dyn MeshCustody>),
+}
+
 /// A configured, unlocked installed identity.
 ///
 /// It is intentionally useful before a resident exists: callers can expose
-/// the selected profile and its protection, derive the mesh author, or supply
+/// the selected profile and its protection, make the mesh author, or supply
 /// the transport identity while their mesh and device owners assemble their
 /// respective facts.
 pub struct InstalledAuthority {
     data_root: PathBuf,
     settings: InstalledSettings,
-    identity: Arc<dyn IdentityProvider>,
+    keys: Keys,
     protection: String,
 }
 
@@ -217,15 +249,18 @@ impl InstalledAuthority {
         Ok(settings)
     }
 
-    /// The salts the installed lane derives from: the mesh author (also the
-    /// transport identity, ruling 92) and the personal mesh's name. These are
-    /// what a resident releases to a lane outside it (dramatis repo plan,
-    /// D11); the master never comes with them.
+    /// The salts the installed lane derives from on the attested way: the
+    /// mesh author, also the transport identity (ruling 92). This is what a
+    /// resident releases to a lane outside it (dramatis repo plan, D11); the
+    /// master never comes with it. The personal mesh's name needs no salt
+    /// since D56.
     pub fn release_salts() -> Vec<Vec<u8>> {
-        vec![MESH_AUTHOR_SALT.to_vec(), DISTILLERY_MESH_SALT.to_vec()]
+        vec![MESH_AUTHOR_SALT.to_vec()]
     }
 
-    /// Open over the configured profile's identity, which the caller supplies.
+    /// Open over the configured profile's identity, which the caller supplies:
+    /// keys derived from the master and attested on the board. For tests,
+    /// fixtures, and devices admitted by attestation until P5 (D58).
     ///
     /// Distillery opens no vault (dramatis repo plan, D5): djinn opens the
     /// profile [`InstalledSettings::profile_id`] names and hands in either the
@@ -238,12 +273,29 @@ impl InstalledAuthority {
         identity: Arc<dyn IdentityProvider>,
         protection: impl Into<String>,
     ) -> Result<Self, InstalledError> {
+        Self::opened(data_root, Keys::Derived(identity), protection.into())
+    }
+
+    /// Open over this device's own keys in custody (D3, D4, D52): the
+    /// transport binds its carrier key, the mesh author signs in custody and
+    /// names the persona, and no key is derived from a master. A resident
+    /// bound this way presents its documents at start and whenever they
+    /// change.
+    pub fn open_custody(
+        data_root: &Path,
+        custody: Arc<dyn MeshCustody>,
+        protection: impl Into<String>,
+    ) -> Result<Self, InstalledError> {
+        Self::opened(data_root, Keys::Custody(custody), protection.into())
+    }
+
+    fn opened(data_root: &Path, keys: Keys, protection: String) -> Result<Self, InstalledError> {
         let settings = InstalledSettings::load(data_root)?.ok_or(InstalledError::Unconfigured)?;
         Ok(Self {
             data_root: data_root.to_path_buf(),
             settings,
-            identity,
-            protection: protection.into(),
+            keys,
+            protection,
         })
     }
 
@@ -268,39 +320,57 @@ impl InstalledAuthority {
         &self.protection
     }
 
-    /// The transport identity: the mesh author key, derived under the
-    /// selected profile (vault lock plan, rulings 2, 44 and 92). The master
-    /// never reaches the transport, so a locked vault leaves the running lane
-    /// nothing of it. Errors while the vault is locked.
-    pub fn transport_identity(&self) -> Result<DerivedKeypair, InstalledError> {
-        Ok(self.identity.derived_keypair(MESH_AUTHOR_SALT)?)
+    /// The persona's master public key.
+    pub fn master_public_key(&self) -> [u8; 32] {
+        match &self.keys {
+            Keys::Derived(identity) => identity.master_public_key().to_bytes(),
+            Keys::Custody(custody) => custody.master_public_key(),
+        }
     }
 
-    /// The mesh author derived under the selected profile.
-    pub fn mesh_author(&self) -> Result<Ed25519Keypair, InstalledError> {
-        Ok(self.identity.derive_keypair(MESH_AUTHOR_SALT)?)
+    /// The key the transport binds. Attested: the mesh author key, derived
+    /// under the selected profile (vault lock plan, rulings 2, 44 and 92).
+    /// In custody: this device's carrier key. The master never reaches the
+    /// transport. Errors while custody or the vault is locked.
+    pub fn transport_identity(&self) -> Result<TransportKey, InstalledError> {
+        match &self.keys {
+            Keys::Derived(identity) => Ok(TransportKey::Derived(
+                identity.derived_keypair(MESH_AUTHOR_SALT)?,
+            )),
+            Keys::Custody(custody) => Ok(TransportKey::Device(custody.carrier_keypair()?)),
+        }
     }
 
-    /// The mesh this profile's personal ring uses, derived under
-    /// [`DISTILLERY_MESH_SALT`].
-    ///
-    /// This is the public key bytes of a derived keypair, used only as a
-    /// 32-byte name. Its private half is never used to sign anything: the mesh
-    /// author ([`mesh_author`](Self::mesh_author)) does the signing, under its
-    /// own salt.
+    /// The mesh author. Attested: the key derived under the selected
+    /// profile, signing in process and naming no persona. In custody: this
+    /// device's author key, signing in custody and naming the persona (D53).
+    pub fn mesh_author(&self) -> Result<MeshAuthor, InstalledError> {
+        match &self.keys {
+            Keys::Derived(identity) => Ok(MeshAuthor::in_process(
+                &identity.derive_keypair(MESH_AUTHOR_SALT)?,
+            )),
+            Keys::Custody(custody) => Ok(custody_author(custody.clone())?),
+        }
+    }
+
+    /// The mesh this persona's personal ring uses (D56): a hash of
+    /// [`DISTILLERY_MESH_CONTEXT`] and the persona's UUID, the same on every
+    /// device, either way of opening, and across rotations.
     pub fn personal_mesh_id(&self) -> Result<[u8; 32], InstalledError> {
-        Ok(self
-            .identity
-            .derive_keypair(DISTILLERY_MESH_SALT)?
-            .public_key()
-            .to_bytes())
+        Ok(mesh::persona_mesh_id(
+            DISTILLERY_MESH_CONTEXT,
+            &self.master_public_key(),
+        ))
     }
 
     /// The evidence peers need to connect this device's mesh author, which is
     /// also its transport identity (ruling 92), to the persona that authorized
-    /// it.
+    /// it. Only on the attested way: a device in custody presents documents.
     pub fn mesh_author_attestation(&self) -> Result<DerivedKeyAttestation, InstalledError> {
-        Ok(self.identity.attest_derived_key(MESH_AUTHOR_SALT)?)
+        match &self.keys {
+            Keys::Derived(identity) => Ok(identity.attest_derived_key(MESH_AUTHOR_SALT)?),
+            Keys::Custody(_) => Err(InstalledError::NotAttested),
+        }
     }
 
     /// Product-owned locations for one mesh. The caller still supplies its
@@ -355,11 +425,15 @@ impl InstalledAuthority {
         B: Backend + Clone + Send + Sync + 'static,
         F: FnOnce(Arc<crate::mesh_host::TransportBlobSpace>, Arc<IrohTransport>) -> HostConfig,
     {
+        // Both keys before anything binds: a locked custody binds nothing.
+        let key = blocking(|| self.transport_identity())?;
+        let author = self.mesh_author()?;
         let paths = self.paths(mesh_id);
         let storage =
             ResidentStorage::open(paths.blob_store_root(), mesh_id, settings.blob_gc_every).await?;
         let blobs = storage.blobs();
-        let carrier = IrohTransport::builder_for(&self.transport_identity()?)
+        let carrier = key
+            .builder()
             .blobs(&blobs)
             .bind_ips(settings.bind)
             .bind_port(port)
@@ -376,12 +450,25 @@ impl InstalledAuthority {
             .ok_or(InstalledError::MissingGossip)?;
         let synced = SyncedMesh::join(&endpoint, &gossip, store, mesh_id).await?;
         let config = host_config(storage.space(), transport.carrier().clone());
-        let host = MeshHost::new(
-            synced,
-            mesh::MeshAuthor::in_process(&self.mesh_author()?),
-            config,
-        );
-        Ok(ResidentAuthority::new(host, transport, storage, settings)?)
+        let host = MeshHost::new(synced, author, config);
+        let mut resident = ResidentAuthority::new(host, transport, storage, settings)?;
+        // A device in custody presents its documents before it does anything
+        // else. One that cannot is closed again, so a later bind starts clean.
+        if let Keys::Custody(custody) = &self.keys {
+            resident.keep_presence(Presence::new(custody.clone()));
+            if let Err(error) = resident.present_first().await {
+                // The close future is not `Send` and this one must stay so:
+                // close from a blocking thread.
+                let runtime = tokio::runtime::Handle::current();
+                let closing = move || runtime.block_on(resident.shutdown());
+                let _ = tokio::task::spawn_blocking(closing).await;
+                return Err(match error {
+                    PresentError::Custody(error) => InstalledError::Custody(error),
+                    PresentError::Host(error) => InstalledError::Present(error),
+                });
+            }
+        }
+        Ok(resident)
     }
 }
 
@@ -409,6 +496,16 @@ pub enum InstalledError {
     /// A resident binding requires a gossip-enabled transport.
     #[error("Distillery installed authority bound without a gossip transport")]
     MissingGossip,
+    /// Custody gave no key or document.
+    #[error(transparent)]
+    Custody(#[from] CustodyError),
+    /// A device whose keys are in custody presents documents; it has no
+    /// attestation.
+    #[error("this device's keys are in custody: it presents documents and has no attestation")]
+    NotAttested,
+    /// The resident could not present its documents at start.
+    #[error("presenting this device's documents: {0}")]
+    Present(String),
 }
 
 fn hex(bytes: [u8; 32]) -> String {
@@ -416,173 +513,4 @@ fn hex(bytes: [u8; 32]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use mesh::{
-        AvailabilityPolicy, ErasurePolicy, KeepBound, LeasePolicy, MeshRetentionPolicy,
-        PolicyRevision,
-    };
-    use personae::{InMemoryProvider, RetainedKeys};
-
-    use super::*;
-    use crate::RetentionSettings;
-
-    const MESH: [u8; 32] = [0xD1; 32];
-    const PROTECTION: &str = "released by the test custodian";
-
-    /// What djinn hands an installed lane outside it: the released keys for
-    /// [`InstalledAuthority::release_salts`], never the master.
-    fn released(seed: u8) -> Arc<dyn IdentityProvider> {
-        let persona = InMemoryProvider::from_seed([seed; 32]);
-        Arc::new(RetainedKeys::capture(&persona, &InstalledAuthority::release_salts()).unwrap())
-    }
-
-    #[test]
-    fn settings_bind_only_an_explicit_profile_and_reject_unknown_policy() {
-        let directory = tempfile::tempdir().unwrap();
-        let settings =
-            InstalledAuthority::configure(directory.path(), ProfileId("research".into())).unwrap();
-
-        assert_eq!(settings.profile, "research");
-        assert_eq!(
-            distillery_settings_path(directory.path()),
-            directory.path().join("distillery/settings.json")
-        );
-        assert_eq!(
-            InstalledSettings::load(directory.path()).unwrap(),
-            Some(settings)
-        );
-        InstalledAuthority::configure(directory.path(), ProfileId("work".into())).unwrap();
-        assert_eq!(
-            InstalledSettings::load(directory.path()).unwrap(),
-            Some(InstalledSettings::new(ProfileId("work".into())).unwrap()),
-            "reconfiguration replaces the prior selection on every platform"
-        );
-
-        let path = distillery_settings_path(directory.path());
-        let json = fs::read_to_string(&path).unwrap();
-        assert!(json.contains("\"profile\": \"work\""));
-        assert!(!json.contains("research"));
-        assert!(!json.contains("seed"));
-        assert!(!path.with_extension("json.tmp").exists());
-        assert!(!path.with_extension("json.previous").exists());
-        fs::write(&path, r#"{"profile":"research","tick_every_ms":5}"#).unwrap();
-        assert!(InstalledSettings::load(directory.path()).is_err());
-    }
-
-    #[test]
-    fn configured_profile_reopens_stably_and_names_private_mesh_paths() {
-        let directory = tempfile::tempdir().unwrap();
-        let profile = ProfileId("research".into());
-        InstalledAuthority::configure(directory.path(), profile.clone()).unwrap();
-
-        let first = InstalledAuthority::open(directory.path(), released(0x61), PROTECTION).unwrap();
-        let first_author = first.mesh_author().unwrap().public_key().to_bytes();
-        let first_transport = first.transport_identity().unwrap().public_key().to_bytes();
-        let master = first.identity.master_public_key().to_bytes();
-        assert_eq!(first.profile(), profile);
-        assert_eq!(first.protection(), PROTECTION);
-        assert_ne!(first_author, master, "mesh author is profile-derived");
-        assert_eq!(
-            first_transport, first_author,
-            "the mesh author is the transport identity (ruling 92)"
-        );
-        let paths = first.paths(MESH);
-        assert_eq!(paths.mesh_store_path(), paths.root().join("mesh.redb"));
-        assert_eq!(paths.blob_store_root(), paths.root().join("blobs"));
-        drop(first);
-
-        let reopened =
-            InstalledAuthority::open(directory.path(), released(0x61), PROTECTION).unwrap();
-        assert_eq!(
-            reopened.mesh_author().unwrap().public_key().to_bytes(),
-            first_author,
-            "the persisted profile, not an environment seed, owns the mesh author"
-        );
-    }
-
-    #[test]
-    fn the_personal_mesh_is_derived_stably_and_is_not_the_author_or_the_transport() {
-        let directory = tempfile::tempdir().unwrap();
-        let profile = ProfileId("research".into());
-        InstalledAuthority::configure(directory.path(), profile).unwrap();
-
-        let first = InstalledAuthority::open(directory.path(), released(0x62), PROTECTION).unwrap();
-        let mesh_id = first.personal_mesh_id().unwrap();
-        assert_ne!(
-            mesh_id,
-            first.mesh_author().unwrap().public_key().to_bytes(),
-            "the name of the room must not be the name of the speaker"
-        );
-        assert_ne!(
-            mesh_id,
-            first.transport_identity().unwrap().public_key().to_bytes()
-        );
-        drop(first);
-
-        let reopened =
-            InstalledAuthority::open(directory.path(), released(0x62), PROTECTION).unwrap();
-        assert_eq!(
-            reopened.personal_mesh_id().unwrap(),
-            mesh_id,
-            "a derived mesh id must not drift across opens: nothing stores it"
-        );
-
-        // A different profile is a different personal mesh, which is what makes
-        // the derivation safe to do without asking.
-        let other = ProfileId("burner".into());
-        InstalledAuthority::configure(directory.path(), other).unwrap();
-        let burner =
-            InstalledAuthority::open(directory.path(), released(0x63), PROTECTION).unwrap();
-        assert_ne!(burner.personal_mesh_id().unwrap(), mesh_id);
-    }
-
-    #[tokio::test]
-    async fn binding_requires_mesh_and_device_facts_from_the_caller() {
-        let directory = tempfile::tempdir().unwrap();
-        let profile = ProfileId("research".into());
-        InstalledAuthority::configure(directory.path(), profile).unwrap();
-        let authority =
-            InstalledAuthority::open(directory.path(), released(0x64), PROTECTION).unwrap();
-        let author = authority.mesh_author().unwrap();
-        let policy = MeshRetentionPolicy {
-            revision: PolicyRevision([0x41; 32]),
-            checkpoint_authority: author.public_key().to_bytes(),
-            availability: AvailabilityPolicy {
-                promised_floor: KeepBound::Forever,
-            },
-            erasure: ErasurePolicy {
-                privacy_ceiling: KeepBound::UntilCheckpoint,
-                terminal_job_payload: mesh::PayloadRule::EraseTerminalAtCheckpoint,
-            },
-            lease: LeasePolicy { max_skew_ms: 0 },
-        };
-        let paths = authority.paths(MESH);
-        paths.prepare().unwrap();
-        let store = MeshStore::at_path_with_retention(paths.mesh_store_path(), policy).unwrap();
-        let settings = ResidentSettings {
-            tick_every: Duration::from_secs(1),
-            maintenance_every: None,
-            blob_gc_every: Duration::from_secs(1),
-            retention: RetentionSettings::default(),
-            bind: transport::BindIps::LOOPBACK,
-        };
-
-        let resident = authority
-            .bind_resident(MESH, store, settings, |space| HostConfig::supervised(space))
-            .await
-            .unwrap();
-        // The settings' loopback bind reaches the endpoint (long-runs L2).
-        let sockets = resident.transport().carrier().bound_sockets();
-        assert!(
-            !sockets.is_empty() && sockets.iter().all(|s| s.ip().is_loopback()),
-            "a loopback resident holds {sockets:?}"
-        );
-        assert_eq!(
-            resident.authority().host().me(),
-            author.public_key().to_bytes()
-        );
-        resident.shutdown().await.unwrap();
-    }
-}
+mod tests;

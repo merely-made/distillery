@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use crate::mesh_host::carrier::carrier_of;
 use crate::mesh_host::deliver::deliver_inputs;
 use crate::mesh_host::delivery::DeliveryOutcome;
+use crate::mesh_host::earned::{Earned, Held};
 use crate::mesh_host::host::MeshHost;
 use crate::mesh_host::inflight::{InFlight, Reclaiming, RunOutcome, release_reason, still_held};
 use crate::mesh_host::step::{HostError, Step};
@@ -263,8 +264,10 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         }
     }
 
-    /// Collect runs that have stopped and author what each one earned.
-    pub(super) async fn reap(&mut self, now_ms: u64) -> Result<Vec<Step>, HostError> {
+    /// Collect runs that have stopped and author what each one earned,
+    /// onto `steps`. What the signer refuses is kept and authored on a
+    /// later tick (persona document D61).
+    pub(super) async fn reap(&mut self, now_ms: u64, steps: &mut Vec<Step>) -> Result<(), HostError> {
         let finished: Vec<JobId> = self
             .inflight
             .iter()
@@ -272,7 +275,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
             .map(|(job, _)| *job)
             .collect();
 
-        let mut steps = Vec::new();
         for job in finished {
             let flight = self.inflight.remove(&job).expect("just listed");
             let stopped_at = flight.handle.progress();
@@ -282,64 +284,31 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
             // A run that finished before the cancel landed has nothing left to
             // stop, and its result is worth more than the revoke would be.
             let succeeded = matches!(outcome, Ok(Ok(_)));
-            if let (Some(reclaim), Some(lease), false) = (flight.reclaim, lease, succeeded) {
-                self.author(&MeshEvent::LeaseRevokedByOwner {
-                    job: job.0,
-                    lease: lease.0,
-                    reason: reclaim.reason,
-                    at_ms: now_ms,
-                })
-                .await?;
-                steps.push(Step::Reclaimed {
-                    job,
+            let earned = match (flight.reclaim, lease, succeeded, outcome) {
+                (Some(reclaim), Some(lease), false, _) => Earned::Revoked {
                     lease,
                     reason: reclaim.reason,
                     stopped_at,
-                });
-                continue;
-            }
-
-            match outcome {
-                Ok(Ok(RunOutcome::Committed(output))) => {
-                    let event = match lease {
-                        Some(lease) => MeshEvent::JobCompletedUnderLease {
-                            job: job.0,
-                            lease: lease.0,
-                            output,
-                            at_ms: now_ms,
-                        },
-                        None => MeshEvent::JobDoneV2 {
-                            job: job.0,
-                            output,
-                            at_ms: now_ms,
-                        },
-                    };
-                    self.author(&event).await?;
-                    steps.push(Step::Completed { job, lease });
                 },
-                Ok(Ok(RunOutcome::Inline(result))) => {
-                    self.author(&MeshEvent::JobDone {
-                        job: job.0,
-                        result,
-                        at_ms: now_ms,
-                    })
-                    .await?;
-                    steps.push(Step::Completed { job, lease: None });
-                },
-                Ok(Err(error)) => {
-                    let reason = release_reason(&error);
-                    steps.push(self.give_back(job, lease, reason, now_ms).await?);
+                (.., Ok(Ok(RunOutcome::Committed(output)))) => Earned::Committed { lease, output },
+                (.., Ok(Ok(RunOutcome::Inline(result)))) => Earned::Inline(result),
+                (.., Ok(Err(error))) => Earned::GivenBack {
+                    lease,
+                    reason: release_reason(&error),
                 },
                 // A panicked run is a failed run; the ring should not wait for it.
-                Err(_) => {
-                    steps.push(
-                        self.give_back(job, lease, ReleaseReason::Failed, now_ms)
-                            .await?,
-                    );
+                (.., Err(_)) => Earned::GivenBack {
+                    lease,
+                    reason: ReleaseReason::Failed,
                 },
-            }
+            };
+            self.earned.push_back(Held {
+                job,
+                earned,
+                kept: false,
+            });
         }
-        Ok(steps)
+        self.author_earned(now_ms, steps).await
     }
 
     /// Hand a lease back so the job reopens for another device.

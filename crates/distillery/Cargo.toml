@@ -55,9 +55,18 @@ burn-backend = { version = "=0.23.0-pre.3", optional = true }
 burn-ir = { version = "=0.23.0-pre.3", optional = true }
 burn-remote = { version = "=0.23.0-pre.3", default-features = false, features = ["client", "server", "iroh"], optional = true }
 iroh = { version = "1.0.3", optional = true }
+# `custodian`: a listed device's keys and documents from the installed
+# custodian (persona document D52).
+castellan-client = { workspace = true, features = ["client"], optional = true }
+ostiary = { workspace = true, optional = true }
 
 [features]
 default = []
+# The mesh host's keys through the installed custodian (`CustodianMesh`).
+custodian = ["dep:castellan-client", "dep:ostiary"]
+# The headless host reads a master seed file: tests and fixtures only
+# (persona document D52). Off by default.
+seed-identity = []
 remote = ["dep:burn-backend", "dep:burn-ir", "dep:burn-remote", "dep:iroh"]
 trainer = ["dep:esp", "esp/decoder-lora", "dep:eidetic", "dep:pollster", "dep:safetensors", "tokio/rt"]
 # The trainer on the local discrete GPU. Additive over `trainer`: it turns on
@@ -117,9 +126,12 @@ layout-dom-api = { workspace = true }
 # libtest (vault lock rulings 44 and 92).
 # One real model decision turn (decision-driver P1); ignored without the checkpoint.
 # The resident host a person starts from a TOML settings file (inkling body P6, D61).
+# It takes its keys from the installed custodian, so it needs the client
+# (persona document D63).
 [[bin]]
 name = "distillery-host"
 path = "src/bin/distillery-host.rs"
+required-features = ["custodian"]
 
 [[test]]
 name = "decision_turn"
@@ -128,6 +140,20 @@ required-features = ["decision", "inference-gpu"]
 [[test]]
 name = "decision_inkling"
 required-features = ["decision", "inference-inkling"]
+
+# Both start hosts from a seed file, which only `seed-identity` reads (D52).
+[[test]]
+name = "host_blob_delivery_large"
+required-features = ["seed-identity"]
+
+[[test]]
+name = "host_fixed_port"
+required-features = ["seed-identity"]
+
+# Asks a custodian endpoint nothing listens on (D62).
+[[test]]
+name = "custodian_absent"
+required-features = ["custodian"]
 
 [[test]]
 name = "transport_residue"

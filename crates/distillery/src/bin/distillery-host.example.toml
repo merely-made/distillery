@@ -5,8 +5,10 @@
 # required. Where this host keeps its private state (mesh store, blob store).
 data_root = "D:/distillery-host"
 
-# required. The mesh to join: 64 hex characters, identical on every device.
-mesh_id = "0000000000000000000000000000000000000000000000000000000000000000"
+# The mesh to join: 64 hex characters, identical on every device. Absent:
+# the personal mesh of the persona this host speaks for, the same on every
+# device of that persona. The "listening" line prints the id in use.
+# mesh_id = "0000000000000000000000000000000000000000000000000000000000000000"
 
 # "wildcard" binds every interface (a real run); "loopback" stays on this machine.
 bind = "wildcard"
@@ -19,16 +21,26 @@ bind = "wildcard"
 [identity]
 # required. The Personae profile name this installation speaks as.
 profile = "inkling-host"
-# required. Only "seed-file": a file a person made, holding 64 hex characters
-# from a secure random source (a master seed kept on this disk).
-source = "seed-file"
-# required. A relative path is read under data_root.
-path = "identity.seed"
+# required. "custodian": this device's keys and documents come from the
+# installed custodian, which must speak as `profile`. ("seed-file", a master
+# seed on disk, is for tests and fixtures and is refused by ordinary builds.)
+source = "custodian"
+# The custodian's endpoint. Absent: the one this machine is configured with.
+# endpoint = "..."
+# A name for this machine, used only if custody has no device identity for
+# it yet.
+# device_name = "workshop-desktop"
+# How long connecting to the custodian, and each call after it, may take.
+# timeout_secs = 30
+# A host started while the custodian is locked or not running stays up, off
+# the network, and asks again every retry_secs. false: it exits instead.
+# wait_for_custody = true
+# retry_secs = 5
 
 [discovery]
 # Look for peers on the local network.
 mdns = true
-# Known peers: the key their --check prints, and an address from their
+# Known peers: the carrier key their --check prints, and an address from their
 # "listening" line. The port changes on every restart unless that host sets `port`.
 peers = [
   # { key = "64 hex characters", addr = "192.168.1.20:41234" },

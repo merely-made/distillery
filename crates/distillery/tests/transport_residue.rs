@@ -80,7 +80,7 @@ async fn bind(
     let author = authority.mesh_author().unwrap();
     let policy = MeshRetentionPolicy {
         revision: PolicyRevision([0x41; 32]),
-        checkpoint_authority: author.public_key().to_bytes(),
+        checkpoint_authority: author.public_key(),
         availability: AvailabilityPolicy {
             promised_floor: KeepBound::Forever,
         },

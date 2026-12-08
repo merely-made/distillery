@@ -67,8 +67,11 @@ pub mod inference_protocol;
 #[cfg(feature = "inference-stages")]
 pub mod inference_stage;
 mod installed;
+/// What a mesh host takes from custody: this device's keys and documents.
+pub mod mesh_custody;
 /// The mesh host supervisor, shared with Djinn.
 pub mod mesh_host;
+mod presence;
 #[cfg(feature = "remote")]
 mod remote;
 mod resident;
@@ -86,8 +89,9 @@ pub use chronicle::{
     verify_chronicle_shelfmark_input,
 };
 pub use installed::{
-    DISTILLERY_MESH_SALT, DistilleryPaths, InstalledAuthority, InstalledError, InstalledSettings,
-    InstalledSettingsError, distillery_settings_path,
+    DISTILLERY_MESH_CONTEXT, DISTILLERY_MESH_SALT, DistilleryPaths, InstalledAuthority,
+    InstalledError, InstalledSettings, InstalledSettingsError, TransportKey,
+    distillery_settings_path,
 };
 #[cfg(feature = "remote")]
 pub use remote::{

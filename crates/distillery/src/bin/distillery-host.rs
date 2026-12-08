@@ -13,15 +13,25 @@
 //!
 //! The file is written by a person; see `distillery-host.example.toml` beside
 //! this source for every key. Unknown keys are refused. `--check` reads the
-//! file, binds nothing, and prints the identity source and the transport key
-//! other hosts list under `[discovery] peers`.
+//! file, binds nothing, and prints the identity source and the carrier key
+//! other hosts list under `[discovery] peers`, or says custody is locked or
+//! unreachable.
 //!
-//! The identity is `[identity] source = "seed-file"`: `path` names a file of 64
-//! hex characters a person made.
+//! The identity is `[identity] source = "custodian"`: the host connects to
+//! the installed custodian as app `distillery` and takes this device's keys
+//! and documents from it (persona document D52). The custodian must speak as
+//! `profile`. `source = "seed-file"` reads a master seed from disk and is
+//! accepted only in builds with the `seed-identity` feature, for tests and
+//! fixtures.
 //!
-//! On start the host prints one `listening` line with its key and a ticket.
-//! A peer listing this host needs the key and one of the addresses in the
-//! ticket; the port is chosen by the system each run unless `port` is set.
+//! A host started while the custodian is locked or not running stays up,
+//! off the network, and asks again every `identity.retry_secs` until it
+//! answers; `identity.wait_for_custody = false` makes it exit instead.
+//!
+//! On start the host prints one `listening` line with its carrier key, its
+//! author key, the mesh id and a ticket. A peer listing this host needs the carrier key
+//! and one of the addresses in the ticket; the port is chosen by the system
+//! each run unless `port` is set.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -30,6 +40,7 @@ use distillery::ResidentReceipt;
 use distillery::mesh_host::Step;
 use distillery::mesh_host::app::{self, AppError};
 use distillery::mesh_host::settings::{HostSettings, to_hex};
+use transport::Transport;
 
 fn usage() -> ExitCode {
     eprintln!("usage: distillery-host --settings <file.toml> [--check]");
@@ -78,14 +89,28 @@ fn main() -> ExitCode {
 }
 
 async fn run(settings: HostSettings) -> Result<(), AppError> {
-    let mut resident = app::start(&settings).await?;
-    let key = to_hex(&resident.authority().host().me());
+    // D62: a host the custodian does not answer waits for it, off the network.
+    let mut last = String::new();
+    let started = app::start_when_custody_answers(&settings, |error| {
+        let said = error.to_string();
+        if said != last {
+            eprintln!("waiting: {said}");
+            last = said;
+        }
+    });
+    let mut resident = tokio::select! {
+        started = started => started?,
+        _ = tokio::signal::ctrl_c() => return Ok(()),
+    };
+    let key = to_hex(&resident.transport().carrier().local_peer_id().to_bytes());
+    let author = to_hex(&resident.authority().host().me());
     let ticket = resident
         .transport()
         .ticket()
         .await
         .map_err(|e| AppError::Other(format!("ticket: {e}")))?;
-    println!("listening key={key} ticket={ticket}");
+    let mesh = to_hex(&resident.authority().host().synced().mesh_id());
+    println!("listening key={key} author={author} mesh={mesh} ticket={ticket}");
     let stop = async {
         let _ = tokio::signal::ctrl_c().await;
     };

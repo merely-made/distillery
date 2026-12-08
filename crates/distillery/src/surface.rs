@@ -217,6 +217,10 @@ fn receipt_label(receipt: &ResidentReceipt) -> String {
         ResidentReceipt::MaintenanceFailed { error } => {
             format!("Resident receipt: maintenance failed ({error})")
         },
+        ResidentReceipt::DevicePresented => "Resident receipt: documents presented".to_owned(),
+        ResidentReceipt::PresentFailed { error } => {
+            format!("Resident receipt: presenting documents failed ({error})")
+        },
         ResidentReceipt::SupervisorFailed { error } => {
             format!("Resident receipt: supervisor failed ({error})")
         },

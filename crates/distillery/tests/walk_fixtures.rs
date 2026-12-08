@@ -95,6 +95,10 @@ enum TickRecord {
     MaintenanceIdle,
     /// Maintenance was refused; observable and non-fatal.
     MaintenanceFailed { error: String },
+    /// This device presented its documents.
+    DevicePresented,
+    /// Presenting failed; non-fatal.
+    PresentFailed { error: String },
     /// The supervisor itself failed, so the resident loop is ending.
     SupervisorFailed { error: String },
     /// The caller's shutdown signal won the lifecycle race.
@@ -113,6 +117,10 @@ impl From<&ResidentReceipt> for TickRecord {
             },
             ResidentReceipt::MaintenanceIdle => Self::MaintenanceIdle,
             ResidentReceipt::MaintenanceFailed { error } => Self::MaintenanceFailed {
+                error: error.clone(),
+            },
+            ResidentReceipt::DevicePresented => Self::DevicePresented,
+            ResidentReceipt::PresentFailed { error } => Self::PresentFailed {
                 error: error.clone(),
             },
             ResidentReceipt::SupervisorFailed { error } => Self::SupervisorFailed {

@@ -36,7 +36,10 @@ pub struct HostSettings {
     /// Where this host keeps its private state.
     pub data_root: PathBuf,
     /// The mesh to join: 64 hex characters, the same on every device.
-    pub mesh_id: String,
+    /// Absent: the personal mesh of the persona this host speaks for, which
+    /// needs no typing (persona document D56).
+    #[serde(default)]
+    pub mesh_id: Option<String>,
     /// `"wildcard"` (every interface) or `"loopback"` (this machine only).
     #[serde(default = "default_bind")]
     pub bind: String,
@@ -65,12 +68,33 @@ fn default_bind() -> String {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IdentitySettings {
-    /// The Personae profile name this installation speaks as.
+    /// The Personae profile name this installation speaks as. The
+    /// custodian must speak as the same profile.
     pub profile: String,
-    /// Only `"seed-file"`: a person-made file of 64 hex characters, a master
-    /// seed kept on this disk.
+    /// `"custodian"`: this device's keys from the installed custodian
+    /// (persona document D52). `"seed-file"`, in builds with the
+    /// `seed-identity` feature only: a master seed kept on this disk, for
+    /// tests and fixtures.
     pub source: String,
-    /// The seed file.
+    /// The custodian's endpoint. Absent: the configured one.
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    /// A name for this machine, used only if it has no device identity yet.
+    #[serde(default)]
+    pub device_name: Option<String>,
+    /// How long connecting to the custodian, and each call after it, may
+    /// take. Absent: 30 seconds.
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+    /// Whether a host started while the custodian is locked or absent stays
+    /// up and waits for it (persona document D62). Absent: it waits.
+    #[serde(default)]
+    pub wait_for_custody: Option<bool>,
+    /// How often a waiting host asks the custodian again. Absent: 5 seconds.
+    #[serde(default)]
+    pub retry_secs: Option<u64>,
+    /// The seed file, for `"seed-file"`.
+    #[serde(default)]
     pub path: Option<PathBuf>,
 }
 
@@ -80,13 +104,50 @@ impl IdentitySettings {
         if self.profile.trim().is_empty() {
             return bad("identity.profile is empty");
         }
+        let custodian_keys = self.endpoint.is_some()
+            || self.device_name.is_some()
+            || self.timeout_secs.is_some()
+            || self.wait_for_custody.is_some()
+            || self.retry_secs.is_some();
         match self.source.as_str() {
+            "custodian" if self.path.is_some() => {
+                bad("identity.path belongs to source \"seed-file\"")
+            },
+            "custodian" if self.timeout_secs == Some(0) => bad("identity.timeout_secs is 0"),
+            "custodian" if self.retry_secs == Some(0) => bad("identity.retry_secs is 0"),
+            "custodian" => Ok(()),
+            "seed-file" if !cfg!(feature = "seed-identity") => bad(
+                "identity.source \"seed-file\" is for tests and fixtures, and this build reads no master seed; use \"custodian\"",
+            ),
             "seed-file" if self.path.is_none() => bad("identity.path is needed for a seed-file"),
+            "seed-file" if custodian_keys => {
+                bad("identity.endpoint, device_name, timeout_secs, wait_for_custody and retry_secs belong to source \"custodian\"")
+            },
             "seed-file" => Ok(()),
             other => Err(SettingsError::Invalid(format!(
-                "identity.source {other:?} is not \"seed-file\""
+                "identity.source {other:?} is not \"custodian\" or \"seed-file\""
             ))),
         }
+    }
+
+    /// Whether the identity is the installed custodian.
+    pub fn is_custodian(&self) -> bool {
+        self.source == "custodian"
+    }
+
+    /// How long a custody call may take.
+    pub fn custody_timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_secs.unwrap_or(30))
+    }
+
+    /// Whether a host the custodian does not answer at start waits for it.
+    pub fn waits_for_custody(&self) -> bool {
+        self.wait_for_custody.unwrap_or(true)
+    }
+
+    /// How often a waiting host asks again.
+    pub fn custody_retry(&self) -> Duration {
+        Duration::from_secs(self.retry_secs.unwrap_or(5))
     }
 }
 
@@ -277,7 +338,7 @@ impl HostSettings {
     /// binds.
     pub fn validate(&self) -> Result<(), SettingsError> {
         let bad = |m: String| Err(SettingsError::Invalid(m));
-        hex32(&self.mesh_id, "mesh_id")?;
+        self.mesh_id_bytes()?;
         if self.bind != "wildcard" && self.bind != "loopback" {
             return bad(format!("bind {:?} is not \"wildcard\" or \"loopback\"", self.bind));
         }
@@ -293,8 +354,12 @@ impl HostSettings {
         Ok(())
     }
 
-    pub fn mesh_id_bytes(&self) -> Result<[u8; 32], SettingsError> {
-        hex32(&self.mesh_id, "mesh_id")
+    /// The named mesh, or `None` for the persona's personal mesh.
+    pub fn mesh_id_bytes(&self) -> Result<Option<[u8; 32]>, SettingsError> {
+        self.mesh_id
+            .as_deref()
+            .map(|id| hex32(id, "mesh_id"))
+            .transpose()
     }
 
     pub fn loopback(&self) -> bool {
@@ -334,6 +399,14 @@ data_root = "/tmp/x"
 mesh_id = "0101010101010101010101010101010101010101010101010101010101010101"
 [identity]
 profile = "p"
+source = "custodian"
+"#;
+
+    const SEED: &str = r#"
+data_root = "/tmp/x"
+mesh_id = "0101010101010101010101010101010101010101010101010101010101010101"
+[identity]
+profile = "p"
 source = "seed-file"
 path = "seed.hex"
 "#;
@@ -352,37 +425,66 @@ path = "seed.hex"
         assert_eq!(s.courier.delivery(), DeliverySettings::default());
         assert!(!s.loopback());
         assert_eq!(s.listen_port(), None);
+        assert!(s.identity.is_custodian());
+        assert_eq!((s.identity.endpoint, s.identity.device_name), (None, None));
     }
 
     #[test]
     fn a_listen_port_is_optional_and_zero_means_system_chosen() {
-        assert_eq!(parse(&format!("port = 41234
-{MIN}")).unwrap().listen_port(), Some(41234));
-        assert_eq!(parse(&format!("port = 0
-{MIN}")).unwrap().listen_port(), None);
-        assert!(parse(&format!("port = 70000
-{MIN}")).is_err());
+        assert_eq!(parse(&format!("port = 41234\n{MIN}")).unwrap().listen_port(), Some(41234));
+        assert_eq!(parse(&format!("port = 0\n{MIN}")).unwrap().listen_port(), None);
+        assert!(parse(&format!("port = 70000\n{MIN}")).is_err());
     }
 
     #[test]
     fn unknown_keys_are_refused_at_every_level() {
         assert!(parse(&format!("{MIN}\nsurprise = 1")).is_err());
         assert!(parse(&format!("{MIN}\n[courier]\ntimeout_secs = 5\nretries = 1\nretry_wait_ms = 1\ncancel_poll_ms = 1\nextra = 2")).is_err());
-        assert!(parse(&MIN.replace("source = \"seed-file\"", "source = \"seed-file\"\nnope = 1")).is_err());
+        assert!(parse(&MIN.replace("source = \"custodian\"", "source = \"custodian\"\nnope = 1")).is_err());
     }
 
     #[test]
     fn bad_values_fail_before_anything_binds() {
         assert!(parse(&MIN.replace("0101", "zz01")).is_err());
+        // No mesh named: the persona's personal mesh (D56).
+        let unnamed = MIN.lines().filter(|line| !line.starts_with("mesh_id"));
+        let unnamed = parse(&unnamed.collect::<Vec<_>>().join("\n")).unwrap();
+        assert_eq!(unnamed.mesh_id_bytes().unwrap(), None);
+        assert_eq!(parse(MIN).unwrap().mesh_id_bytes().unwrap(), Some([1; 32]));
         assert!(parse(&format!("{MIN}\n[discovery]\npeers = [{{ key = \"ab\", addr = \"127.0.0.1:1\" }}]")).is_err());
-        assert!(parse(&MIN.replace("path = \"seed.hex\"\n", "")).is_err());
     }
 
     #[test]
-    fn only_the_seed_file_source_is_accepted() {
-        assert!(parse(&MIN.replace("seed-file", "custodian")).is_err());
-        assert!(parse(&MIN.replace("seed-file", "vault")).is_err());
-        assert!(parse(&MIN.replace("path = \"seed.hex\"", "path = \"seed.hex\"\napp = \"x\"")).is_err());
-        assert!(parse(&MIN.replace("path = \"seed.hex\"", "path = \"seed.hex\"\ntimeout_ms = 5")).is_err());
+    fn the_custodian_takes_an_endpoint_and_a_device_name_and_no_seed_path() {
+        let full = MIN.replace(
+            "source = \"custodian\"",
+            "source = \"custodian\"\nendpoint = \"pipe-x\"\ndevice_name = \"desk\"",
+        );
+        let s = parse(&full).unwrap();
+        assert_eq!(s.identity.endpoint.as_deref(), Some("pipe-x"));
+        assert_eq!(s.identity.device_name.as_deref(), Some("desk"));
+        assert_eq!(s.identity.custody_timeout(), Duration::from_secs(30));
+        let slow = parse(&format!("{MIN}timeout_secs = 90\n")).unwrap();
+        assert_eq!(slow.identity.custody_timeout(), Duration::from_secs(90));
+        assert!(parse(&format!("{MIN}timeout_secs = 0\n")).is_err());
+        assert!(parse(&format!("{MIN}path = \"seed.hex\"\n")).is_err());
+        assert!(parse(&MIN.replace("custodian", "vault")).is_err());
+    }
+
+    #[cfg(not(feature = "seed-identity"))]
+    #[test]
+    fn a_seed_file_is_refused_without_its_feature() {
+        let error = parse(SEED).unwrap_err().to_string();
+        assert!(error.contains("tests and fixtures"), "{error}");
+    }
+
+    #[cfg(feature = "seed-identity")]
+    #[test]
+    fn a_seed_file_needs_its_path_and_takes_no_custodian_keys() {
+        assert!(!parse(SEED).unwrap().identity.is_custodian());
+        assert!(parse(&SEED.replace("path = \"seed.hex\"\n", "")).is_err());
+        assert!(parse(&format!("{SEED}endpoint = \"pipe-x\"\n")).is_err());
+        assert!(parse(&format!("{SEED}timeout_secs = 5\n")).is_err());
+        assert!(parse(&SEED.replace("path = \"seed.hex\"", "path = \"seed.hex\"\ntimeout_ms = 5")).is_err());
     }
 }

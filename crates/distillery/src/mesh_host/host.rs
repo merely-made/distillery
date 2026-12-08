@@ -6,19 +6,20 @@
 
 //! The supervisor: one tick, and everything it is allowed to do.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use insigne::DerivedKeyAttestation;
 use mesh::{
-    DevicePolicy, HostFacts, HostOffer, JobId, LeaseId, LeaseProgress, MeshEvent, ReclaimReason,
-    SyncedMesh, WorkerAction, next_action_with_availability, spec::CheckpointClass,
+    DevicePolicy, HostFacts, HostOffer, JobId, LeaseId, LeaseProgress, MeshEvent, MeshSyncError,
+    ReclaimReason, SyncedMesh, WorkerAction, next_action_with_availability, spec::CheckpointClass,
 };
 use muniment::Backend;
 
 pub use crate::mesh_host::config::{BlobSpace, HostConfig};
 use crate::mesh_host::courier::BlobCourier;
 use crate::mesh_host::delivery::DeliveryLog;
+use crate::mesh_host::earned::Held;
 use crate::mesh_host::inflight::InFlight;
 pub use crate::mesh_host::step::{HostError, Step};
 
@@ -35,6 +36,8 @@ pub struct MeshHost<B: Backend + Clone + Send + Sync + 'static> {
     pub(super) me: [u8; 32],
     pub(super) config: HostConfig,
     pub(super) inflight: BTreeMap<JobId, InFlight>,
+    /// What stopped runs earned and the author has not signed yet (D61).
+    pub(super) earned: VecDeque<Held>,
     pub(super) gpu: Option<crate::gpu::GpuAccess>,
     pub(super) admission: Option<Arc<dyn Fn(&mesh::Job, &mesh::JobBoard) -> bool + Send + Sync>>,
     pub(super) deliveries: DeliveryLog,
@@ -61,6 +64,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
             signer: author,
             config,
             inflight: BTreeMap::new(),
+            earned: VecDeque::new(),
             gpu: None,
             admission: None,
             deliveries: DeliveryLog::default(),
@@ -285,11 +289,44 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         Ok(())
     }
 
+    /// Present this device's signed persona and device documents, as
+    /// [`announce`](Self::announce) presents an attestation: the board then
+    /// resolves this author to its persona (persona document D53).
+    pub async fn present(
+        &self,
+        persona_document: String,
+        device_document: String,
+    ) -> Result<(), HostError> {
+        self.author(&MeshEvent::DevicePresented {
+            persona_document,
+            device_document,
+        })
+        .await?;
+        Ok(())
+    }
+
     /// One pass: reap finished runs, escalate any overdue reclaim, then take at
     /// most one new action. Never awaits a job's execution.
+    ///
+    /// When the author's signer refuses (custody locked, D60), nothing is
+    /// stored or published: the pass ends with [`Step::AuthoringRefused`]
+    /// and the host goes on; it authors again once the signer signs.
     pub async fn tick(&mut self) -> Result<Vec<Step>, HostError> {
-        let now_ms = self.config.clock.now_ms();
         let mut steps = Vec::new();
+        match self.tick_into(&mut steps).await {
+            Ok(()) => Ok(steps),
+            Err(HostError::Sync(MeshSyncError::Signing(refusal))) => {
+                steps.push(Step::AuthoringRefused {
+                    reason: refusal.to_string(),
+                });
+                Ok(steps)
+            },
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn tick_into(&mut self, steps: &mut Vec<Step>) -> Result<(), HostError> {
+        let now_ms = self.config.clock.now_ms();
         if let Some(admit) = self.admission.clone() {
             let board = self.synced.board().await?;
             let rejected: Vec<_> = self
@@ -327,7 +364,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
             }
         }
         steps.extend(self.delivery_steps());
-        steps.extend(self.reap(now_ms).await?);
+        self.reap(now_ms, steps).await?;
         let board = self.synced.board().await?;
         steps.extend(self.abandon_lost_leases(&board, now_ms));
         self.escalate_reclaims(now_ms);
@@ -429,7 +466,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
                 let _ = lease;
             },
         }
-        Ok(steps)
+        Ok(())
     }
 
 

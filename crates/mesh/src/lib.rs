@@ -85,6 +85,7 @@ pub mod lease;
 pub mod namespace;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod persona_fixtures;
+pub mod persona_mesh;
 pub mod policy;
 pub mod projection;
 pub mod registry;
@@ -110,6 +111,7 @@ pub use lease::{
 pub use namespace::{
     BlobSink, BlobSource, JobNamespaceView, MemoryBlobSpace, NamespaceError, OutputCommit,
 };
+pub use persona_mesh::persona_mesh_id;
 pub use policy::{DeviceConditions, DevicePolicy, NetworkClass, QuietHours};
 pub use projection::{LapseReason, LeasePhase, LeasePolicy};
 pub use proofs::{BlobRef, Commitment, CommitmentDomain, CommitmentScheme, Digest, DigestAlg};

@@ -53,6 +53,7 @@ pub mod config;
 pub mod deliver;
 pub mod delivery;
 pub mod discovery;
+mod earned;
 pub mod host;
 pub mod inflight;
 pub mod runs;
