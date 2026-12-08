@@ -326,12 +326,12 @@ fn a_gone_session_is_an_error_and_a_failed_driver_sends_nothing() {
 }
 
 /// A real model chooses on the route (station-agent P1). Ignored: it needs the
-/// pinned Qwen3-0.6B checkpoint and a discrete GPU.
+/// pinned Qwen3-0.6B checkpoint and a discrete or integrated GPU.
 ///
 /// `ESP_QWEN3_DIR=/path/to/Qwen3-0.6B cargo test --features route,workshop-model-gpu --lib a_model_chooses -- --ignored --nocapture`
 #[cfg(feature = "workshop-model-gpu")]
 #[test]
-#[ignore = "needs the pinned Qwen3-0.6B checkpoint (ESP_QWEN3_DIR) and a discrete GPU"]
+#[ignore = "needs the pinned Qwen3-0.6B checkpoint (ESP_QWEN3_DIR) and a discrete or integrated GPU"]
 fn a_model_chooses_an_offered_action_and_its_decision_replays() {
     use sha2::{Digest as _, Sha256};
     let dir = std::path::PathBuf::from(std::env::var_os("ESP_QWEN3_DIR").expect("ESP_QWEN3_DIR"));
@@ -344,7 +344,7 @@ fn a_model_chooses_an_offered_action_and_its_decision_replays() {
         assert_eq!(actual, expected, "{name} is not the pinned artifact");
         bytes
     };
-    let model = distillery::decision::discrete_gpu_decider(
+    let model = distillery::decision::gpu_decider(
         &pinned(
             "config.json",
             "660db3b73d788119c04535e48cf9be5f55bc3100841a718637ae695b442f27dd",

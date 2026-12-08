@@ -123,7 +123,7 @@ pub fn load_wgpu_provider(
         weights_bytes,
         model_id,
         "burn-wgpu",
-        &Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(0)),
+        &Device::wgpu(best_gpu()?.0),
     )
 }
 

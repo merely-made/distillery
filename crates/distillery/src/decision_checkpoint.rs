@@ -67,7 +67,7 @@ pub struct CheckpointReceipt {
     pub device: String,
 }
 
-/// Assemble one decoder on a discrete GPU and bind its content identity to the
+/// Assemble one decoder on a discrete (else integrated) GPU and bind its content identity to the
 /// prompt. Timing this operation measures loading separately from generation.
 ///
 /// # Errors
@@ -84,7 +84,7 @@ pub fn load_checkpoint(
         model_id,
         placement,
         prompt,
-        crate::inference::GpuClasses::DiscreteOnly,
+        crate::inference::GpuClasses::DiscreteOrIntegrated,
     )
 }
 

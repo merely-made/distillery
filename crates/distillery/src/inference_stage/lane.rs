@@ -27,7 +27,7 @@ pub enum StagedLaneDevice {
     /// NdArray for legacy f32 rows, Flex for explicit qualified format rows.
     Cpu,
     #[cfg(feature = "inference-gpu")]
-    /// Probed discrete GPU under the resident's existing foreground owner.
+    /// Probed discrete (else integrated) GPU under the resident's existing foreground owner.
     Gpu(crate::gpu::GpuAccess),
 }
 
@@ -106,7 +106,7 @@ fn open_library_lane<B: eidetic::Store + Send + 'static>(
                 StagedLaneDevice::Cpu => (DecoderDevice::flex(), "burn-ndarray", None),
                 #[cfg(feature = "inference-gpu")]
                 StagedLaneDevice::Gpu(access) => {
-                    let (device, _) = crate::inference::discrete_gpu_inference_device()
+                    let (device, _) = crate::inference::best_gpu_inference_device()
                         .map_err(InferError::Backend)?;
                     (device, "burn-wgpu", Some(access))
                 },

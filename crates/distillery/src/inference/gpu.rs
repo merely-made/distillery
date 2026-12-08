@@ -24,16 +24,17 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GpuClasses {
     /// A confirmed discrete GPU only.
-    #[default]
     DiscreteOnly,
     /// A confirmed discrete GPU if there is one, otherwise a confirmed
     /// integrated GPU (Apple silicon, most laptops without a separate card).
+    #[default]
     DiscreteOrIntegrated,
 }
 
-/// Probe the first discrete adapter before constructing the lazy device.
-pub fn discrete_gpu_inference_device() -> Result<(DecoderDevice, GpuAdapterFacts), String> {
-    gpu_inference_device(GpuClasses::DiscreteOnly)
+/// Probe the first discrete adapter, else the first integrated one, before
+/// constructing the lazy device.
+pub fn best_gpu_inference_device() -> Result<(DecoderDevice, GpuAdapterFacts), String> {
+    gpu_inference_device(GpuClasses::DiscreteOrIntegrated)
 }
 
 /// Probe for the first adapter of an allowed class, discrete first, before
@@ -104,7 +105,7 @@ pub fn open_gpu_library_lane_with_journal_and_cache<B: eidetic::Store + Send + '
         max_tokens,
         move || {
             let _loading = loading;
-            let (device, facts) = discrete_gpu_inference_device().map_err(InferError::Backend)?;
+            let (device, facts) = best_gpu_inference_device().map_err(InferError::Backend)?;
             let resolved = {
                 let mut store = library.blocking_lock();
                 pollster::block_on(esp::infer::library::resolve_library_session(

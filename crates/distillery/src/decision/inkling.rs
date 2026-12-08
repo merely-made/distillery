@@ -24,8 +24,8 @@ pub fn streamed_blob_id(path: &Path) -> std::io::Result<ManifestId> {
     Hash::from_reader(BufReader::with_capacity(CHUNK, file)).map(ManifestId::from_hash)
 }
 
-/// Load the Inkling checkpoint in `directory` onto the first discrete GPU and
-/// bind it to `render`. The prompt is taken literally. The provider's model
+/// Load the Inkling checkpoint in `directory` onto the first discrete GPU, else the
+/// first integrated one, and bind it to `render`. The prompt is taken literally. The provider's model
 /// identity hashes the config and the whole weights file (streamed); the
 /// placement the runtime bound is part of it. `acceptance` is the provider's
 /// default rule for drafted tokens (inkling-body D46); a decision is greedy
@@ -33,7 +33,7 @@ pub fn streamed_blob_id(path: &Path) -> std::io::Result<ManifestId> {
 /// the drafter off any rule runs as off.
 ///
 /// # Errors
-/// When no discrete adapter would be bound, a file cannot be read, or the
+/// When no discrete or integrated adapter would be bound, a file cannot be read, or the
 /// model does not load.
 #[cfg(feature = "inference-inkling")]
 pub fn inkling_gpu_decider(
@@ -47,7 +47,7 @@ pub fn inkling_gpu_decider(
     use esp::infer::inkling::{Checkpoint, open_provider};
     let failed = |what: &str, error: std::io::Error| DecideError::Failed(format!("{what}: {error}"));
     let (device, facts) =
-        crate::inference::discrete_gpu_inference_device().map_err(DecideError::Unsupported)?;
+        crate::inference::best_gpu_inference_device().map_err(DecideError::Unsupported)?;
     let placement = format!("burn-wgpu on {facts}");
     let config = std::fs::read(directory.join("config.json")).map_err(|e| failed("config.json", e))?;
     let tokenizer =
