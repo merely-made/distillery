@@ -121,11 +121,22 @@ fn the_personal_mesh_is_derived_stably_and_is_not_the_author_or_the_transport() 
 
 #[tokio::test]
 async fn binding_requires_mesh_and_device_facts_from_the_caller() {
+    bind_loopback(0x64).await;
+}
+
+/// A host running its works in a `LocalSet` on a multi-thread runtime, as
+/// Graphshell's resident tests do, binds an attested resident.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attested_resident_binds_inside_a_local_set() {
+    tokio::task::LocalSet::new().run_until(bind_loopback(0x65)).await;
+}
+
+async fn bind_loopback(seed: u8) {
     let directory = tempfile::tempdir().unwrap();
     let profile = ProfileId("research".into());
     InstalledAuthority::configure(directory.path(), profile).unwrap();
     let authority =
-        InstalledAuthority::open(directory.path(), released(0x64), PROTECTION).unwrap();
+        InstalledAuthority::open(directory.path(), released(seed), PROTECTION).unwrap();
     let author = authority.mesh_author().unwrap();
     let policy = MeshRetentionPolicy {
         revision: PolicyRevision([0x41; 32]),

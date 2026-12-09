@@ -435,7 +435,12 @@ impl InstalledAuthority {
         F: FnOnce(Arc<crate::mesh_host::TransportBlobSpace>, Arc<IrohTransport>) -> HostConfig,
     {
         // Both keys before anything binds: a locked custody binds nothing.
-        let key = blocking(|| self.transport_identity())?;
+        // Only custody can wait; a derived key is in process, and a caller
+        // inside a `LocalSet` may not leave its thread.
+        let key = match &self.keys {
+            Keys::Derived(_) => self.transport_identity()?,
+            Keys::Custody(_) => blocking(|| self.transport_identity())?,
+        };
         let author = self.mesh_author()?;
         let (gate, offer) = self.door(&accepted, settings.redial_ceiling)?;
         let paths = self.paths(mesh_id);
