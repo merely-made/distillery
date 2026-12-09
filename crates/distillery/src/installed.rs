@@ -437,7 +437,7 @@ impl InstalledAuthority {
         // Both keys before anything binds: a locked custody binds nothing.
         let key = blocking(|| self.transport_identity())?;
         let author = self.mesh_author()?;
-        let (gate, offer) = self.door(&accepted)?;
+        let (gate, offer) = self.door(&accepted, settings.redial_ceiling)?;
         let paths = self.paths(mesh_id);
         let storage =
             ResidentStorage::open(paths.blob_store_root(), mesh_id, settings.blob_gc_every).await?;

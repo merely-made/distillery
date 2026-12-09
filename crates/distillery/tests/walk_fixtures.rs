@@ -682,6 +682,7 @@ fn installed_surface_drives_headless_through_its_runner() {
                     collect_after_checkpoint: true,
                 },
                 bind: transport::BindIps::LOOPBACK,
+                redial_ceiling: murm_sync::REDIAL_CEILING,
             },
         }),
     };

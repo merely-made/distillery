@@ -94,6 +94,7 @@ pub fn resident_settings(settings: &HostSettings) -> ResidentSettings {
         } else {
             transport::BindIps::WILDCARD
         },
+        redial_ceiling: Duration::from_secs(settings.discovery.redial_ceiling_secs),
     }
 }
 

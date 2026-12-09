@@ -9,6 +9,7 @@
 //! keeps fresh; an attested host its attestation, as a proof.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use mesh::{Accepted, MESH_AUTHOR_SALT, attestation_proof, mesh_gate};
 use murm_sync::DocumentGate;
@@ -21,9 +22,11 @@ impl InstalledAuthority {
     /// The mesh's gate over the opener's rule, with this device's own
     /// persona always accepted (D65), and the cell a host in custody offers
     /// from. Asks custody for its documents once; the door never does.
+    /// `redial_ceiling` bounds this host's wait after a door refuses it (D71).
     pub(super) fn door(
         &self,
         accepted: &Accepted,
+        redial_ceiling: Duration,
     ) -> Result<(Arc<DocumentGate>, Option<OfferCell>), InstalledError> {
         accepted.keep(self.master_public_key());
         let (gate, cell) = match &self.keys {
@@ -38,6 +41,6 @@ impl InstalledAuthority {
                 (mesh_gate(accepted, move || offered.offered()), Some(cell))
             },
         };
-        Ok((Arc::new(gate), cell))
+        Ok((Arc::new(gate.with_redial_ceiling(redial_ceiling)), cell))
     }
 }

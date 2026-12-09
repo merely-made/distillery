@@ -13,19 +13,29 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
 };
 use eidetic::models::inference::{InferenceContinuation, InferenceRunRecord, InferenceRunStatus};
+use mesh::{MeshAuthor, Writers};
 use muniment::Backend;
-use murm_sync::JoinedSpace;
-use p2panda_core::{Body, Hash, Header, Operation, SigningKey, Topic, VerifyingKey};
+use murm_sync::{DocumentGate, JoinedSpace};
+use p2panda_core::{Body, Hash, Header, Operation, Topic, VerifyingKey};
 use p2panda_store::topics::TopicStore;
+#[cfg(test)]
 use personae::Ed25519Keypair;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use stickleback::{
-    Admission, MunimentStore, OperationPolicy, OperationProcessor, Reject, StoreTarget,
+    Admission, MunimentStore, OperationPolicy, OperationProcessor, ProcessError, Reject,
+    StoreTarget,
 };
 use zeroize::{Zeroize, Zeroizing};
 
+mod admission;
+mod lane;
 mod semantics;
+#[cfg(test)]
+mod shared_tests;
+mod signing;
+use admission::{Policy, UNLISTED};
+use lane::directory_changed;
 use semantics::Markers;
 
 /// Signed address of one device's per-ask log; prompt text stays encrypted.
@@ -38,6 +48,10 @@ pub struct RunExt {
     /// existing persona-only operations so their signed bytes remain valid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authority: Vec<u8>,
+    /// The master key of the writer's persona (persona document D53).
+    /// Omitted when absent, so an operation naming none keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<[u8; 32]>,
 }
 /// The composing host supplies its existing group's protection and admission.
 /// This seam cannot create a group, change its members, or export its keys.
@@ -55,92 +69,6 @@ pub trait RunGroupProtection: Send + Sync {
     fn open(&self, writer: [u8; 32], address: &RunExt, sealed: &[u8]) -> Result<Vec<u8>, String>;
 }
 
-#[derive(Clone)]
-struct Policy {
-    space: [u8; 32],
-    author: VerifyingKey,
-    group: Option<Arc<dyn RunGroupProtection>>,
-    key: Arc<Mutex<Option<Zeroizing<[u8; 32]>>>>,
-    has_parent: Arc<dyn Fn(&Hash, &[u8; 32]) -> Result<bool, String> + Send + Sync>,
-}
-impl OperationPolicy<RunExt> for Policy {
-    type LogId = ([u8; 32], [u8; 32]);
-    fn admit(&self, op: &Operation<RunExt>) -> Result<Admission<Self::LogId>, Reject> {
-        let key = self.key.lock().unwrap();
-        if key.is_none() {
-            return Err(Reject::new("inference-locked", "inference data is locked"));
-        }
-        if op.header.extensions.space != self.space {
-            return Err(Reject::new(
-                "wrong-space",
-                "inference log addresses another space",
-            ));
-        }
-        if op.header.payload_size > 1024 * 1024 || op.body.is_none() {
-            return Err(Reject::new(
-                "invalid-checkpoint",
-                "missing or oversized encrypted checkpoint",
-            ));
-        }
-        if let Some(group) = &self.group {
-            // Verify the attested writer and authenticated group envelope before
-            // insertion. Merely knowing this topic or endpoint grants nothing.
-            let clear = Zeroizing::new(
-                group
-                    .admit(
-                        *op.header.verifying_key.as_bytes(),
-                        &op.header.extensions,
-                        op.body.as_ref().unwrap().as_bytes(),
-                    )
-                    .map_err(|error| Reject::new("private-inference", error))?,
-            );
-            let mut delta: Delta = serde_json::from_slice(&clear)
-                .map_err(|error| Reject::new("invalid-checkpoint", error.to_string()))?;
-            // The parsed suffix is not needed for admission. Clear it even if
-            // the address or parent check below refuses the operation.
-            delta.tokens.zeroize();
-            delta.text.zeroize();
-            delta
-                .check_semantics()
-                .map_err(|error| Reject::new("checkpoint-semantics", error))?;
-            // Never persist a dangling cross-device child. A crash while
-            // catching up must leave a causally closed store that can reopen;
-            // LogSync can offer the child again after its parent is admitted.
-            if let Some(parent) = &delta.parent {
-                let parent: Hash = parent
-                    .parse()
-                    .map_err(|_| Reject::new("invalid-checkpoint", "invalid checkpoint parent"))?;
-                if !(self.has_parent)(&parent, &op.header.extensions.run)
-                    .map_err(|error| Reject::new("checkpoint-store", error))?
-                {
-                    return Err(Reject::new(
-                        "missing-parent",
-                        "missing checkpoint parent; retry after its parent",
-                    ));
-                }
-            }
-            if delta.record.as_ref().is_some_and(|record| {
-                *Hash::digest(record.view.run.as_bytes()).as_bytes() != op.header.extensions.run
-            }) {
-                return Err(Reject::new(
-                    "invalid-checkpoint",
-                    "checkpoint addresses another run",
-                ));
-            }
-        } else if op.header.verifying_key != self.author
-            || !op.header.extensions.authority.is_empty()
-        {
-            return Err(Reject::new(
-                "wrong-persona",
-                "inference log requires this persona's derived signer",
-            ));
-        }
-        Ok(Admission::keep(StoreTarget::new(
-            Topic::from(self.space),
-            (op.header.extensions.run, op.header.extensions.device),
-        )))
-    }
-}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Delta {
@@ -266,7 +194,10 @@ struct Sealed {
 pub struct PersonaRunJournal<B: Backend + Clone + Send + Sync + 'static> {
     store: MunimentStore<B, RunExt>,
     policy: Policy,
-    signing: SigningKey,
+    author: MeshAuthor,
+    /// An operation was refused as unlisted; fetch again when the
+    /// directory changes.
+    unlisted: AtomicBool,
     device: String,
     device_hash: [u8; 32],
     key: Arc<Mutex<Option<Zeroizing<[u8; 32]>>>>,
@@ -283,15 +214,36 @@ pub struct PersonaRunJournal<B: Backend + Clone + Send + Sync + 'static> {
     import: Mutex<Option<Arc<Self>>>,
 }
 impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
-    /// Bind a local store to the persona signer, stable device ID and data key.
+    /// Bind a local store to this device's mesh author (D69), its persona's
+    /// master key, the writers the mesh board resolves (D68), a stable
+    /// device ID and the data key.
     pub fn new(
         backend: B,
         space: [u8; 32],
-        author: &Ed25519Keypair,
+        author: MeshAuthor,
+        persona: [u8; 32],
+        writers: Writers,
         device: String,
         key: [u8; 32],
     ) -> Self {
-        let signing = SigningKey::from_bytes(&author.to_seed());
+        Self::bind(
+            backend,
+            space,
+            author,
+            Some((persona, writers)),
+            device,
+            key,
+        )
+    }
+
+    fn bind(
+        backend: B,
+        space: [u8; 32],
+        author: MeshAuthor,
+        writers: Option<([u8; 32], Writers)>,
+        device: String,
+        key: [u8; 32],
+    ) -> Self {
         let key = Arc::new(Mutex::new(Some(Zeroizing::new(key))));
         let store = MunimentStore::new(backend);
         let parent_store = store.clone();
@@ -299,7 +251,8 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
             store,
             policy: Policy {
                 space,
-                author: signing.verifying_key(),
+                author: author.public_key(),
+                writers,
                 group: None,
                 key: key.clone(),
                 has_parent: Arc::new(move |hash, run| {
@@ -312,7 +265,8 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
                     }
                 }),
             },
-            signing,
+            author,
+            unlisted: AtomicBool::new(false),
             device_hash: *Hash::digest(device.as_bytes()).as_bytes(),
             device,
             key,
@@ -334,14 +288,14 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
     pub fn for_group(
         backend: B,
         space: [u8; 32],
-        author: &Ed25519Keypair,
+        author: MeshAuthor,
         device: String,
         local_key: [u8; 32],
         authority: Vec<u8>,
         group: Arc<dyn RunGroupProtection>,
         import: Option<Arc<Self>>,
     ) -> Self {
-        let mut journal = Self::new(backend, space, author, device, local_key);
+        let mut journal = Self::bind(backend, space, author, None, device, local_key);
         journal.authority = authority;
         journal.policy.group = Some(group);
         journal.import = Mutex::new(import);
@@ -401,20 +355,25 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         Ok(())
     }
 
-    /// Join the ask lane on the resident-owned endpoint and gossip overlay.
+    /// Join the ask lane on the resident-owned endpoint and gossip overlay,
+    /// behind `gate`, always (D57, D64): the mesh's own gate, so one
+    /// directory and one rule serve both lanes. Have the mesh tell
+    /// [`follower`](Self::follower) when it judges its sessions again.
     pub async fn join<P>(
         self: &Arc<Self>,
         host: &murm_sync::SpaceHost,
         peers: &P,
+        gate: Arc<DocumentGate>,
     ) -> Result<(), String>
     where
         P: murm_sync::PeerSource + Clone + 'static,
     {
-        self.open_sync(host, peers).await?;
+        self.open_sync(host, peers, &gate).await?;
         let host = host.clone();
         let peers = peers.clone();
         let weak = Arc::downgrade(self);
         let wake = self.sync_wake.clone();
+        let mut changes = self.policy.writers.as_ref().map(|(_, w)| w.changes());
         let mut revision = self
             .policy
             .group
@@ -425,6 +384,14 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
                 tokio::select! {
                     _ = wake.notified() => {},
                     _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {},
+                    () = directory_changed(&mut changes) => {
+                        // Fetch again what an unlisted writer had refused.
+                        if let Some(journal) = weak.upgrade()
+                            && journal.unlisted.swap(false, Ordering::AcqRel)
+                        {
+                            journal.sync_retry.store(true, Ordering::Release);
+                        }
+                    },
                 }
                 let Some(journal) = weak.upgrade() else { break };
                 if journal.sync_stop.load(Ordering::Acquire) {
@@ -459,7 +426,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
                         eprintln!("close inference reconciliation before retry: {error}");
                     }
                 }
-                if let Err(error) = journal.open_sync(&host, &peers).await {
+                if let Err(error) = journal.open_sync(&host, &peers, &gate).await {
                     eprintln!("reopen inference reconciliation: {error}");
                     journal.sync_retry.store(true, Ordering::Release);
                 }
@@ -472,9 +439,10 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         self: &Arc<Self>,
         host: &murm_sync::SpaceHost,
         peers: &impl murm_sync::PeerSource,
+        gate: &Arc<DocumentGate>,
     ) -> Result<(), String> {
         let journal = Arc::downgrade(self);
-        let joined = JoinedSpace::join::<_, ([u8; 32], [u8; 32]), _, _>(
+        let joined = JoinedSpace::join_gated::<_, ([u8; 32], [u8; 32]), _, _, _>(
             host,
             peers,
             stickleback::lane_id("inference/v1", self.policy.space),
@@ -489,12 +457,15 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
                     }
                 }
             },
+            murm_sync::SyncHooksList::<Topic>::new(),
+            gate.clone() as Arc<dyn murm_sync::SpaceGate>,
         )
         .await
         .map_err(|error| error.to_string())?;
         *self.joined.lock().unwrap() = Some(joined);
         Ok(())
     }
+
     /// End replication and await release of captured store handles.
     pub async fn shutdown(&self) -> Result<(), String> {
         self.sync_stop.store(true, Ordering::Release);
@@ -554,9 +525,23 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         if self.key.lock().unwrap().is_none() {
             return Err("inference data is locked".into());
         }
-        let result = OperationProcessor::new(self.store.clone(), self.policy.clone())
+        let directory = self.policy.directory_now();
+        let processed = OperationProcessor::new(self.store.clone(), self.policy.clone())
             .process(op)
-            .await
+            .await;
+        if let Err(ProcessError::Rejected(reject)) = &processed
+            && reject.code == UNLISTED
+        {
+            self.unlisted.store(true, Ordering::Release);
+            // A change that landed while this was judged retries now.
+            if let (Some(before), Some(now)) = (directory, self.policy.directory_now())
+                && !Arc::ptr_eq(&before, &now)
+            {
+                self.sync_retry.store(true, Ordering::Release);
+                self.sync_wake.notify_one();
+            }
+        }
+        let result = processed
             .map(|outcome| outcome.inserted())
             .map_err(|error| error.to_string());
         if result
@@ -1105,6 +1090,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> eidetic::PayloadSealer for Pers
             device: [0; 32],
             run: *hash.as_bytes(),
             authority: Vec::new(),
+            persona: None,
         };
         let mut nonce = [0; 24];
         getrandom::fill(&mut nonce).expect("OS randomness available");
@@ -1141,6 +1127,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> eidetic::PayloadSealer for Pers
             device: [0; 32],
             run: *hash.as_bytes(),
             authority: Vec::new(),
+            persona: None,
         };
         self.crypt(&sealed.bytes, sealed.nonce, &address, false)
             .map_err(eidetic::Error::new)
@@ -1264,6 +1251,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> RunJournal for PersonaRunJourna
             device: self.device_hash,
             run: *Hash::digest(record.view.run.as_bytes()).as_bytes(),
             authority: self.authority.clone(),
+            persona: self.author.persona(),
         };
         let clear = Zeroizing::new(serde_json::to_vec(&delta).map_err(|error| error.to_string())?);
         let body = if let Some(group) = &self.policy.group {
@@ -1287,9 +1275,11 @@ impl<B: Backend + Clone + Send + Sync + 'static> RunJournal for PersonaRunJourna
         if delta.evidence.is_some() {
             self.materialize_evidence(record)?;
         }
+        let writer = VerifyingKey::from_bytes(&self.policy.author)
+            .map_err(|_| "inference author key is not a valid key")?;
         let latest = pollster::block_on(
             self.store
-                .get_latest_entry(&self.policy.author, &(address.run, address.device)),
+                .get_latest_entry(&writer, &(address.run, address.device)),
         )
         .map_err(|error| error.to_string())?;
         let sequence = latest.as_ref().map_or(Ok(0), |op| {
@@ -1298,11 +1288,11 @@ impl<B: Backend + Clone + Send + Sync + 'static> RunJournal for PersonaRunJourna
                 .checked_add(1)
                 .ok_or("checkpoint log sequence exhausted")
         })?;
-        let header = Header::builder()
+        let builder = Header::builder()
             .body(&body)
             .seq_num(sequence)
-            .backlink(latest.map(|op| op.hash))
-            .build(&self.signing, address);
+            .backlink(latest.map(|op| op.hash));
+        let header = signing::sign(&self.author, builder, address)?;
         // A locally built header must also survive the wire/storage codec.
         // Reject unsupported extension sizes before committing a poisoned log.
         let header =
@@ -1334,7 +1324,9 @@ mod tests {
         PersonaRunJournal::new(
             MemoryBackend::new(),
             [7; 32],
-            &Ed25519Keypair::from_seed([2; 32]),
+            MeshAuthor::in_process(&Ed25519Keypair::from_seed([2; 32])),
+            [0x11; 32],
+            Writers::default(),
             device.into(),
             [9; 32],
         )
@@ -1409,7 +1401,9 @@ mod tests {
         let reopened = PersonaRunJournal::new(
             backend,
             [7; 32],
-            &Ed25519Keypair::from_seed([2; 32]),
+            MeshAuthor::in_process(&Ed25519Keypair::from_seed([2; 32])),
+            [0x11; 32],
+            Writers::default(),
             "a".into(),
             [9; 32],
         );
@@ -1619,7 +1613,7 @@ mod tests {
             .len();
         assert!(body < 8192, "{body} sealed bytes against the 1 MiB cap");
     }
-    fn paused() -> RunRecord {
+    pub(super) fn paused() -> RunRecord {
         RunRecord {
             weight_format: None,
             view: RunV1 {
@@ -1679,10 +1673,13 @@ mod tests {
         assert!(b.load().err().unwrap().contains("authentication"));
         b.unlock([9; 32]);
         assert_eq!(b.load().unwrap()[0].view.question, "secret question");
+        // The board lists a's author under another persona.
         let foreign = PersonaRunJournal::new(
             MemoryBackend::new(),
             [7; 32],
-            &Ed25519Keypair::from_seed([3; 32]),
+            MeshAuthor::in_process(&Ed25519Keypair::from_seed([3; 32])),
+            [0x11; 32],
+            shared_tests::writers_listing_under_another_persona(2),
             "c".into(),
             [9; 32],
         );

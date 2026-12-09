@@ -375,7 +375,7 @@ async fn mdns_finds_a_peer_with_no_listing() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let on = |dir: &Path, seed| {
         let s = settings(dir, seed, "", "");
-        HostSettings { bind: "wildcard".into(), discovery: distillery::mesh_host::settings::DiscoverySettings { mdns: true, peers: vec![] }, ..s }
+        HostSettings { bind: "wildcard".into(), discovery: distillery::mesh_host::settings::DiscoverySettings { mdns: true, peers: vec![], ..Default::default() }, ..s }
     };
     let a = app::start(&on(dir_a.path(), 0xa3)).await.expect("a");
     let b = app::start(&on(dir_b.path(), 0xb4)).await.expect("b");

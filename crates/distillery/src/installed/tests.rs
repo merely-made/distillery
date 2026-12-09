@@ -148,6 +148,7 @@ async fn binding_requires_mesh_and_device_facts_from_the_caller() {
         blob_gc_every: Duration::from_secs(1),
         retention: RetentionSettings::default(),
         bind: transport::BindIps::LOOPBACK,
+        redial_ceiling: murm_sync::REDIAL_CEILING,
     };
 
     let resident = authority

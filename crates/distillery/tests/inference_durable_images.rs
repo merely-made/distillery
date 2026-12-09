@@ -159,7 +159,7 @@ fn author() -> Ed25519Keypair {
     Ed25519Keypair::from_seed([0x29; 32])
 }
 fn journal(path: &Path) -> Arc<PersonaRunJournal<RedbBackend>> {
-    Arc::new(PersonaRunJournal::new(RedbBackend::open(path).unwrap(), [7; 32], &author(), "device-a".into(), [9; 32]))
+    Arc::new(PersonaRunJournal::new(RedbBackend::open(path).unwrap(), [7; 32], mesh::MeshAuthor::in_process(&author()), [0x2a; 32], mesh::Writers::default(), "device-a".into(), [9; 32]))
 }
 fn open(journal: &Arc<PersonaRunJournal<RedbBackend>>) -> InferenceLane {
     InferenceLane::try_open_with_journal(8, || Ok(provider()), Some(journal.clone())).unwrap()

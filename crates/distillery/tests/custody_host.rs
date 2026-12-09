@@ -108,6 +108,7 @@ async fn try_bind(
         blob_gc_every: Duration::from_secs(3600),
         retention: distillery::RetentionSettings::default(),
         bind: transport::BindIps::LOOPBACK,
+        redial_ceiling: murm_sync::REDIAL_CEILING,
     };
     authority
         .bind_resident_discovering(

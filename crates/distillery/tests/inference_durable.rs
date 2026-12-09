@@ -14,6 +14,7 @@ use esp::infer::provider::{GenerationCheckpoint, SessionIdentity};
 use esp::infer::{BoundModelSession, ModelSession};
 use esp::infer::{GenerationRequest, InferError};
 use esp_test_support::decoder as fixture;
+use mesh::{Accepted, MESH_AUTHOR_SALT, MeshAuthor, Writers, attestation_proof, mesh_gate};
 use muniment::{MemoryBackend, RedbBackend};
 use personae::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
 use std::ops::ControlFlow;
@@ -134,6 +135,8 @@ fn open<B: muniment::Backend + Clone + Send + Sync + 'static>(
 fn author() -> Ed25519Keypair {
     Ed25519Keypair::from_seed([0x29; 32])
 }
+/// The persona these journals write for; an author in process names none.
+const PERSONA: [u8; 32] = [0x2a; 32];
 #[test]
 fn restart_resumes_committed_seeded_tokens_and_retains_eidetic_evidence() {
     let temp = tempfile::tempdir().unwrap();
@@ -141,7 +144,9 @@ fn restart_resumes_committed_seeded_tokens_and_retains_eidetic_evidence() {
     let journal = Arc::new(PersonaRunJournal::new(
         RedbBackend::open(&path).unwrap(),
         [7; 32],
-        &author(),
+        MeshAuthor::in_process(&author()),
+        PERSONA,
+        Writers::default(),
         "device-a".into(),
         [9; 32],
     ));
@@ -168,7 +173,9 @@ fn restart_resumes_committed_seeded_tokens_and_retains_eidetic_evidence() {
     let journal = Arc::new(PersonaRunJournal::new(
         RedbBackend::open(&path).unwrap(),
         [7; 32],
-        &author(),
+        MeshAuthor::in_process(&author()),
+        PERSONA,
+        Writers::default(),
         "device-a".into(),
         [9; 32],
     ));
@@ -209,7 +216,9 @@ fn lock_pauses_and_refuses_the_route_then_unlock_resumes_at_the_boundary() {
     let journal = Arc::new(PersonaRunJournal::new(
         MemoryBackend::new(),
         [7; 32],
-        &author(),
+        MeshAuthor::in_process(&author()),
+        PERSONA,
+        Writers::default(),
         "device-a".into(),
         [9; 32],
     ));
@@ -253,7 +262,9 @@ fn explicit_pause_stays_paused_and_cancelled_partial_survives_reopen() {
     let journal = Arc::new(PersonaRunJournal::new(
         MemoryBackend::new(),
         [7; 32],
-        &author(),
+        MeshAuthor::in_process(&author()),
+        PERSONA,
+        Writers::default(),
         "device-a".into(),
         [9; 32],
     ));
@@ -277,7 +288,9 @@ fn changed_session_refuses_before_another_token() {
     let journal = Arc::new(PersonaRunJournal::new(
         MemoryBackend::new(),
         [7; 32],
-        &author(),
+        MeshAuthor::in_process(&author()),
+        PERSONA,
+        Writers::default(),
         "device-a".into(),
         [9; 32],
     ));
@@ -300,7 +313,7 @@ async fn checkpoint_log_syncs_on_existing_transport_and_continues_on_device_b() 
     let a = murm_sync::IrohOverlay::builder()
         .gossip()
         .mount(Arc::new(
-            IrohTransport::builder_for(&pa.derived_keypair(b"transport").unwrap())
+            IrohTransport::builder_for(&pa.derived_keypair(MESH_AUTHOR_SALT).unwrap())
                 .bind()
                 .await
                 .unwrap(),
@@ -310,7 +323,7 @@ async fn checkpoint_log_syncs_on_existing_transport_and_continues_on_device_b() 
     let b = murm_sync::IrohOverlay::builder()
         .gossip()
         .mount(Arc::new(
-            IrohTransport::builder_for(&pb.derived_keypair(b"transport").unwrap())
+            IrohTransport::builder_for(&pb.derived_keypair(MESH_AUTHOR_SALT).unwrap())
                 .bind()
                 .await
                 .unwrap(),
@@ -320,28 +333,43 @@ async fn checkpoint_log_syncs_on_existing_transport_and_continues_on_device_b() 
     a.add_peer(b.endpoint_addr().await.unwrap()).await.unwrap();
     b.add_peer(a.endpoint_addr().await.unwrap()).await.unwrap();
     let overlay = murm_sync::sync_overlay_topic([7; 32]);
-    let a_id =
-        transport::PeerID::from_public_key(pa.derived_keypair(b"transport").unwrap().public_key());
-    let b_id =
-        transport::PeerID::from_public_key(pb.derived_keypair(b"transport").unwrap().public_key());
+    let a_id = transport::PeerID::from_public_key(
+        pa.derived_keypair(MESH_AUTHOR_SALT).unwrap().public_key(),
+    );
+    let b_id = transport::PeerID::from_public_key(
+        pb.derived_keypair(MESH_AUTHOR_SALT).unwrap().public_key(),
+    );
+    // Each end's gate accepts both masters; each presents its attestation.
+    let accepted = Accepted::new([
+        pa.master_public_key().to_bytes(),
+        pb.master_public_key().to_bytes(),
+    ]);
+    let gate = |provider: &InMemoryProvider| {
+        let offer = attestation_proof(&provider.attest_derived_key(MESH_AUTHOR_SALT).unwrap());
+        Arc::new(mesh_gate(&accepted, move || offer.clone()))
+    };
     a.set_topics(b_id, &[overlay]).await.unwrap();
     b.set_topics(a_id, &[overlay]).await.unwrap();
     let ja = Arc::new(PersonaRunJournal::new(
         MemoryBackend::new(),
         [7; 32],
-        &author(),
+        MeshAuthor::in_process(&author()),
+        PERSONA,
+        Writers::default(),
         "device-a".into(),
         [9; 32],
     ));
     let jb = Arc::new(PersonaRunJournal::new(
         MemoryBackend::new(),
         [7; 32],
-        &author(),
+        MeshAuthor::in_process(&author()),
+        PERSONA,
+        Writers::default(),
         "device-b".into(),
         [9; 32],
     ));
     let (ep, gossip) = a.space_parts().unwrap();
-    ja.join(&ep, &gossip).await.unwrap();
+    ja.join(&ep, &gossip, gate(&pa)).await.unwrap();
     let lane = open(ja.clone(), false);
     lane.ask_with_generation(ask(), sample()).unwrap();
     wait(&lane, |run| run.tokens >= 3);
@@ -350,7 +378,7 @@ async fn checkpoint_log_syncs_on_existing_transport_and_continues_on_device_b() 
     // B joins after A paused: this proves offline log reconciliation as well
     // as live continuation, without inventing a second work transport.
     let (ep, gossip) = b.space_parts().unwrap();
-    jb.join(&ep, &gossip).await.unwrap();
+    jb.join(&ep, &gossip, gate(&pb)).await.unwrap();
     let end = Instant::now() + Duration::from_secs(25);
     loop {
         if jb.retained_record("one").is_ok_and(|record| {
@@ -402,7 +430,9 @@ fn crash_child() {
     let journal = Arc::new(PersonaRunJournal::new(
         RedbBackend::open(root.join("asks.redb")).unwrap(),
         [7; 32],
-        &author(),
+        MeshAuthor::in_process(&author()),
+        PERSONA,
+        Writers::default(),
         "device-a".into(),
         [9; 32],
     ));
@@ -439,7 +469,9 @@ fn killing_the_process_mid_answer_recovers_its_last_committed_draw() {
     let journal = Arc::new(PersonaRunJournal::new(
         RedbBackend::open(temp.path().join("asks.redb")).unwrap(),
         [7; 32],
-        &author(),
+        MeshAuthor::in_process(&author()),
+        PERSONA,
+        Writers::default(),
         "device-a".into(),
         [9; 32],
     ));
@@ -469,7 +501,9 @@ fn a_new_loaded_session_does_not_relabel_a_retained_failure_without_tokens() {
     let journal = Arc::new(PersonaRunJournal::new(
         MemoryBackend::new(),
         [7; 32],
-        &author(),
+        MeshAuthor::in_process(&author()),
+        PERSONA,
+        Writers::default(),
         "device-a".into(),
         [9; 32],
     ));

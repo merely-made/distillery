@@ -52,6 +52,9 @@ mdns = true
 peers = [
   # { key = "64 hex characters", addr = "192.168.1.20:41234" },
 ]
+# When another host's door turns this host away, it waits twice as long after
+# each refusal before it dials again, up to this many seconds. The default is 600.
+# redial_ceiling_secs = 600
 
 [courier]
 # One attempt against one peer may run this long. Bytes already verified stay

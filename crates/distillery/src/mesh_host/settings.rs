@@ -167,6 +167,10 @@ pub struct DiscoverySettings {
     /// Known peers, by carrier key and address.
     #[serde(default)]
     pub peers: Vec<ListedPeer>,
+    /// D71: the longest this host waits before it dials again a peer whose
+    /// door refused it, in seconds.
+    #[serde(default = "redial_ceiling_secs")]
+    pub redial_ceiling_secs: u64,
 }
 
 impl Default for DiscoverySettings {
@@ -174,12 +178,17 @@ impl Default for DiscoverySettings {
         Self {
             mdns: true,
             peers: Vec::new(),
+            redial_ceiling_secs: redial_ceiling_secs(),
         }
     }
 }
 
 fn yes() -> bool {
     true
+}
+
+fn redial_ceiling_secs() -> u64 {
+    murm_sync::REDIAL_CEILING.as_secs()
 }
 
 /// One peer a person listed.
@@ -463,6 +472,18 @@ path = "seed.hex"
         assert_eq!(parse(&format!("port = 41234\n{MIN}")).unwrap().listen_port(), Some(41234));
         assert_eq!(parse(&format!("port = 0\n{MIN}")).unwrap().listen_port(), None);
         assert!(parse(&format!("port = 70000\n{MIN}")).is_err());
+    }
+
+    /// D71: the redial ceiling defaults to Murm's and a set value is carried
+    /// into the resident settings.
+    #[test]
+    fn the_redial_ceiling_defaults_to_murms_and_a_set_value_is_carried() {
+        let ceiling = |s: &HostSettings| crate::mesh_host::app::resident_settings(s).redial_ceiling;
+        let s = parse(MIN).unwrap();
+        assert_eq!(s.discovery.redial_ceiling_secs, 600);
+        assert_eq!(ceiling(&s), murm_sync::REDIAL_CEILING);
+        let set = parse(&format!("{MIN}\n[discovery]\nredial_ceiling_secs = 45")).unwrap();
+        assert_eq!(ceiling(&set), Duration::from_secs(45));
     }
 
     #[test]

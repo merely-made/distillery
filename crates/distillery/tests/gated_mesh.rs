@@ -88,6 +88,15 @@ fn mesh_of_p() -> [u8; 32] {
 
 /// Bind a resident on loopback on P's mesh behind `accepted`.
 async fn bind(authority: InstalledAuthority, accepted: Accepted) -> Resident {
+    bind_with(authority, accepted, murm_sync::REDIAL_CEILING).await
+}
+
+/// [`bind`] with the door's redial ceiling set.
+async fn bind_with(
+    authority: InstalledAuthority,
+    accepted: Accepted,
+    redial_ceiling: Duration,
+) -> Resident {
     let mesh_id = mesh_of_p();
     let author = authority.mesh_author().unwrap().public_key();
     let paths = authority.paths(mesh_id);
@@ -111,6 +120,7 @@ async fn bind(authority: InstalledAuthority, accepted: Accepted) -> Resident {
         blob_gc_every: Duration::from_secs(3600),
         retention: distillery::RetentionSettings::default(),
         bind: transport::BindIps::LOOPBACK,
+        redial_ceiling,
     };
     authority
         .bind_resident_discovering(
@@ -391,6 +401,26 @@ async fn a_dropped_device_is_closed_and_stays_refused_across_a_restart() {
     );
     alice.shutdown().await.unwrap();
     bob.shutdown().await.unwrap();
+}
+
+/// D71: the resident settings' redial ceiling reaches the mesh's gate, the
+/// default as Murm's and a set value as set.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_redial_ceiling_reaches_the_gate() {
+    use murm_sync::SpaceGate;
+
+    let ceiling = |resident: &Resident| {
+        let gate = resident.authority().host().synced().gate().unwrap().clone();
+        SpaceGate::redial_ceiling(&*gate)
+    };
+    let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let default = bind(attested(a_root.path(), P), Accepted::default()).await;
+    assert_eq!(ceiling(&default), murm_sync::REDIAL_CEILING);
+    let set = Duration::from_secs(45);
+    let overridden = bind_with(attested(b_root.path(), P), Accepted::default(), set).await;
+    assert_eq!(ceiling(&overridden), set);
+    default.shutdown().await.unwrap();
+    overridden.shutdown().await.unwrap();
 }
 
 /// D65: `--check` prints this host's persona as a did:key, and the

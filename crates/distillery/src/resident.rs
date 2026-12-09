@@ -48,6 +48,9 @@ pub struct ResidentSettings {
     /// [`BindIps::WILDCARD`]: transport::BindIps::WILDCARD
     /// [`BindIps::LOOPBACK`]: transport::BindIps::LOOPBACK
     pub bind: transport::BindIps,
+    /// The longest this host waits before it dials again a peer whose door
+    /// refused it (D71); [`murm_sync::REDIAL_CEILING`] by default.
+    pub redial_ceiling: Duration,
 }
 
 impl ResidentSettings {

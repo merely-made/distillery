@@ -99,8 +99,10 @@ pub mod retention;
 pub mod spec;
 pub mod store;
 pub mod sync;
+pub mod watch;
 pub mod wire;
 pub mod worker;
+pub mod writers;
 
 pub use author::{MeshAuthor, SigningRefusal};
 pub use board::{Job, JobBoard, JobId, JobState};
@@ -145,6 +147,7 @@ pub use wire::{
     to_prune_operation, verify,
 };
 pub use worker::{HostOffer, WorkerAction, next_action, next_action_with_availability};
+pub use writers::Writers;
 
 /// Crate version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -100,6 +100,7 @@ async fn bind(
         blob_gc_every: Duration::from_secs(1),
         retention: RetentionSettings::default(),
         bind: transport::BindIps::LOOPBACK,
+        redial_ceiling: murm_sync::REDIAL_CEILING,
     };
     authority
         .bind_resident(MESH, store, settings, mesh::Accepted::default(), |space| {

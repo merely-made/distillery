@@ -258,7 +258,9 @@ fn exercise_layer_owner(half: bool, moe: bool) {
     let journal = Arc::new(distillery::inference::durable::PersonaRunJournal::new(
         muniment::MemoryBackend::new(),
         [42; 32],
-        &personae::Ed25519Keypair::from_seed([13; 32]),
+        mesh::MeshAuthor::in_process(&personae::Ed25519Keypair::from_seed([13; 32])),
+        [0x2a; 32],
+        mesh::Writers::default(),
         "local".into(),
         [23; 32],
     ));

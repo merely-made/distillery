@@ -51,6 +51,7 @@ async fn resident_lifecycle_ticks_maintains_persists_and_closes() {
             collect_after_checkpoint: true,
         },
         bind: transport::BindIps::LOOPBACK,
+        redial_ceiling: murm_sync::REDIAL_CEILING,
     };
     let storage = ResidentStorage::open(&blob_root, MESH, settings.blob_gc_every)
         .await
@@ -231,6 +232,7 @@ fn resident_settings_refuse_zero_cadences() {
         blob_gc_every: Duration::from_secs(1),
         retention: RetentionSettings::default(),
         bind: transport::BindIps::LOOPBACK,
+        redial_ceiling: murm_sync::REDIAL_CEILING,
     };
     assert!(settings.validate().is_err());
 }

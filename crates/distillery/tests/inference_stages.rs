@@ -37,7 +37,9 @@ fn actor_lane_records_offline_streaming_placement_in_its_sealed_journal() {
     let journal = Arc::new(distillery::inference::durable::PersonaRunJournal::new(
         muniment::MemoryBackend::new(),
         [33; 32],
-        &personae::Ed25519Keypair::from_seed([34; 32]),
+        mesh::MeshAuthor::in_process(&personae::Ed25519Keypair::from_seed([34; 32])),
+        [0x2a; 32],
+        mesh::Writers::default(),
         "coordinator".into(),
         [35; 32],
     ));
