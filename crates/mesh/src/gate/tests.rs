@@ -240,3 +240,93 @@ async fn a_changed_set_closes_a_session_once_judged_again() {
     a_mesh.leave().await.unwrap();
     b_mesh.leave().await.unwrap();
 }
+
+/// D70: a newer persona document that reaches the store by a direct
+/// `accept_outcome`, with no sync and no authoring, closes the dropped
+/// device's live session at once. Positive control: the session was live
+/// and carried a post first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_presentation_the_store_takes_directly_closes_a_dropped_session() {
+    use crate::persona_fixtures::{CREATED, ListedDevice, Seeds, key, persona, public};
+    use crate::wire::to_operation;
+    use murm_sync::Presented;
+
+    const MASTER: u8 = 110;
+    let seeds = |tag, base| Seeds {
+        tag,
+        document: base,
+        author: base + 1,
+        carrier: base + 2,
+    };
+    let (alice, bob) = (
+        seeds("aaaaaaaaaaaaaaaa", 111),
+        seeds("bbbbbbbbbbbbbbbb", 114),
+    );
+    let both = persona(MASTER, CREATED, &[alice, bob]);
+    let alone = persona(MASTER, "2026-12-09T00:00:00Z", &[alice]);
+    let accepted = Accepted::new([public(MASTER)]);
+    let join_listed = |device: &ListedDevice, carrier: u8| {
+        let offer = Offered::Documents(Presented {
+            persona: device.persona_document.clone(),
+            device: device.device_document.clone(),
+        });
+        let gate = Arc::new(mesh_gate(&accepted, move || offer.clone()));
+        async move {
+            let overlay = overlay(&key(carrier)).await;
+            let (host, peers) = overlay.space_parts().unwrap();
+            let synced = SyncedMesh::join_gated(&host, &peers, MeshStore::in_memory(), MESH, gate)
+                .await
+                .unwrap();
+            (overlay, synced)
+        }
+    };
+    let (a_overlay, a_mesh) = join_listed(&both[0], alice.carrier).await;
+    let (b_overlay, b_mesh) = join_listed(&both[1], bob.carrier).await;
+    introduce(&a_overlay, &b_overlay, both[1].carrier).await;
+    introduce(&b_overlay, &a_overlay, both[0].carrier).await;
+    let post = |nonce: u64| crate::MeshEvent::JobPosted {
+        kind: JobKind::Echo,
+        payload: b"direct".to_vec(),
+        nonce,
+        at_ms: nonce,
+    };
+
+    let carried = a_mesh.author(&both[0].author, &post(1)).await.unwrap();
+    assert!(
+        sees(
+            &b_mesh,
+            JobId(*carried.hash.as_bytes()),
+            Duration::from_secs(30)
+        )
+        .await,
+        "bob's session is live"
+    );
+    assert_eq!(a_mesh.sync_status().closed_by_rejudge, 0);
+
+    let back = Some(*carried.hash.as_bytes());
+    let newer = to_operation(&alone[0].author, MESH, &alone[0].presented(), 1, back).unwrap();
+    assert!(
+        a_mesh
+            .store()
+            .accept_outcome(MESH, &newer)
+            .await
+            .unwrap()
+            .inserted()
+    );
+    assert!(
+        a_mesh.sync_status().closed_by_rejudge >= 1,
+        "bob's session closed as the store took it"
+    );
+    let third = a_mesh.author(&both[0].author, &post(3)).await.unwrap();
+    assert!(
+        !sees(
+            &b_mesh,
+            JobId(*third.hash.as_bytes()),
+            Duration::from_secs(3)
+        )
+        .await,
+        "nothing more reaches bob"
+    );
+    a_mesh.leave().await.unwrap();
+    b_mesh.leave().await.unwrap();
+}

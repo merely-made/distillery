@@ -172,6 +172,13 @@ impl DeviceDirectory {
         true
     }
 
+    /// Whether an operation by `author` has named the persona `master`.
+    pub(crate) fn names(&self, author: &[u8; 32], master: &[u8; 32]) -> bool {
+        self.named
+            .get(author)
+            .is_some_and(|named| named.contains(master))
+    }
+
     /// Record that an operation by `author` names the persona `master`.
     pub(crate) fn name(&mut self, author: [u8; 32], master: [u8; 32]) {
         self.named.entry(author).or_default().insert(master);
