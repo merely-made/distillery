@@ -8,8 +8,11 @@ itself. It contains deliberately separate namespaces:
 
 - `esp::infer`: generation providers, capability matching, streaming, the
   Armillary actor, and the Burn llama-family decoder.
-- `esp::audio`: audio models. `separation` is BS-RoFormer music source
-  separation, ported from Watershed; the caller fetches the checkpoint.
+- `esp::audio`: audio models behind contracts. `separation` loads a model
+  through `separation::load` and returns it as `SeparationModel`; BS-RoFormer
+  (ported from Watershed) is the architecture built today. The files a model
+  needs are pinned in `esp::audio::AUDIO_MODELS_MANIFEST`; the caller fetches
+  them.
 - `esp::embed`: embedding providers, exact vector retrieval, lexical and stub
   providers, affinity helpers, the Burn cosine kernel, and the Burn BERT model.
 

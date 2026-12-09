@@ -24,7 +24,7 @@ consumer qualification; model, GPU, native and product acceptance remain their
 existing gates. Coordinated ESP → Knot → Mere/product receipt:
 `mere/support/family-promotion/pool-lifetime-20261021.json`.
 
-Active: [ESP audio plan](implementation_strategy/2026-11-23_esp_audio_plan.md) — **A1 landed 2026-11-23 on CPU fixtures**: BS-RoFormer separation in `esp::audio` on the plain-Burn path; then Parakeet timed words and HTDemucs.
+Active: [ESP audio plan](implementation_strategy/2026-11-23_esp_audio_plan.md) — **A1 landed 2026-11-23, step 0 landed 2026-12-08**: BS-RoFormer separation in `esp::audio` on the plain-Burn path, measured against PyTorch on the real checkpoint in f32 and f16; then the shared weight reader, the separation trait and loader, and the model manifest that the two open ports build on, Parakeet timed words (A2) and HTDemucs (A3).
 
 Archived under `archive_docs/2026-10-31/`:
 

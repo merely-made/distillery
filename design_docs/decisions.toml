@@ -227,6 +227,26 @@ summary = "The graph-writing workshop destinations are a pandect feature, not a 
 draws_on = ["distillery-extraction D12"]
 amends = ["distillery-extraction D16"]
 
+[decisions."esp-audio D1"]
+title = "HTDemucs as a child module, with a shared trait and loader now (Mark, 2026-12-08)"
+source = "design_docs/implementation_strategy/2026-11-23_esp_audio_plan.md"
+summary = "Parakeet is `esp::audio::transcription`; HTDemucs is the child module `esp::audio::separation::htdemucs`; a separation trait and loader land before the ports; existing public paths do not change."
+
+[decisions."esp-audio D2"]
+title = "A2 is offline timed words, with NVIDIA's q8_0 GGUF as a second checkpoint (Mark, 2026-12-08)"
+source = "design_docs/implementation_strategy/2026-11-23_esp_audio_plan.md"
+summary = "A2 is offline whole-buffer transcription to timed words in seconds with clipped word ends; rows for NVIDIA's safetensors and its q8_0 GGUF at one revision; no stream driver, no Phonon-2."
+
+[decisions."esp-audio D3"]
+title = "The author's HTDemucs files, and one four-stem row (Mark, 2026-12-08)"
+source = "design_docs/implementation_strategy/2026-11-23_esp_audio_plan.md"
+summary = "One HTDemucs row: the author's `955717e8.safetensors`, pinned by commit and SHA-256, license none declared with his statement quoted; six-stem and fine-tuned shapes are supported in code and have no row yet."
+
+[decisions."esp-audio D4"]
+title = "An MPL-2.0 header and a NOTICE for files ported from demucs-rs (Mark, 2026-12-08)"
+source = "design_docs/implementation_strategy/2026-11-23_esp_audio_plan.md"
+summary = "Files ported from demucs-rs take an MPL-2.0 header naming the source and stating the change; NOTICE.md carries the Apache-2.0 text, Meta's MIT notice and the demucs.cpp credit; Distillery gains LICENSES.md."
+
 [decisions."inkling-body D1"]
 title = "The model in the stack (Mark, 2026-11-20)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"

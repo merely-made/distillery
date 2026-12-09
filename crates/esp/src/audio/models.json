@@ -1,0 +1,44 @@
+{
+  "schema": "esp.audio-models/v1",
+  "models": [
+    {
+      "id": "bs-roformer-sw",
+      "name": "BS-RoFormer SW, 6 stems",
+      "task": "separation",
+      "architecture": "bs_roformer",
+      "model_id": "FractalSurfer/BS-RoFormer-SW-6stem",
+      "revision": "2b98254b19bdab07ce225d884ec4aa9dd8aafce1",
+      "card": "https://huggingface.co/FractalSurfer/BS-RoFormer-SW-6stem",
+      "origin": "An unmodified mirror of enerjazzer/BS-ROFO-SW-Fixed, as its card states. That repository, at a443a2985534b3bc815ef54a5d446c6a0390f974, holds the same checkpoint by size and SHA-256 and the same config by git blob id, and describes the file as an edit of an earlier checkpoint it does not name. The mirror's card names jarredou as the original author and says that account was deleted.",
+      "license": null,
+      "license_note": "None declared. The repository's metadata reads license: unknown; its card says upstream declares no license and that the mirror grants no additional rights. The person fetches it; ESP does not bundle or redistribute it.",
+      "directory": "bs-roformer-sw",
+      "sample_rate": 44100,
+      "channels": 2,
+      "stems": ["bass", "drums", "other", "vocals", "guitar", "piano"],
+      "artifacts": [
+        {
+          "role": "weights",
+          "file": "BS-Rofo-SW-Fixed.ckpt",
+          "format": "pytorch-checkpoint",
+          "bytes": 699412152,
+          "sha256": "24e7d35ee9c64415673d3fd33e06a67cac2c103c5df6267ba1576459c775916e",
+          "url": "https://huggingface.co/FractalSurfer/BS-RoFormer-SW-6stem/resolve/2b98254b19bdab07ce225d884ec4aa9dd8aafce1/BS-Rofo-SW-Fixed.ckpt"
+        },
+        {
+          "role": "config",
+          "file": "BS-Rofo-SW-Fixed.yaml",
+          "format": "msst-yaml",
+          "bytes": 4613,
+          "sha256": "f9fada9f94e5ba2d2e4600196299459294bc5f532b314c209cc156ac63e4329b",
+          "git_blob": "12564e347f6f244f81d948ab60d34f7196a8627f",
+          "url": "https://huggingface.co/FractalSurfer/BS-RoFormer-SW-6stem/resolve/2b98254b19bdab07ce225d884ec4aa9dd8aafce1/BS-Rofo-SW-Fixed.yaml"
+        }
+      ],
+      "matched": {
+        "on": "2026-12-08",
+        "how": "Both files were downloaded from the pinned URLs, sized and hashed with SHA-256, and the config's git blob id was computed; all equal the values here. They also equal Watershed's models.toml at 1046832 and the repository's published listing at the pinned revision: the checkpoint by its LFS SHA-256 and size, the config by its size and git blob id. The revision's SHA256SUMS lists the same two hashes. The stem order is the config's training.instruments and the card's."
+      }
+    }
+  ]
+}

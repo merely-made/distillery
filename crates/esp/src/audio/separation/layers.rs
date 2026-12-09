@@ -16,7 +16,7 @@ use burn::tensor::{DType, TensorData};
 
 use super::config::Config;
 use super::plain::{self as kernels, Kernel, MAX_SCORES, RotaryTables, matmul};
-use super::weights::{Source, WeightsError};
+use crate::audio::weights::{Source, WeightsError};
 
 type Result<T> = std::result::Result<T, WeightsError>;
 

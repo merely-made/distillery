@@ -254,19 +254,44 @@ bert-wgpu = [
 bert-validation = [
     "bert",
 ]
-audio-separation = [
+# What the audio models share: the weight reader (`audio::weights`),
+# `audio::Cancelled` and `audio::ModelFile`. A host names a model's feature
+# below, which turns this on.
+audio-core = [
     "dep:burn",
     "dep:safetensors",
     "dep:half",
     "dep:pytorch-reader",
-    "dep:serde_yaml_ng",
-    "dep:realfft",
     "dep:thiserror",
     "dep:serde_json",
     "dep:getrandom",
 ]
+audio-separation = [
+    "audio-core",
+    "dep:serde_yaml_ng",
+    "dep:realfft",
+]
 audio-separation-wgpu = [
     "audio-separation",
+    "burn/wgpu",
+]
+# HTDemucs, a child of `audio::separation` (audio plan A3).
+audio-htdemucs = [
+    "audio-separation",
+]
+audio-htdemucs-wgpu = [
+    "audio-htdemucs",
+    "burn/wgpu",
+]
+# Parakeet TDT timed words (audio plan A2). `realfft` is for its mel front
+# end; `gguf` is the reader for NVIDIA's q8_0 file and adds no dependency.
+audio-transcription = [
+    "audio-core",
+    "dep:realfft",
+    "gguf",
+]
+audio-transcription-wgpu = [
+    "audio-transcription",
     "burn/wgpu",
 ]
 
@@ -281,6 +306,24 @@ required-features = [
 name = "separation_parity"
 required-features = [
     "audio-separation",
+]
+
+[[test]]
+name = "separation_contract"
+required-features = [
+    "audio-separation",
+]
+
+[[test]]
+name = "transcription_parity"
+required-features = [
+    "audio-transcription",
+]
+
+[[test]]
+name = "htdemucs_parity"
+required-features = [
+    "audio-htdemucs",
 ]
 
 [[test]]

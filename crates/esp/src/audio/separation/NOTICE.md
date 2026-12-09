@@ -1,9 +1,11 @@
 # Notices for the BS-RoFormer port
 
-This directory is ported from Watershed (https://github.com/edarbieto/watershed,
-commit 1046832), which is MIT OR Apache-2.0 and is taken here under MIT.
-Watershed in turn ports the model from BS-RoFormer and the chunked separation
-from Music-Source-Separation-Training. Their notices follow.
+The BS-RoFormer files in this directory and `../weights.rs` are ported from
+Watershed (https://github.com/edarbieto/watershed, commit 1046832), which is
+MIT OR Apache-2.0 and is taken here under MIT. Watershed in turn ports the
+model from BS-RoFormer and the chunked separation from
+Music-Source-Separation-Training. Their notices follow. This file covers the
+BS-RoFormer port only.
 
 No model weights are part of this code. Checkpoints are fetched by the person
 running it and carry their own licenses, or none.

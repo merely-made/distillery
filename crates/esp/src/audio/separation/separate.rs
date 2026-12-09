@@ -12,19 +12,18 @@ use burn::prelude::*;
 use burn::tensor::{DType, TensorData};
 use super::{Complex32, StereoBuffer, overlap_add};
 
+use super::contract::SeparationModel;
 use super::model::BsRoformer;
+use crate::audio::Cancelled;
 
 const CHANNELS: usize = 2;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("separation cancelled")]
-pub struct Cancelled;
 
 impl BsRoformer {
     /// One buffer per stem, each as long as `input`.
     ///
     /// `progress` gets the fraction done after each chunk. `cancel` is polled before
-    /// each one, so stopping takes at most the time of a chunk.
+    /// each one, so stopping takes at most the time of a chunk. `input.sample_rate`
+    /// is not checked here; [`SeparationModel::separate`] checks it.
     ///
     /// # Errors
     ///
@@ -146,4 +145,24 @@ fn apply_mask(
         }
     }
     masked
+}
+
+impl SeparationModel for BsRoformer {
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn stem_names(&self) -> &[String] {
+        &self.stem_names
+    }
+
+    fn separate_at_model_rate(
+        &self,
+        input: &StereoBuffer,
+        progress: &dyn Fn(f32),
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Vec<StereoBuffer>, Cancelled> {
+        // The inherent method: it is found before the trait's.
+        BsRoformer::separate(self, input, progress, cancel)
+    }
 }
