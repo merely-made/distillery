@@ -250,7 +250,6 @@ fn decode_ops(ops: &[Operation<MeshExt>]) -> Vec<DecodedOp<'_>> {
 pub struct MeshStore<B> {
     store: MunimentStore<B, MeshExt>,
     retention: Option<MeshRetentionPolicy>,
-    pub(crate) watchers: crate::watch::Watchers<B>,
 }
 
 impl MeshStore<MemoryBackend> {
@@ -259,7 +258,6 @@ impl MeshStore<MemoryBackend> {
         Self {
             store: MunimentStore::new(MemoryBackend::new()),
             retention: None,
-            watchers: Default::default(),
         }
     }
 
@@ -267,7 +265,6 @@ impl MeshStore<MemoryBackend> {
         Self {
             store: MunimentStore::new(MemoryBackend::new()),
             retention: Some(retention),
-            watchers: Default::default(),
         }
     }
 }
@@ -278,7 +275,6 @@ impl MeshStore<RedbBackend> {
         Ok(Self {
             store: MunimentStore::new(RedbBackend::open(path)?),
             retention: None,
-            watchers: Default::default(),
         })
     }
 
@@ -289,7 +285,6 @@ impl MeshStore<RedbBackend> {
         Ok(Self {
             store: MunimentStore::new(RedbBackend::open(path)?),
             retention: Some(retention),
-            watchers: Default::default(),
         })
     }
 }
@@ -336,11 +331,7 @@ impl<B: Backend + Clone> MeshStore<B> {
                 current: current.as_ref(),
             },
         );
-        let outcome = processor.process(op).await?;
-        if outcome.inserted() {
-            self.watchers.tell(self, mesh_id, op).await;
-        }
-        Ok(outcome)
+        Ok(processor.process(op).await?)
     }
 
     /// Fetch a retained operation, including whether its payload is present.

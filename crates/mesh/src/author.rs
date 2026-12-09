@@ -66,7 +66,7 @@ impl MeshAuthor {
     }
 
     /// The signing function, for `stickleback::sign_elsewhere`.
-    pub fn signer(&self) -> impl Fn(&[u8]) -> Result<[u8; 64], String> + '_ {
+    pub(crate) fn signer(&self) -> impl Fn(&[u8]) -> Result<[u8; 64], String> + '_ {
         |bytes| (self.sign)(bytes)
     }
 

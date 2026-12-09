@@ -146,7 +146,6 @@ mod tests {
     use super::*;
     use esp::infer::provider::GenerationCheckpoint;
     use esp::infer::{Image, PixelFormat};
-    use mesh::{MeshAuthor, Writers};
     use muniment::MemoryBackend;
     use personae::Ed25519Keypair;
 
@@ -230,7 +229,7 @@ mod tests {
             assert_eq!(back.required_semantics, entry.required_semantics);
             back.check_semantics().unwrap();
 
-            let journal = PersonaRunJournal::new(MemoryBackend::new(), [7; 32], MeshAuthor::in_process(&Ed25519Keypair::from_seed([2; 32])), [0x11; 32], Writers::default(), "a".into(), [9; 32]);
+            let journal = PersonaRunJournal::new(MemoryBackend::new(), [7; 32], &Ed25519Keypair::from_seed([2; 32]), "a".into(), [9; 32]);
             journal.append(&record).unwrap();
             let loaded = journal.load().unwrap().remove(0);
             assert_eq!(loaded.checkpoint, record.checkpoint, "{label}");
@@ -276,7 +275,7 @@ mod tests {
     /// through token entries, keeps where the step began.
     #[test]
     fn a_step_start_survives_token_entries_and_a_reload() {
-        let journal = PersonaRunJournal::new(MemoryBackend::new(), [7; 32], MeshAuthor::in_process(&Ed25519Keypair::from_seed([2; 32])), [0x11; 32], Writers::default(), "a".into(), [9; 32]);
+        let journal = PersonaRunJournal::new(MemoryBackend::new(), [7; 32], &Ed25519Keypair::from_seed([2; 32]), "a".into(), [9; 32]);
         let mut record = record(false, Some(Acceptance::Rejection));
         record.view.state = RunStateV1::Running;
         journal.append(&record).unwrap();
@@ -284,7 +283,7 @@ mod tests {
             let cp = record.checkpoint.as_mut().unwrap();
             (cp.token_ids, cp.step_start, cp.draws) = (tokens.clone(), start, tokens.len() as u64);
             journal.append(&record).unwrap();
-            let reopened = PersonaRunJournal::new(journal.store.backend().clone(), [7; 32], MeshAuthor::in_process(&Ed25519Keypair::from_seed([2; 32])), [0x11; 32], Writers::default(), "a".into(), [9; 32]);
+            let reopened = PersonaRunJournal::new(journal.store.backend().clone(), [7; 32], &Ed25519Keypair::from_seed([2; 32]), "a".into(), [9; 32]);
             let loaded = reopened.load().unwrap().remove(0);
             let cp = loaded.checkpoint.as_ref().unwrap();
             assert_eq!((&cp.token_ids, cp.step_start, cp.acceptance), (&tokens, start, Acceptance::Rejection));

@@ -30,16 +30,10 @@
 //!
 //! [`join_gated`](SyncedMesh::join_gated) joins behind a gate (persona
 //! document D57): only a peer the gate admits gets a session. Each
-//! presenting operation the store accepts, by whatever path (D70), feeds
-//! the gate, and a newer document judges the live sessions again (D67),
-//! the mesh's and its followers'.
-//!
-//! Either join keeps the board's directory in hand as [`Writers`] (D68),
-//! folded again when the store accepts an operation that can change it.
+//! presenting operation the mesh takes, received or authored, feeds the
+//! gate, and a newer document judges the live sessions again (D67).
 
 use std::sync::{Arc, OnceLock, Weak};
-
-mod follow;
 
 use muniment::Backend;
 use murm_sync::{DocumentGate, JoinedSpace, SpaceGate, SyncHooksList};
@@ -51,10 +45,7 @@ use crate::board::JobBoard;
 use crate::gate::{feed, feed_board};
 use crate::retention::RetentionCheckpoint;
 use crate::store::{MeshStore, MeshStoreError};
-use crate::watch::{Heard, Watch, Watcher};
 use crate::wire::{MeshEvent, MeshExt, MeshLogId, to_operation, to_prune_operation};
-use crate::writers::Writers;
-use follow::Followers;
 
 // The shared drain's status + checkpoint types are re-exported so the mesh
 // public surface (`mesh::SyncStatus` / `mesh::SyncRound`) stays stable.
@@ -86,12 +77,6 @@ pub struct SyncedMesh<B: Backend + Clone + Send + 'static> {
     joined: Arc<JoinedSpace<MeshExt>>,
     /// The gate a gated join runs at each session's door.
     gate: Option<Arc<DocumentGate>>,
-    /// The board's directory, kept in hand.
-    writers: Writers,
-    /// Lanes that judge their sessions again when this one does.
-    followers: Followers,
-    /// The store's watcher for this mesh; dropping it stops the watching.
-    watch: Watch,
 }
 
 /// The joined space, for the drain to judge sessions again once it exists.
@@ -114,10 +99,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
         // Remote receipt and local authoring use the same shared processor.
         // `accept` counts an operation only when policy admits it and the atomic
         // indexed write reports it as new.
-        let writers = Writers::from_board(&store.board(mesh_id).await?);
-        let watch = store
-            .watchers
-            .watch(mesh_id, watcher(writers.clone(), None));
         let accept_store = store.clone();
         let joined = JoinedSpace::join::<_, MeshLogId, _, _>(
             host,
@@ -138,9 +119,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
             mesh_id,
             joined: Arc::new(joined),
             gate: None,
-            writers,
-            followers: Followers::default(),
-            watch,
         })
     }
 
@@ -151,9 +129,8 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
     ///
     /// The gate first takes every document the store's board holds, so a
     /// restarted host knows the newest it has seen. After that, each
-    /// presenting operation the store accepts feeds it, whatever path
-    /// brought it (D70), and one that was newer judges the live sessions
-    /// again at once, this mesh's and its followers' (D67).
+    /// presenting operation the mesh takes, received or authored, feeds it,
+    /// and one that was newer judges the live sessions again at once (D67).
     ///
     /// A gated mesh is named on the wire apart from an ungated one with the
     /// same id: a gated end and an ungated end never meet.
@@ -164,15 +141,9 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
         mesh_id: [u8; 32],
         gate: Arc<DocumentGate>,
     ) -> Result<Self, MeshSyncError> {
-        let board = store.board(mesh_id).await?;
-        feed_board(&gate, &board);
-        let writers = Writers::from_board(&board);
-        let (space, followers): (SpaceCell, Followers) = Default::default();
-        let judged = (gate.clone(), space.clone(), followers.clone());
-        let watch = store
-            .watchers
-            .watch(mesh_id, watcher(writers.clone(), Some(judged)));
-        let accept_store = store.clone();
+        feed_board(&gate, &store.board(mesh_id).await?);
+        let space: SpaceCell = Arc::default();
+        let (accept_store, accept_gate, accept_space) = (store.clone(), gate.clone(), space.clone());
         let joined = JoinedSpace::join_gated::<_, MeshLogId, _, _, _>(
             host,
             peers,
@@ -180,8 +151,18 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
             store.sync_store(),
             mesh_id,
             move |op: Operation<MeshExt>| {
-                let store = accept_store.clone();
-                async move { matches!(store.accept(mesh_id, &op).await, Ok(true)) }
+                let (store, gate, space) =
+                    (accept_store.clone(), accept_gate.clone(), accept_space.clone());
+                async move {
+                    let counted = matches!(store.accept(mesh_id, &op).await, Ok(true));
+                    if counted
+                        && feed(&gate, &op)
+                        && let Some(joined) = space.get().and_then(Weak::upgrade)
+                    {
+                        joined.rejudge();
+                    }
+                    counted
+                }
             },
             SyncHooksList::<Topic>::new(),
             gate.clone() as Arc<dyn SpaceGate>,
@@ -197,9 +178,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
             mesh_id,
             joined,
             gate: Some(gate),
-            writers,
-            followers,
-            watch,
         })
     }
 
@@ -208,25 +186,11 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
         self.gate.as_ref()
     }
 
-    /// Who writes for which persona, as the board's directory says (D68).
-    pub fn writers(&self) -> Writers {
-        self.writers.clone()
-    }
-
-    /// Call `follower` each time this mesh judges its sessions again, so a
-    /// lane joined behind the same gate judges its own (D67, D70). It is
-    /// kept while it answers `true`.
-    pub fn follow(&self, follower: impl Fn() -> bool + Send + Sync + 'static) {
-        self.followers.add(follower);
-    }
-
     /// Judge every live session again, closing each whose peer the gate no
-    /// longer admits, and tell the followers. Run it after changing the
-    /// opener's [`Accepted`](crate::gate::Accepted) set. Nothing for an
-    /// ungated mesh beyond its followers.
+    /// longer admits. Run it after changing the opener's
+    /// [`Accepted`](crate::gate::Accepted) set. Nothing for an ungated mesh.
     pub fn rejudge(&self) {
         self.joined.rejudge();
-        self.followers.tell();
     }
 
     /// The mesh's operation store.
@@ -291,8 +255,13 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
                 "authored operation was already present".into(),
             ));
         }
-        // The store's watcher fed the gate as it accepted: a newer document
-        // of our own has closed what it drops before anything else is sent.
+        // A newer document of our own closes what it drops before anything
+        // else is sent.
+        if let Some(gate) = &self.gate
+            && feed(gate, &op)
+        {
+            self.joined.rejudge();
+        }
         self.joined
             .publish(op.clone())
             .map_err(|e| MeshSyncError::Backend(e.to_string()))?;
@@ -364,8 +333,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
 
     /// Leave the sync lane and wait until its durable store handles are free.
     pub async fn leave(self) -> Result<(), MeshSyncError> {
-        drop(self.watch);
-        // A watcher holds the space only for a moment while it judges.
+        // The drain holds the space only for a moment while it judges.
         let mut joined = self.joined;
         let joined = loop {
             match Arc::try_unwrap(joined) {
@@ -381,38 +349,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> SyncedMesh<B> {
             .await
             .map_err(|error| MeshSyncError::Backend(error.to_string()))
     }
-}
-
-/// The store's watcher for one mesh: feed a gated mesh's gate and judge
-/// again on a newer document, then fold the board again when the operation
-/// can change who writes.
-fn watcher<B>(
-    writers: Writers,
-    judged: Option<(Arc<DocumentGate>, SpaceCell, Followers)>,
-) -> Watcher<B>
-where
-    B: Backend + Clone + Send + Sync + 'static,
-{
-    Arc::new(move |store: &MeshStore<B>, op: &Operation<MeshExt>| {
-        if let Some((gate, space, followers)) = &judged
-            && feed(gate, op)
-            && let Some(joined) = space.get().and_then(Weak::upgrade)
-        {
-            joined.rejudge();
-            followers.tell();
-        }
-        if !writers.moved_by(op) {
-            return None;
-        }
-        let (writers, store) = (writers.clone(), store.clone());
-        let mesh_id = op.header.extensions.mesh_id;
-        let refold: Heard = Box::pin(async move {
-            // A fold that cannot read the store leaves the directory as it
-            // was; the next one catches up.
-            let _ = writers.refold(&store, mesh_id).await;
-        });
-        Some(refold)
-    })
 }
 
 #[cfg(test)]
