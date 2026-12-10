@@ -489,7 +489,7 @@ impl<B: Backend + Clone> MeshStore<B> {
         let mut current: Option<StoredCheckpoint> = None;
         for (op, checkpoint) in checkpoints {
             policy
-                .validate_checkpoint(
+                .validate_stored_checkpoint(
                     mesh_id,
                     *op.header.verifying_key.as_bytes(),
                     current.as_ref().map(|stored| &stored.checkpoint),
@@ -581,6 +581,7 @@ mod tests {
         MeshRetentionPolicy {
             revision: PolicyRevision([7; 32]),
             checkpoint_authority: authority.public_key().to_bytes(),
+            retired_authorities: Vec::new(),
             availability: AvailabilityPolicy {
                 promised_floor: KeepBound::Forever,
             },
@@ -904,6 +905,7 @@ mod tests {
             end: None,
         });
         let snapshot = JobBoardSnapshot {
+            devices: None,
             jobs: vec![Job {
                 id: JobId([1; 32]),
                 kind: None,

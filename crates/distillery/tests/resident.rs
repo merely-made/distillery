@@ -27,6 +27,7 @@ fn retention(authority: [u8; 32]) -> MeshRetentionPolicy {
     MeshRetentionPolicy {
         revision: PolicyRevision([8; 32]),
         checkpoint_authority: authority,
+        retired_authorities: Vec::new(),
         availability: AvailabilityPolicy {
             promised_floor: KeepBound::Forever,
         },

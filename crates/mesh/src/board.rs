@@ -191,7 +191,7 @@ impl JobBoard {
         // Lease records carried in from a checkpoint, topped up by the tail.
         let mut retained: BTreeMap<JobId, LeaseRecord> = BTreeMap::new();
         // Which device is behind each author key.
-        let mut devices = DeviceDirectory::default();
+        let mut devices = snapshot.devices.clone().unwrap_or_default();
         // Presented documents, taken once every operation is gathered.
         let mut persona_documents = BTreeSet::new();
         let mut device_documents = BTreeSet::new();

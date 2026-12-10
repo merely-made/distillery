@@ -81,6 +81,7 @@ async fn bind(
     let policy = MeshRetentionPolicy {
         revision: PolicyRevision([0x41; 32]),
         checkpoint_authority: author.public_key(),
+        retired_authorities: Vec::new(),
         availability: AvailabilityPolicy {
             promised_floor: KeepBound::Forever,
         },

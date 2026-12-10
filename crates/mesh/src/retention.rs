@@ -66,12 +66,20 @@ pub struct LogFrontier {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobBoardSnapshot {
     pub jobs: Vec<crate::board::Job>,
+    /// Who is behind each author at the frontier, so a device presented
+    /// before the checkpoint still resolves (persona document D103). A
+    /// version 1 checkpoint has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices: Option<crate::directory::DeviceDirectory>,
 }
 
 impl JobBoardSnapshot {
     pub fn from_board(board: &JobBoard) -> Self {
         Self {
             jobs: board.jobs().cloned().collect(),
+            // An empty directory has nothing to carry: version 1 bytes.
+            devices: (*board.devices() != crate::directory::DeviceDirectory::default())
+                .then(|| board.devices().clone()),
         }
     }
 
@@ -139,7 +147,8 @@ impl RetentionCheckpoint {
         let snapshot_commitment =
             Commitment::direct(CommitmentDomain::StorageCheckpoints, &snapshot_bytes);
         Self {
-            version: 1,
+            // Version 2 carries the device directory (D103).
+            version: if snapshot.devices.is_some() { 2 } else { 1 },
             mesh_id,
             policy_revision,
             authority_revision,
@@ -157,6 +166,9 @@ impl RetentionCheckpoint {
 pub struct MeshRetentionPolicy {
     pub revision: PolicyRevision,
     pub checkpoint_authority: [u8; 32],
+    /// Authorities this mesh has retired (persona document D102): each still
+    /// validates a checkpoint already stored, never a new one.
+    pub retired_authorities: Vec<[u8; 32]>,
     pub availability: AvailabilityPolicy,
     pub erasure: ErasurePolicy,
     /// How this mesh reads lease time when deciding whether a checkpoint would
@@ -166,6 +178,7 @@ pub struct MeshRetentionPolicy {
 }
 
 impl MeshRetentionPolicy {
+    /// Validate a new checkpoint: by the current authority alone.
     pub fn validate_checkpoint(
         &self,
         expected_mesh: [u8; 32],
@@ -173,13 +186,37 @@ impl MeshRetentionPolicy {
         current: Option<&RetentionCheckpoint>,
         candidate: &RetentionCheckpoint,
     ) -> Result<(), CheckpointError> {
-        if candidate.version != 1 {
-            return Err(CheckpointError::UnsupportedVersion(candidate.version));
+        self.validate(expected_mesh, author, current, candidate, false)
+    }
+
+    /// Validate a checkpoint replayed from the store, which a retired
+    /// authority may have made (D102).
+    pub fn validate_stored_checkpoint(
+        &self,
+        expected_mesh: [u8; 32],
+        author: [u8; 32],
+        current: Option<&RetentionCheckpoint>,
+        candidate: &RetentionCheckpoint,
+    ) -> Result<(), CheckpointError> {
+        self.validate(expected_mesh, author, current, candidate, true)
+    }
+
+    fn validate(
+        &self,
+        expected_mesh: [u8; 32],
+        author: [u8; 32],
+        current: Option<&RetentionCheckpoint>,
+        candidate: &RetentionCheckpoint,
+        stored: bool,
+    ) -> Result<(), CheckpointError> {
+        match (candidate.version, candidate.snapshot.devices.is_some()) {
+            (1, false) | (2, true) => {},
+            _ => return Err(CheckpointError::UnsupportedVersion(candidate.version)),
         }
         if candidate.mesh_id != expected_mesh {
             return Err(CheckpointError::ForeignMesh);
         }
-        if !self.permits_checkpoint(author, &candidate.authority_revision) {
+        if !self.permits(author, &candidate.authority_revision, stored) {
             return Err(CheckpointError::UnauthorizedAuthority);
         }
         if candidate.policy_revision != self.revision {
@@ -213,14 +250,28 @@ impl MeshRetentionPolicy {
 
 impl CheckpointAuthority for MeshRetentionPolicy {
     fn authority_revision(&self) -> Digest {
-        let mut bytes = b"mere/mesh-checkpoint-authority/v1\0".to_vec();
-        bytes.extend_from_slice(&self.checkpoint_authority);
-        Digest::blake3(&bytes)
+        revision_of(&self.checkpoint_authority)
     }
 
     fn permits_checkpoint(&self, author: [u8; 32], named_revision: &Digest) -> bool {
         author == self.checkpoint_authority && *named_revision == self.authority_revision()
     }
+}
+
+impl MeshRetentionPolicy {
+    /// The current authority, or for a stored checkpoint a retired one (D102).
+    fn permits(&self, author: [u8; 32], named_revision: &Digest, stored: bool) -> bool {
+        self.permits_checkpoint(author, named_revision)
+            || (stored
+                && self.retired_authorities.contains(&author)
+                && *named_revision == revision_of(&author))
+    }
+}
+
+fn revision_of(authority: &[u8; 32]) -> Digest {
+    let mut bytes = b"mere/mesh-checkpoint-authority/v1\0".to_vec();
+    bytes.extend_from_slice(authority);
+    Digest::blake3(&bytes)
 }
 
 fn validate_frontier(
@@ -360,6 +411,7 @@ mod tests {
         MeshRetentionPolicy {
             revision: PolicyRevision([7; 32]),
             checkpoint_authority: AUTHORITY,
+            retired_authorities: Vec::new(),
             availability: AvailabilityPolicy {
                 promised_floor: KeepBound::Forever,
             },
@@ -453,6 +505,7 @@ mod tests {
     #[test]
     fn terminal_payload_erasure_keeps_compact_result() {
         let mut snapshot = JobBoardSnapshot {
+            devices: None,
             jobs: vec![Job {
                 id: JobId([1; 32]),
                 kind: Some(JobKind::Echo),
@@ -472,6 +525,48 @@ mod tests {
         assert!(matches!(
             &snapshot.jobs[0].state,
             JobState::Done { result, .. } if result == b"result"
+        ));
+    }
+
+    #[test]
+    fn a_retired_authority_validates_only_a_stored_checkpoint() {
+        let stored = checkpoint(vec![frontier(2, 2)]);
+        let mut rotated = policy();
+        rotated.checkpoint_authority = [0xb2; 32];
+        rotated.retired_authorities = vec![AUTHORITY];
+        assert!(rotated.validate_stored_checkpoint(MESH, AUTHORITY, None, &stored).is_ok());
+        assert!(matches!(
+            rotated.validate_checkpoint(MESH, AUTHORITY, None, &stored),
+            Err(CheckpointError::UnauthorizedAuthority)
+        ));
+        assert!(matches!(
+            policy().validate_stored_checkpoint(MESH, [0xb2; 32], None, &stored),
+            Err(CheckpointError::UnauthorizedAuthority)
+        ));
+    }
+
+    #[test]
+    fn a_checkpoint_carrying_the_directory_is_version_two() {
+        assert_eq!(checkpoint(vec![frontier(2, 2)]).version, 1);
+        let snapshot = JobBoardSnapshot {
+            jobs: Vec::new(),
+            devices: Some(Default::default()),
+        };
+        let two = RetentionCheckpoint::new(
+            MESH,
+            policy().revision,
+            policy().authority_revision(),
+            vec![frontier(2, 2)],
+            snapshot,
+            10,
+        );
+        assert_eq!(two.version, 2);
+        assert!(policy().validate_checkpoint(MESH, AUTHORITY, None, &two).is_ok());
+        let mut mislabeled = two.clone();
+        mislabeled.version = 1;
+        assert!(matches!(
+            policy().validate_checkpoint(MESH, AUTHORITY, None, &mislabeled),
+            Err(CheckpointError::UnsupportedVersion(1))
         ));
     }
 }

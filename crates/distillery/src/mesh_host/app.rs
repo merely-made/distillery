@@ -292,6 +292,7 @@ pub async fn host(settings: &HostSettings) -> Result<Hosting, AppError> {
     let policy = MeshRetentionPolicy {
         revision: PolicyRevision(mesh_id),
         checkpoint_authority: author.public_key(),
+        retired_authorities: Vec::new(),
         availability: AvailabilityPolicy {
             promised_floor: KeepBound::Forever,
         },

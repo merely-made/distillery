@@ -420,4 +420,20 @@ mod tests {
         .unwrap();
         assert!(!attests(author, &forged));
     }
+
+    #[test]
+    fn a_checkpoint_keeps_the_devices_it_was_taken_with() {
+        let (provider, author, attestation) = device(4);
+        let mut directory = DeviceDirectory::default();
+        assert!(directory.admit(author, &attestation));
+        let snapshot = crate::retention::JobBoardSnapshot {
+            jobs: Vec::new(),
+            devices: Some(directory),
+        };
+        let board = crate::board::JobBoard::fold_from_snapshot([0x4d; 32], &snapshot, []);
+        assert_eq!(
+            board.devices().master_of(&author),
+            Some(provider.master_public_key().to_bytes())
+        );
+    }
 }

@@ -104,6 +104,7 @@ async fn bind_with(
     let retention = MeshRetentionPolicy {
         revision: PolicyRevision(mesh_id),
         checkpoint_authority: author,
+        retired_authorities: Vec::new(),
         availability: AvailabilityPolicy {
             promised_floor: KeepBound::Forever,
         },
