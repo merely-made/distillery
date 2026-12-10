@@ -136,16 +136,17 @@ pub fn this_device_document<'a>(
     })
 }
 
-/// Run a call that blocks its thread from async code: off the worker on a
-/// multi-thread runtime, inline elsewhere.
-pub(crate) fn blocking<T>(call: impl FnOnce() -> T) -> T {
-    use tokio::runtime::{Handle, RuntimeFlavor};
-    match Handle::try_current() {
-        Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {
-            tokio::task::block_in_place(call)
-        },
-        _ => call(),
+/// Run a call that blocks its thread from async code: on a thread of its
+/// own inside a runtime, which every flavour and a `LocalSet` allow; inline
+/// outside one.
+pub(crate) fn blocking<T: Send>(call: impl FnOnce() -> T + Send) -> T {
+    if tokio::runtime::Handle::try_current().is_err() {
+        return call();
     }
+    std::thread::scope(|scope| match scope.spawn(call).join() {
+        Ok(value) => value,
+        Err(panic) => std::panic::resume_unwind(panic),
+    })
 }
 
 #[cfg(test)]
