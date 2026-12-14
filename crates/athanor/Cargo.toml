@@ -78,10 +78,8 @@ taproot.workspace = true
 [lints]
 workspace = true
 
-# Athanor's own workspace root (engine split P3 slice 4, F1): it names the host
-# toolkit from graphshell.git, so it sits outside Distillery's main root, which
-# names no host crate (the device Graphshell uses for host/ beside its contract
-# root). Family rows are branch = "main" (engine split D66).
+# Athanor has its own workspace. Its toolkit comes from Cambium and its
+# scene and endpoint contracts from Graphshell.
 [workspace]
 resolver = "2"
 
@@ -135,30 +133,3 @@ oxrdfio = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" 
 oxrdfxml = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
 oxttl = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
 # end house patches
-
-# During the repository split, transitive Graphshell imports must resolve
-# to the same toolkit as the direct Cambium dependencies above.
-[patch."https://github.com/merely-made/graphshell.git"]
-backstep = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-cambium = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-cambium-web = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-cambium-desktop = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-cambium-rootstock = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-cambium-winit = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-cambium-a11y = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-control-tokens = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-mandrake = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-meristem = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-scenograph = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-scenomise = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-sprigging = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-workbench = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-uxtree = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-mere-surface-api = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-surface-api = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-tabard = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-pelt-core = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-pelt-desktop = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-tabard-workshop = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-cambium-dialog = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-cambium-embed = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
