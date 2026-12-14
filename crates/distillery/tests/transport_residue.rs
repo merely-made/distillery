@@ -8,9 +8,9 @@
 //! rulings 2, 24, 44 and 92): castellan's residue tracker, included by path, in one
 //! process.
 //!
-//! Since DR-C (dramatis repo plan, D5, D11) Distillery opens no vault: djinn
-//! releases the lane's derived keys, and the installed authority binds the
-//! resident over them. The armed window covers rebuilding that release and
+//! Distillery opens no vault. This fixture supplies only the attested mesh
+//! key, not a retained signer or a live custodian. The installed authority
+//! binds the resident over it. The armed window covers rebuilding that release and
 //! binding; after it, nothing may hold the master, live or freed uncleared.
 //! The transport identity, the mesh author key since ruling 92, must still
 //! be live: that shows the instrument sees the transport's key, and that the
@@ -18,6 +18,8 @@
 //!
 //! No libtest harness: the allocator is process-wide.
 
+#[path = "support/attested.rs"]
+mod attested;
 #[path = "support/residue.rs"]
 mod residue;
 
@@ -25,58 +27,34 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use attested::Release;
 use distillery::mesh_host::HostConfig;
 use distillery::{InstalledAuthority, ResidentSettings, RetentionSettings};
-use insigne::DerivedKeyAttestation;
 use mesh::{
     AvailabilityPolicy, ErasurePolicy, KeepBound, LeasePolicy, MESH_AUTHOR_SALT,
     MeshRetentionPolicy, MeshStore, PolicyRevision,
 };
+use personae::Ed25519Keypair;
 use personae::vault::ProfileId;
-use personae::{
-    Ed25519Keypair, Ed25519PublicKey, IdentityProvider, InMemoryProvider, RetainedKeys,
-};
 use residue::*;
 
 const MESH: [u8; 32] = [0xD1; 32];
 
-/// What djinn sends for the lane's salts: the master's public key, and each
-/// salt's derived seed with its attestation. Computed before arming, as djinn
-/// computes it in its own process.
-struct Release {
-    master: Ed25519PublicKey,
-    keys: Vec<(Vec<u8>, [u8; 32], DerivedKeyAttestation)>,
-}
-
 fn provision(root: &Path, seed: [u8; 32]) -> Release {
     InstalledAuthority::configure(root, ProfileId("research".into())).unwrap();
-    let persona = InMemoryProvider::from_seed(seed);
-    Release {
-        master: persona.master_public_key(),
-        keys: InstalledAuthority::release_salts()
-            .into_iter()
-            .map(|salt| {
-                let seed = persona.derive_keypair(&salt).unwrap().to_seed();
-                let attestation = persona.attest_derived_key(&salt).unwrap();
-                (salt, seed, attestation)
-            })
-            .collect(),
-    }
+    assert_eq!(
+        InstalledAuthority::release_salts(),
+        [MESH_AUTHOR_SALT.to_vec()]
+    );
+    Release::issue(seed)
 }
 
 async fn bind(
     root: &Path,
     release: Release,
 ) -> distillery::ResidentAuthority<muniment::RedbBackend> {
-    let keys = RetainedKeys::from_released(
-        release.master,
-        release
-            .keys
-            .into_iter()
-            .map(|(salt, seed, attestation)| (salt, Ed25519Keypair::from_seed(seed), attestation)),
-    )
-    .unwrap();
-    let authority = InstalledAuthority::open(root, Arc::new(keys), "released by djinn").unwrap();
+    let keys = release.into_provider();
+    let authority = InstalledAuthority::open(root, Arc::new(keys), "attested test key").unwrap();
     let author = authority.mesh_author().unwrap();
     let policy = MeshRetentionPolicy {
         revision: PolicyRevision([0x41; 32]),

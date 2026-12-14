@@ -4,7 +4,8 @@ use mesh::{
     AvailabilityPolicy, ErasurePolicy, KeepBound, LeasePolicy, MeshRetentionPolicy,
     PolicyRevision,
 };
-use personae::{InMemoryProvider, RetainedKeys};
+#[path = "../../tests/support/attested.rs"]
+mod attested;
 
 use super::*;
 use crate::RetentionSettings;
@@ -12,11 +13,22 @@ use crate::RetentionSettings;
 const MESH: [u8; 32] = [0xD1; 32];
 const PROTECTION: &str = "released by the test custodian";
 
-/// What djinn hands an installed lane outside it: the released keys for
-/// [`InstalledAuthority::release_salts`], never the master.
+/// A test lane holding only the attested mesh key.
 fn released(seed: u8) -> Arc<dyn IdentityProvider> {
-    let persona = InMemoryProvider::from_seed([seed; 32]);
-    Arc::new(RetainedKeys::capture(&persona, &InstalledAuthority::release_salts()).unwrap())
+    Arc::new(attested::Release::issue([seed; 32]).into_provider())
+}
+
+#[test]
+fn the_attested_fixture_refuses_other_salts() {
+    let lane = released(0x65);
+    assert!(matches!(
+        lane.derive_keypair(b"other"),
+        Err(personae::IdentityError::Locked)
+    ));
+    assert!(matches!(
+        lane.attest_derived_key(b"other"),
+        Err(personae::IdentityError::Locked)
+    ));
 }
 
 #[test]
