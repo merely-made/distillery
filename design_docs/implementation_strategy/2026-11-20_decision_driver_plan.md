@@ -394,3 +394,15 @@ to the driver.
   missed deadlines. The explicit per-thread control missed a deadline.
   Qualification covers the opt-in public fixture on O-PC; ordinary use
   remains deterministic.
+
+- **2026-11-30 (workshop deadline).** The native worker requests a
+  cooperative stop at the original journaled deadline. The owner saves
+  `BudgetExhausted` and holds the worker lease until exit. The pre-fix
+  control returned no update with a turn still running. On Q-PC, pinned
+  Qwen3 0.6B on the Radeon Pro Vega 56 (Burn wgpu, Metal) entered prefill at
+  4.67 s with 15 s remaining in the test clock. The deadline woke the host
+  at 15.002 s and the exhausted journal was visible at 15.070 s. The
+  decoder reported interruption at a token boundary and the worker joined
+  at 62.666 s. Reopening the directory-backed journal returned
+  `BudgetExhausted` with no proposal and one total model call. All 49 tests
+  in the qualification invocation passed.

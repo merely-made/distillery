@@ -1125,6 +1125,7 @@ impl<B: WorkshopBackend> Workshop<B> {
             if !matches!(run.replay(&self.owner)?.phase(), RunPhase::Terminal(_)) {
                 run.push(&self.owner, Entry::Budget(now))?;
             }
+            run.candidate = None;
             self.save(Some(before), record).await?;
             return Err(Error::Budget);
         }
@@ -1175,6 +1176,37 @@ impl<B: WorkshopBackend> Workshop<B> {
             },
         )?;
         self.save(Some(before), record).await
+    }
+
+    /// Close an expired generation, including an intent whose worker produced
+    /// no observation. The journal's deadline governs recovery too.
+    #[cfg(all(feature = "workshop-worker", not(target_arch = "wasm32")))]
+    pub(crate) async fn expire(&self, id: u64, now: u64) -> Result<bool, Error> {
+        let (before, mut record) = self.load().await?;
+        let run = record
+            .runs
+            .iter_mut()
+            .find(|run| run.id == id)
+            .ok_or(Error::Missing)?;
+        if now.saturating_sub(run.started) < run.limits.elapsed_ms {
+            return Ok(false);
+        }
+        let phase = run.replay(&self.owner)?.phase();
+        if matches!(phase, RunPhase::Terminal(_)) {
+            return Ok(matches!(
+                phase,
+                RunPhase::Terminal(servitor::TerminalOutcome::BudgetExhausted)
+            ));
+        }
+        if matches!(phase, RunPhase::Awaiting { .. }) {
+            run.push(&self.owner, Entry::Interrupted(now))?;
+        }
+        if !matches!(run.replay(&self.owner)?.phase(), RunPhase::Terminal(_)) {
+            run.push(&self.owner, Entry::Budget(now))?;
+        }
+        run.candidate = None;
+        self.save(Some(before), record).await?;
+        Ok(true)
     }
 
     /// Explicit recovery records lost read-only work; it never executes it.
@@ -1563,11 +1595,46 @@ pub mod worker {
     //! Execution transport only. The owner persists lifecycle changes, requests
     //! cancellation, and observes `join`; none of those proves an external effect.
     use super::*;
-    use std::sync::{atomic::AtomicBool, mpsc::Receiver};
+    use std::sync::{
+        atomic::{AtomicBool, AtomicU8},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    };
+    use std::thread::{self, JoinHandle};
+    use std::time::{Duration, Instant};
+
+    struct Deadline {
+        at: Instant,
+        disarm: Sender<()>,
+        alarm: JoinHandle<()>,
+    }
+
+    struct Work {
+        dispatch: Dispatch,
+        deadline: Option<Instant>,
+    }
+
+    const EXITED: u8 = 1;
+    const WAKE_ON_EXIT: u8 = 2;
+
+    struct NotifyExit {
+        completion: Arc<AtomicU8>,
+        wake: armillary::Wake,
+    }
+
+    impl Drop for NotifyExit {
+        fn drop(&mut self) {
+            let previous = self.completion.fetch_or(EXITED, Ordering::AcqRel);
+            if previous & WAKE_ON_EXIT != 0 {
+                (self.wake)();
+            }
+        }
+    }
 
     pub struct Worker {
-        actor: armillary::ActorHandle<Dispatch>,
+        actor: armillary::ActorHandle<Option<Work>>,
         cancelled: Arc<AtomicBool>,
+        completion: Arc<AtomicU8>,
+        deadline: Option<Deadline>,
         pub observations: Receiver<Result<Observation, Error>>,
     }
     impl Worker {
@@ -1581,15 +1648,24 @@ pub mod worker {
         pub fn spawn_with(wake: armillary::Wake, decider: Option<Decider>) -> Self {
             let cancelled = Arc::new(AtomicBool::new(false));
             let stop = cancelled.clone();
+            let completion = Arc::new(AtomicU8::new(0));
+            let notify_exit = NotifyExit {
+                completion: completion.clone(),
+                wake: wake.clone(),
+            };
             let (actor, observations) =
                 armillary::spawn_named("alembic-evidence-brief", wake, move |commands, updates| {
-                    while let Ok(dispatch) = commands.recv() {
-                        if stop.load(Ordering::Acquire) {
+                    let _notify_exit = notify_exit;
+                    while let Ok(Some(Work { dispatch, deadline })) = commands.recv() {
+                        let cancelled = || {
+                            stop.load(Ordering::Acquire)
+                                || deadline.is_some_and(|at| Instant::now() >= at)
+                        };
+                        if cancelled() {
                             break;
                         }
-                        let result =
-                            turn::work(dispatch, decider.as_ref(), &|| stop.load(Ordering::Acquire));
-                        if stop.load(Ordering::Acquire) {
+                        let result = turn::work(dispatch, decider.as_ref(), &cancelled);
+                        if cancelled() {
                             break;
                         }
                         updates.emit(result);
@@ -1598,16 +1674,61 @@ pub mod worker {
             Self {
                 actor,
                 cancelled,
+                completion,
+                deadline: None,
                 observations,
             }
         }
         pub fn dispatch(&self, dispatch: Dispatch) -> bool {
-            !self.cancelled.load(Ordering::Acquire) && self.actor.command(dispatch)
+            let deadline = self.deadline.as_ref().map(|d| d.at);
+            !self.cancelled.load(Ordering::Acquire)
+                && self.actor.command(Some(Work { dispatch, deadline }))
         }
         pub fn cancel(&self) {
             self.cancelled.store(true, Ordering::Release);
+            let _ = self.actor.command(None);
         }
-        pub fn join(self) -> Result<(), armillary::ActorError> {
+        pub(crate) fn exited(&self) -> bool {
+            self.completion.load(Ordering::Acquire) & EXITED != 0
+        }
+        /// Register a nonblocking owner wait. After registering, the owner
+        /// checks `exited` in case the worker was already done.
+        pub(crate) fn wake_on_exit(&self) {
+            self.completion.fetch_or(WAKE_ON_EXIT, Ordering::AcqRel);
+        }
+        /// Arm once for the run, independently of host event-loop polling.
+        pub(crate) fn arm_deadline(
+            &mut self,
+            remaining: Duration,
+            wake: armillary::Wake,
+        ) -> Result<(), Error> {
+            if self.deadline.is_none() {
+                let at = Instant::now() + remaining;
+                let (disarm, wait) = mpsc::channel();
+                let stop = self.cancelled.clone();
+                let alarm = thread::Builder::new()
+                    .name("alembic-run-deadline".into())
+                    .spawn(move || {
+                        if wait.recv_timeout(at.saturating_duration_since(Instant::now()))
+                            == Err(RecvTimeoutError::Timeout)
+                        {
+                            stop.store(true, Ordering::Release);
+                            wake();
+                        }
+                    })
+                    .map_err(|_| Error::Invalid("worker deadline alarm"))?;
+                self.deadline = Some(Deadline { at, disarm, alarm });
+            }
+            Ok(())
+        }
+        pub(crate) fn deadline_elapsed(&self) -> bool {
+            self.deadline.as_ref().is_some_and(|d| Instant::now() >= d.at)
+        }
+        pub fn join(mut self) -> Result<(), armillary::ActorError> {
+            if let Some(deadline) = self.deadline.take() {
+                drop(deadline.disarm);
+                let _ = deadline.alarm.join();
+            }
             self.actor.join()
         }
     }

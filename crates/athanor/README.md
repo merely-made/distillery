@@ -76,13 +76,18 @@ The journal keeps the provider and actual token count. A successful model
 turn also carries the bound session ID and template hash in
 `WorkshopView::turns`. Earlier schema-2 journals open with that field absent.
 A failed or refused turn is journalled and retried once before the run ends
-as failed, and cancelling the run stops an in-flight turn. Load accepts only
-the two limit shapes.
+as failed. Load accepts only the two limit shapes. The native worker uses
+the original persisted run deadline, including after resume. At expiry it
+requests a cooperative stop and wakes the host. The host records
+`BudgetExhausted` and keeps the worker lease until the worker exits. It
+can display the terminal state while the decoder completes in-flight
+device work and observes the stop at a token boundary. Reopening an
+orphaned, expired generation records the same disposition.
 
 `workshop-model` is the one place this crate reaches for Distillery: it
 implements `DecisionDriver` for `distillery::decision::ModelDecider`. Athanor
 still names neither esp nor Burn. `workshop-model-gpu` adds Distillery's GPU
-decoder for the ignored real-model test, which needs `ESP_QWEN3_DIR`.
+decoder for the ignored real-model tests, which need `ESP_QWEN3_DIR`.
 
 `accept` fixes one destination, accepting human and operation ID before an
 effect. Concurrent callers may receive `Conflict`; reloading returns the same
