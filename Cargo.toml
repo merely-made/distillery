@@ -37,7 +37,7 @@ cambium = { git = "https://github.com/merely-made/cambium.git", branch = "main" 
 chirograph = { git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 graphshell-endpoint = { git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 incipit = { git = "https://github.com/merely-made/graphshell.git", branch = "main" }
-mere-surface-api = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
+surface-api = { version = ">=0.3.0", git = "https://github.com/merely-made/cambium.git", branch = "main" }
 sceno = { git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 scenograph = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
 scenomise = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
@@ -93,7 +93,6 @@ genet-scripted-dom = { git = "https://github.com/merely-made/genet.git", branch 
 genet-text = { git = "https://github.com/merely-made/genet.git", branch = "main", version = ">=0.1.0" }
 # Graphshell's crates name each other by published version; one copy of each.
 cambium = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
-mere-surface-api = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
 hest = { git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 sceno = { git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 scenograph = { git = "https://github.com/merely-made/cambium.git", branch = "main" }

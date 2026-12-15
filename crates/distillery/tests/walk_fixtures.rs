@@ -44,7 +44,7 @@ use distillery::{
 };
 use genet_scripted_dom::ScriptedDom;
 use layout_dom_api::LayoutDom;
-use mere_surface_api::SurfaceAvailability;
+use surface_api::SurfaceAvailability;
 use mesh::spec::{DeterminismClass, JobOutput, JobSpec, VerificationClass};
 use mesh::{
     BlobRef, Digest, ImplementationId, Job, JobBoard, JobBoardSnapshot, JobId, JobState,
