@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The drafting step every generation loop shares (inkling-body D42, D43).
-//!
-//! A loop chooses a token from a scores row exactly as it would without
-//! drafting, then hands the committed tokens to [`Reader::advance`] for the
-//! next row. With drafting on, the reader asks the body for drafts after the
-//! token, reads the token and its drafts in one call, and keeps the row after
-//! each draft. While the loop's next choices equal the drafts, their rows are
-//! already read; at the first difference the reader rewinds the state past
-//! the drafts it dropped and reads on. Token choice, sampler draws, callbacks,
-//! stop handling and checkpoints stay in the loop, so under exact match a
-//! drafted run commits what an undrafted one does, with fewer reads.
-
 use std::collections::VecDeque;
 
 use burn::tensor::{Int, Tensor, TensorData};
@@ -26,32 +8,20 @@ use crate::infer::image::Image;
 use crate::infer::provider::{Acceptance, GenerationRequest, InferError};
 
 impl<M: Body> DecoderProvider<M> {
-    /// The acceptance rule for a request that names none (inkling-body D46);
-    /// exact match unless set (D40). On a body that cannot draft, a default of
-    /// exact or rejection runs as off and the record names off; a request
-    /// that itself names exact or rejection there is refused.
     pub fn with_acceptance(mut self, rule: Acceptance) -> Self {
         self.acceptance = rule;
         self
     }
 
-    /// The provider's default acceptance rule.
     pub fn acceptance(&self) -> Acceptance {
         self.acceptance
     }
 
-    /// The rule `request` runs under: its own, or the provider's default.
     pub(super) fn rule_for(&self, request: &GenerationRequest) -> Result<Acceptance, InferError> {
         rule_for(self.model.drafts(), self.acceptance, request)
     }
 }
 
-/// The rule a run uses, as the record names it. A constrained or greedy run
-/// under rejection is checked by exact match (D45; rejection at temperature
-/// zero is exact match).
-///
-/// # Errors
-/// A request naming exact or rejection on a body that cannot draft.
 pub(crate) fn rule_for(
     drafts: bool,
     default: Acceptance,
@@ -74,10 +44,6 @@ pub(crate) fn rule_for(
     Ok(rule)
 }
 
-/// Refuse resuming a record made under `recorded` with `rule` (D44).
-///
-/// # Errors
-/// When the two could commit different tokens.
 pub(crate) fn check_replay(recorded: Acceptance, rule: Acceptance) -> Result<(), InferError> {
     if recorded.replays_as(rule) {
         return Ok(());
@@ -87,16 +53,12 @@ pub(crate) fn check_replay(recorded: Acceptance, rule: Acceptance) -> Result<(),
     )))
 }
 
-/// A body's state with the committed ids it holds and the drafts read past
-/// them.
 pub(crate) struct Reader<'a, M: Body> {
     model: &'a M,
     images: &'a [Image],
     drafting: bool,
     state: M::State,
-    /// The prompt, then every token handed to [`Self::advance`].
     committed: Vec<u32>,
-    /// Drafts read past `committed`, each with the row after it.
     ahead: VecDeque<(u32, Tensor<3>)>,
 }
 
@@ -108,7 +70,6 @@ impl<M: Body> Drop for Reader<'_, M> {
 }
 
 impl<'a, M: Body> Reader<'a, M> {
-    /// Drafting runs when the rule is not off and the body can draft.
     pub(crate) fn new(model: &'a M, images: &'a [Image], rule: Acceptance) -> Self {
         Self {
             model,
@@ -120,14 +81,11 @@ impl<'a, M: Body> Reader<'a, M> {
         }
     }
 
-    /// Read a prompt (or a resumed prefix) into a fresh state; the row after it.
     pub(crate) fn prompt(&mut self, ids: &[u32]) -> Result<Tensor<3>, InferError> {
         self.committed = ids.to_vec();
         self.restart()
     }
 
-    /// Read every committed id again into a fresh state, dropping any drafts:
-    /// the numerical recovery's recompute.
     pub(crate) fn restart(&mut self) -> Result<Tensor<3>, InferError> {
         self.ahead.clear();
         self.state = self.model.new_state();
@@ -135,8 +93,6 @@ impl<'a, M: Body> Reader<'a, M> {
         self.model.read_prompt(ids, self.images, &mut self.state)
     }
 
-    /// Commit `tokens` and return the row after the last. `room` is how many
-    /// more tokens the loop may still choose; drafts past that are not read.
     pub(crate) fn advance(&mut self, tokens: &[u32], room: usize) -> Result<Tensor<3>, InferError> {
         for (at, &token) in tokens.iter().enumerate() {
             if self.ahead.front().is_none_or(|(draft, _)| *draft != token) {
@@ -151,7 +107,6 @@ impl<'a, M: Body> Reader<'a, M> {
         Err(InferError::InvalidRequest("no token to read".into()))
     }
 
-    /// Drop the drafts ahead, then read `rest`, drafting after a single token.
     fn read_fresh(&mut self, rest: &[u32], room: usize) -> Result<Tensor<3>, InferError> {
         if !self.ahead.is_empty() {
             self.ahead.clear();
@@ -189,8 +144,6 @@ impl<'a, M: Body> Reader<'a, M> {
     }
 }
 
-/// The drafter's choice under exact match: the highest score, the lowest id
-/// on a tie.
 pub(crate) fn argmax(row: &[f32]) -> u32 {
     row.iter()
         .enumerate()

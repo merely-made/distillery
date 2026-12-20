@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -271,9 +265,6 @@ async fn reclaim(
     ))
 }
 
-/// Owner reclaim of every run on the device, for shutdown. Unlike [`reclaim`] it does not
-/// assert stop-before-fact ordering, which the first reclaim already proves; it waits for
-/// `run`'s lease to end and its sessions to close.
 async fn reclaim_for_shutdown(
     works: &mut Works,
     conditions: &ObservedConditions,
@@ -333,7 +324,6 @@ async fn post_job(
     Ok(JobId(*posted.hash.as_bytes()))
 }
 
-/// Tick until the host has lost `run`'s lease and no Burn session remains on it.
 async fn await_lease_lost(
     works: &mut Works,
     service: &RemoteSessionService<Wgpu>,
@@ -544,8 +534,6 @@ async fn run_remote(
     let server_key = server_provider
         .derive_keypair(MESH_AUTHOR_SALT)
         .map_err(|error| error.to_string())?;
-    // Each peer answers as its mesh author key, which the lease claim checks
-    // (vault lock plan, ruling 92).
     let server_author = server_provider
         .derived_keypair(MESH_AUTHOR_SALT)
         .map_err(|error| error.to_string())?;
@@ -612,8 +600,6 @@ async fn run_remote(
         gpu: true,
     };
     config.policy = mesh::DevicePolicy::conservative();
-    // Room for the second-live-lease stage: its two leases plus a re-grant of the first job.
-    // The earlier stages post one job at a time, so they are unaffected.
     config.policy.max_concurrent_jobs = 3;
     config.lease = LeasePolicy { max_skew_ms: 0 };
     let host = MeshHost::new(synced, mesh::MeshAuthor::in_process(&server_key), config);
@@ -807,9 +793,6 @@ async fn run_remote(
         return Err("CubeCL allocator lifecycle gate failed".into());
     }
 
-    // Second live lease (ruling 508): close one lease while another stays live on the same
-    // device. The live lease must keep its lease, its session and its tensor values, and the
-    // allocator must return to a baseline that still contains it.
     conditions.set(DeviceConditions::spare());
     let kept_job = post_job(&works, &poster_key, &request, 2).await?;
     let kept_run = await_run(&mut works, &service, kept_job, 0).await?;
@@ -828,10 +811,6 @@ async fn run_remote(
         .map_err(|error| error.to_string())?;
     let kept_numerical = numerical_receipt(&kept_output, &native_output)?;
     report_stage("kept-lease-executed");
-    // Readback completion can precede the remote client's queued tensor deregistrations.
-    // Flush the remote FIFO before settling GPU memory, so the baseline contains the model's
-    // retained tensors rather than inference temporaries. Only this baseline gets fixture-side
-    // cleanup; the close under test below is observed without any fixture-side sync or cleanup.
     kept_device
         .sync()
         .map_err(|error| format!("kept remote baseline barrier failed: {error:?}"))?;
@@ -873,8 +852,6 @@ async fn run_remote(
     }
     report_stage("second-lease-executed");
 
-    // Close the second lease alone: its holder revokes it, the host loses that lease, and
-    // Distillery closes its sessions through burn-remote's targeted close.
     works
         .host()
         .synced()

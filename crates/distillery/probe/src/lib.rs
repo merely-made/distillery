@@ -1,91 +1,53 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Machine-readable browser-model probe used by Distillery's D2 evidence lane.
-//!
-//! The common report vocabulary compiles natively for ordinary tests. The
-//! execution body is wasm-only and is loaded inside a dedicated Web Worker.
-
 #[cfg(target_arch = "wasm32")]
 mod start;
 
 use serde::{Deserialize, Serialize};
 
-/// Whether a worker acquires and stores a model or reopens an existing one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunMode {
-    /// Fetch the configured components and save them through `ModelLibrary`.
     Cold,
-    /// Open the manifest produced by a prior cold worker.
     Warm,
 }
 
-/// Model graph exercised by one worker run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkloadKind {
-    /// BERT-family sentence embedding.
     #[default]
     SentenceEmbedding,
-    /// Llama-family autoregressive generation.
     DecoderGeneration,
 }
 
-/// Exact input to one worker run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProbeConfig {
-    /// Cold acquisition or warm reopen.
     pub mode: RunMode,
-    /// Embedding or decoder execution. Older embedding configs omit this and
-    /// retain their original meaning.
     #[serde(default)]
     pub workload: WorkloadKind,
-    /// Base URL containing `config.json`, `tokenizer.json`, and
-    /// `model.safetensors`.
     pub model_base_url: String,
-    /// Stable model identity recorded in Eidetic.
     pub model_id: String,
-    /// Model architecture recorded in the manifest.
     pub architecture: String,
-    /// Artifact license recorded in the manifest.
     pub license: String,
-    /// Fixed input used for deterministic embedding comparison.
     pub input: String,
-    /// Number of embeddings in this run, including the first.
     pub run_count: usize,
-    /// Decoder-only cap on generated tokens.
     #[serde(default)]
     pub max_tokens: Option<usize>,
-    /// Decoder-only independent greedy token reference.
     #[serde(default)]
     pub expected_token_ids: Option<Vec<u32>>,
-    /// Decoder-only independent decoded-text reference.
     #[serde(default)]
     pub expected_text: Option<String>,
-    /// Expected output width for this configured matrix row.
     #[serde(default)]
     pub expected_dimensions: Option<usize>,
-    /// Independent reference prefix for this exact model and input.
     #[serde(default)]
     pub reference_first_8: Option<Vec<f32>>,
-    /// Maximum accepted absolute error for the configured reference prefix.
     #[serde(default)]
     pub reference_tolerance: Option<f32>,
-    /// Whether to force diagnostic readbacks after BERT graph prefixes.
     #[serde(default)]
     pub diagnostic_trace: bool,
-    /// Required for a warm run.
     #[serde(default)]
     pub manifest_id: Option<String>,
-    /// Cold-run hashes that a warm reopen must reproduce.
     #[serde(default)]
     pub expected_hashes: Option<ComponentHashes>,
-    /// Cold-run output identity that a warm execution must reproduce.
     #[serde(default)]
     pub expected_output_hash: Option<String>,
 }
@@ -143,169 +105,100 @@ impl ProbeConfig {
     }
 }
 
-/// Content identities for the canonical config, tokenizer, and weights.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComponentHashes {
-    /// BLAKE3 of canonical JSON config bytes.
     pub config: String,
-    /// BLAKE3 of tokenizer bytes.
     pub tokenizer: String,
-    /// BLAKE3 of safetensors bytes.
     pub weights: String,
 }
 
-/// Byte sizes at the source and after Eidetic resolution.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComponentSizes {
-    /// Raw fetched config size. Its resolved representation is canonical JSON.
     pub fetched_config: usize,
-    /// Canonical config size returned by `ModelLibrary`.
     pub resolved_config: usize,
-    /// Tokenizer size.
     pub tokenizer: usize,
-    /// Safetensors size.
     pub weights: usize,
 }
 
-/// One known full-size allocation or copy in the artifact ladder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CopyStep {
-    /// Ordered stage name.
     pub stage: String,
-    /// Runtime owning the bytes at this stage.
     pub owner: String,
-    /// Bytes represented by this step.
     pub bytes: usize,
-    /// Whether the step materializes another complete component buffer.
     pub full_copy: bool,
-    /// Boundary fact that prevents this from being mistaken for memory telemetry.
     pub note: String,
 }
 
-/// Timings measured inside the model worker.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkerTimings {
-    /// Network/file acquisition into worker-owned Rust vectors.
     pub acquisition_ms: Option<f64>,
-    /// Eidetic manifest and component writes.
     pub indexeddb_write_ms: Option<f64>,
-    /// Manifest resolution and IndexedDB reads.
     pub resolve_ms: f64,
-    /// Safetensors parsing, tensor construction, and WGPU upload.
     pub model_load_ms: f64,
-    /// First complete embedding, including readback.
     pub first_execution_ms: f64,
-    /// Subsequent complete embedding durations.
     pub repeat_execution_ms: Vec<f64>,
 }
 
-/// Deterministic execution result for a real model.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionReceipt {
-    /// Sentence embedding or decoder generation.
     pub kind: String,
-    /// Runtime/backend named by the host.
     pub backend: String,
-    /// Output vector width.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dimensions: Option<usize>,
-    /// Configured output width, when the matrix supplies one.
     pub expected_dimensions: Option<usize>,
-    /// Whether the output width matched the configured row.
     pub dimensions_match: Option<bool>,
-    /// Whether every output component is finite.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub all_finite: Option<bool>,
-    /// Norm after the model's configured L2-normalization.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub l2_norm: Option<f32>,
-    /// First eight output components for human and fixture inspection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_8: Option<Vec<f32>>,
-    /// Maximum absolute error against ESP's matching reference fixture.
     pub reference_max_abs_error: Option<f32>,
-    /// Whether the matching fixture is within ESP's declared tolerance.
     pub reference_within_tolerance: Option<bool>,
-    /// BLAKE3 over canonical little-endian output values (f32 embeddings or
-    /// u32 decoder token ids).
     pub output_hash: String,
-    /// Whether repeat executions in this worker matched the first.
     pub repeat_outputs_match: bool,
-    /// Whether this output matched the prior cold worker, when supplied.
     pub matches_prior_worker: Option<bool>,
-    /// Complete embeddings per second, excluding model load.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embeddings_per_second: Option<f64>,
-    /// First decoder run's complete text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generated_text: Option<String>,
-    /// First decoder run's generated ids, excluding prompt and EOS.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generated_token_ids: Option<Vec<u32>>,
-    /// Whether both token ids and decoded text match the independent reference.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference_output_match: Option<bool>,
-    /// Per-execution decoder timing and stream details.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decoder_runs: Option<Vec<DecoderRunReceipt>>,
-    /// Feature-gated staged readbacks used to locate plausible wrong buffers.
     pub diagnostic_trace: Option<serde_json::Value>,
 }
 
-/// One complete decoder generation inside a worker.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecoderRunReceipt {
-    /// Zero-based execution index within the worker.
     pub execution_index: usize,
-    /// Generated token ids, excluding prompt and EOS.
     pub token_ids: Vec<u32>,
-    /// Text fragments emitted through ESP's streaming callback.
     pub fragments: Vec<String>,
-    /// Complete decoded output.
     pub text: String,
-    /// Time through the first generated token selection and readback.
     pub first_token_ms: Option<f64>,
-    /// Complete generation duration.
     pub total_generation_ms: f64,
-    /// Token throughput after the first token.
     pub steady_tokens_per_second: Option<f64>,
-    /// Completion time for every generated token.
     pub token_completion_ms: Vec<f64>,
-    /// Both token ids and text matched the independent reference.
     pub reference_output_match: bool,
-    /// The worker accepted a cooperative cancellation request before the next
-    /// generated token crossed ESP's observer boundary.
     pub cooperatively_cancelled: bool,
 }
 
-/// One cold or warm model-worker receipt.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkerRunReport {
-    /// Versioned report contract.
     pub schema: String,
-    /// Mere commit at the base of the compiled working tree.
     pub build_base_commit: String,
-    /// Whether probe-owned source differed from that base commit.
     pub build_worktree_dirty: Option<bool>,
-    /// Cold acquisition or warm reopen.
     pub mode: RunMode,
-    /// Eidetic model identity.
     pub model_id: String,
-    /// Content-addressed model manifest.
     pub manifest_id: String,
-    /// Source URL for cold acquisition.
     pub model_base_url: String,
-    /// Fetched and resolved component sizes.
     pub component_sizes: ComponentSizes,
-    /// Resolved component identities.
     pub component_hashes: ComponentHashes,
-    /// Every resolved hash matched the cold source or supplied cold receipt.
     pub integrity_matches: bool,
-    /// Known copy ladder. This is structural accounting, not peak-memory data.
     pub copy_ladder: Vec<CopyStep>,
-    /// Worker-local timings.
     pub timings: WorkerTimings,
-    /// Real WGPU model result.
     pub execution: ExecutionReceipt,
 }
 
@@ -694,9 +587,6 @@ mod worker {
             weights: resolved.components.weight_bytes.len(),
         };
 
-        // Burn's synchronous WGPU constructor is appropriate on native hosts,
-        // but browser adapter/device creation is promise-backed. Initializing
-        // it synchronously traps in wasm before the first tensor upload.
         let device = Device::wgpu_options()
             .init_async()
             .await
@@ -915,21 +805,16 @@ mod worker {
         Ok(report)
     }
 
-    /// The module's start: pre.4 CubeCL's static constructors, once, before
-    /// any other Rust code (burn migration plan 13.33; rulings 532, 533, 536).
     #[wasm_bindgen(start)]
     pub fn start() {
         crate::start::run_static_constructors_once();
     }
 
-    /// Ask the active decoder generation to stop before its next token is
-    /// delivered to the observer.
     #[wasm_bindgen]
     pub fn request_cancel() {
         CANCELLATION_REQUESTED.with(|requested| requested.set(true));
     }
 
-    /// Run one cold acquisition or warm reopen inside a dedicated worker.
     #[wasm_bindgen]
     pub async fn run_probe(config_json: String) -> Result<String, JsValue> {
         install_panic_hook();

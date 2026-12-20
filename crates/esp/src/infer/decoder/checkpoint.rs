@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Bounded host-side safetensors import. Headers are read separately, then
-//! exact tensor ranges; the source checkpoint is never read into one buffer.
-//! The resident uses the resulting immutable library artifacts, not paths.
-
 use super::{
     DecoderConfig,
     loader::{expert_tensor_names, layer_all_tensor_names, layer_core_tensor_names},
@@ -34,8 +24,6 @@ struct Location {
     info: TensorInfo,
 }
 
-/// Open files and their validated tensor directory. An HF weight-map may
-/// distribute one layer's tensors over several shards.
 pub struct CheckpointReader {
     shards: Vec<Shard>,
     locations: BTreeMap<String, Location>,
@@ -84,8 +72,6 @@ impl CheckpointReader {
             config: config.clone(),
         };
         for name in files {
-            // Index names are checkpoint basenames, never arbitrary paths or
-            // Windows drive/alternate-stream references.
             if name.contains(['/', '\\', ':']) || !name.ends_with(".safetensors") {
                 return Err(invalid(format!("invalid shard basename {name:?}")));
             }
@@ -108,7 +94,6 @@ impl CheckpointReader {
             let shard = reader.shards.len();
             for (tensor, info) in infos {
                 let elements = info.shape.iter().try_fold(1usize, |n, &d| n.checked_mul(d));
-                // Packed length: sub-byte dtypes round up to whole bytes.
                 let bytes = elements
                     .and_then(|n| n.checked_mul(info.dtype.bitsize()))
                     .map(|bits| bits.div_ceil(8));
@@ -185,8 +170,6 @@ impl CheckpointReader {
         Ok(reader)
     }
 
-    /// Bytes requested from source files, including headers. Page-cache hits
-    /// are not distinguished from physical disk reads.
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read
     }

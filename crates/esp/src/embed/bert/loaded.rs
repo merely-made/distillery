@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Typed bundle of all tensors loaded from a HF BERT safetensors file.
-//!
-//! This is the structured intermediate between bytes-on-disk and a
-//! constructed `BertModel`. After extraction, every weight/bias is on
-//! the chosen Burn backend with the correct rank and shape; assembly into
-//! the model happens via [`crate::embed::bert::loader::load_into_model`].
-//!
-//! Organisation mirrors the BERT module hierarchy so each sub-bundle
-//! maps 1:1 to one constructed sub-module.
-
 use burn::tensor::{Device, Tensor};
 use safetensors::SafeTensors;
 
@@ -21,8 +5,6 @@ use super::config::BertConfig;
 use super::loader::{LoaderError, ModelArtifacts};
 use super::safetensors_io::{extract_1d, extract_2d};
 
-/// Loaded tensors for the embedding stage:
-/// word + position + token-type lookup tables, plus LayerNorm gamma/beta.
 #[derive(Debug)]
 pub struct LoadedEmbeddings {
     pub word: Tensor<2>,
@@ -32,21 +14,6 @@ pub struct LoadedEmbeddings {
     pub ln_beta: Tensor<1>,
 }
 
-/// Loaded tensors for one transformer layer.
-///
-/// Field naming follows the HF prefix structure within each layer:
-/// `attention.self.{q,k,v}` → `q_*/k_*/v_*`; `attention.output.dense` →
-/// `attn_out_*`; `attention.output.LayerNorm` → `attn_ln_*`;
-/// `intermediate.dense` → `inter_*`; `output.dense` → `out_*`;
-/// `output.LayerNorm` → `out_ln_*`.
-///
-/// **Linear-weight shape convention**: Burn `[in_features, out_features]`,
-/// **already transposed** from HF's `[out, in]` at the safetensors-extraction
-/// boundary. So `inter_w` is `[hidden, intermediate]` (not HF's
-/// `[intermediate, hidden]`), and `out_w` is `[intermediate, hidden]`
-/// (not HF's `[hidden, intermediate]`). Q/K/V and attention-output
-/// weights are all `[hidden, hidden]` so the transpose is shape-invariant
-/// but is still applied to keep numerics correct.
 #[derive(Debug)]
 pub struct LoadedBertLayer {
     pub q_w: Tensor<2>,
@@ -67,7 +34,6 @@ pub struct LoadedBertLayer {
     pub out_ln_beta: Tensor<1>,
 }
 
-/// Complete loaded BERT model: embedding stage + one entry per transformer layer.
 #[derive(Debug)]
 pub struct LoadedBert {
     pub config: BertConfig,
@@ -80,19 +46,11 @@ impl LoadedBert {
         self.layers.len()
     }
 
-    /// Build a `BertModel` from the loaded tensors. This is the
-    /// canonical "tensors → model" entry point.
     pub fn into_model(&self, device: &Device) -> super::model::BertModel {
         super::model::BertModel::from_loaded(self, device)
     }
 }
 
-/// Extract every expected tensor from a loaded safetensors file into a
-/// typed [`LoadedBert`]. Validates dtype and shape per tensor; returns
-/// the first error encountered.
-///
-/// Path-based wrapper: reads `artifacts.weights_path` from disk, then
-/// delegates to [`extract_all_tensors_from_bytes`].
 pub fn extract_all_tensors(
     artifacts: &ModelArtifacts,
     device: &Device,
@@ -101,9 +59,6 @@ pub fn extract_all_tensors(
     extract_all_tensors_from_bytes(&artifacts.config, &bytes, device)
 }
 
-/// Extract every expected tensor directly from in-memory weights bytes.
-/// Used when the model artifact flowed through a host store rather than the
-/// filesystem.
 pub fn extract_all_tensors_from_bytes(
     config: &super::config::BertConfig,
     weights_bytes: &[u8],
@@ -143,9 +98,6 @@ pub fn extract_all_tensors_from_bytes(
         ln_beta: extract_1d(&view("embeddings.LayerNorm.bias")?, h, device)?,
     };
 
-    // PyTorch `Linear.weight` is stored as `[out, in]`; Burn expects
-    // `[in, out]`. Transpose every `*_w` Linear tensor at this boundary
-    // so `LoadedBertLayer` always holds Burn-convention shapes.
     let mut layers = Vec::with_capacity(cfg.num_hidden_layers);
     for i in 0..cfg.num_hidden_layers {
         let p = format!("encoder.layer.{i}");
@@ -233,17 +185,8 @@ pub fn extract_all_tensors_from_bytes(
 mod tests {
     use super::*;
 
-    // backend chosen per call site via Device
-
     #[test]
     fn loaded_bert_layer_has_sixteen_tensor_fields() {
-        // Sanity: per-layer tensor count matches the expected_tensors
-        // contribution of 16 per layer (Q/K/V each {weight, bias} = 6;
-        // attn output dense {w,b} = 2; attn output LN {γ,β} = 2;
-        // intermediate {w,b} = 2; output dense {w,b} = 2; output LN {γ,β} = 2;
-        // total 16).
-        // This test compiles only if the struct really has 16 named tensors.
-        // We construct a LoadedBertLayer with placeholder tensors to enforce.
         let device = Device::flex();
         let _layer: LoadedBertLayer = LoadedBertLayer {
             q_w: burn::tensor::Tensor::zeros([2, 2], &device),
@@ -277,8 +220,6 @@ mod tests {
         };
     }
 
-    /// Tiny BERT config used for end-to-end load-and-run tests.
-    /// Keeps tensor counts small so test time stays fast.
     fn tiny_config() -> BertConfig {
         BertConfig {
             vocab_size: 32,
@@ -310,9 +251,6 @@ mod tests {
             ln_gamma: Tensor::<1>::ones([h], &device),
             ln_beta: Tensor::<1>::zeros([h], &device),
         };
-        // Synthesised tensors are in Burn convention `[in, out]`,
-        // matching what `extract_all_tensors` produces after the
-        // PyTorch-to-Burn transpose. See LoadedBertLayer doc.
         let layers = (0..config.num_hidden_layers)
             .map(|_| LoadedBertLayer {
                 q_w: r2(h, h),

@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The head's recurrent correction (`rnn_hidden`), as vLLM's
-//! `Inkling2MarkovHead` and `Inkling2DSparkSpeculator._sample_sequential`
-//! compute it (vLLM `nvidia/dspark.py`, `speculator.py`, `nvidia/ops/dspark.py`
-//! `markov_gate`, commit `eca2dfec`, Apache-2.0), in f32 without its bf16
-//! rounding.
-//!
-//! `rnn_proj` reads `[state, w1[previous], hidden, f_rnn]`; its output splits
-//! into a gate, a candidate and an output. `hidden_out` is folded into the
-//! output embedding once, in f64, so the latent becomes a bias on the logits.
-
 use burn::tensor::activation::sigmoid;
 use burn::tensor::{Device, Tensor, TensorData};
 
@@ -24,30 +8,21 @@ use super::ops::softcap;
 use super::{Checkpoint, bad_weights};
 use crate::infer::InferError;
 
-/// Output-embedding rows read and folded at a time.
 const FOLD_ROWS: usize = 8_192;
 
 pub(super) struct MarkovHead {
     rank: usize,
-    /// `markov_w1`, `[padded vocab, rank]`, bf16 in host memory.
     table: Embedding,
-    /// The columns of `rnn_proj` for `[state, w1[previous]]`: `[2 rank, 3 rank]`.
     recurrent: Weight,
-    /// For the draft's hidden row: `[hidden, 3 rank]`.
     hidden: Weight,
-    /// For `f_rnn`: `[hidden, 3 rank]`.
     context: Weight,
     bias: Tensor<1>,
     pub(super) dflare_norm: Tensor<1>,
-    /// `unembed . hidden_out`, `[rank, vocab]`.
     fold: Weight,
-    /// `unembed . hidden_out.bias`, `[vocab]`.
     fold_bias: Tensor<1>,
-    /// Seconds the fold took at open, reads of the output embedding included.
     pub(super) fold_seconds: f64,
 }
 
-/// The index of the first largest score.
 pub(super) fn argmax(row: &[f32]) -> u32 {
     let mut best = 0;
     for (index, score) in row.iter().enumerate() {
@@ -58,13 +33,10 @@ pub(super) fn argmax(row: &[f32]) -> u32 {
     best as u32
 }
 
-/// The `[rows, columns]` matrix's columns `from..to`, row-major.
 fn columns(values: &[f32], width: usize, from: usize, to: usize) -> Vec<f32> {
     values.chunks_exact(width).flat_map(|row| row[from..to].iter().copied()).collect()
 }
 
-/// `rows . weight` and `rows . bias` in f64 for row-major `rows` of `hidden`
-/// columns, `weight` `[hidden, rank]` and `bias` `[hidden]`, rounded to f32.
 fn fold_rows(rows: &[f32], hidden: usize, weight: &[f64], bias: &[f64], rank: usize) -> (Vec<f32>, Vec<f32>) {
     let count = rows.len() / hidden;
     let (mut folded, mut biases) = (vec![0f32; count * rank], vec![0f32; count]);
@@ -98,8 +70,6 @@ fn fold_rows(rows: &[f32], hidden: usize, weight: &[f64], bias: &[f64], rank: us
 }
 
 impl MarkovHead {
-    /// Read the head from `file` and fold `hidden_out` into the checkpoint's
-    /// output embedding (its unpadded rows, the ones esp scores).
     pub(super) fn read(
         file: &mut DraftFile,
         checkpoint: &mut Checkpoint,
@@ -151,7 +121,6 @@ impl MarkovHead {
         })
     }
 
-    /// Bytes the head holds: the table, the projections, the fold and its bias.
     pub(super) fn bytes(&self) -> usize {
         let weights = [&self.recurrent, &self.hidden, &self.context, &self.fold];
         self.table.rows.len() * 2 + weights.iter().map(|weight| weight.bytes()).sum::<usize>() + self.fold_bias.dims()[0] * 4
@@ -166,11 +135,6 @@ impl MarkovHead {
         Ok(Tensor::from_data(TensorData::new(row, [1, self.rank]), device))
     }
 
-    /// Draft: one step per row of `hidden` (`[steps, hidden]`, the block's
-    /// final-normed mask rows) against `base` (`[steps, vocab]`), the previous
-    /// token starting as `anchor` and then each token `choose` picks from a
-    /// step's final logits. Returns the tokens, the final logits and the state
-    /// after each step.
     pub(super) fn run(
         &self,
         hidden: Tensor<2>,
@@ -184,7 +148,6 @@ impl MarkovHead {
         let [steps, _] = hidden.dims();
         let [_, vocab] = base.dims();
         let r = self.rank;
-        // The bias and the `[hidden, f_rnn]` columns, for every step at once.
         let fixed = hidden.matmul(self.hidden.get()) + f_rnn.matmul(self.context.get()) + self.bias.clone().unsqueeze::<2>();
         let mut state = Tensor::<2>::zeros([1, r], &device);
         let (mut previous, mut tokens, mut logits, mut states) = (anchor, Vec::new(), Vec::new(), Vec::new());
@@ -216,7 +179,6 @@ mod tests {
 
     #[test]
     fn a_fold_in_pieces_is_the_product() {
-        // Two rows of three, a rank of two.
         let rows = [1.0f32, 2.0, 3.0, -1.0, 0.5, 0.0];
         let weight = [1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
         let bias = [0.5, -1.0, 2.0];

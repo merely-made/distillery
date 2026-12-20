@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The v1 autodiff trainer against the unchanged adapter loader.
-//!
-//! Three claims, each on the shared trainer forcing fixture: training reduces
-//! the loss; what it produces is an ordinary PEFT adapter that survives
-//! `apply_peft_lora`'s checks under the v1 version strings and moves the
-//! model's logits; and the two constraints v1 lifts over v0 — per-case
-//! expected tokens and several target projections — really work rather than
-//! merely being accepted by validation.
-//!
-//! The loader is not modified for any of this. That is the point: the trainer
-//! version is a value in `adapter_config.json`, not a change to the bytes.
-
 #![cfg(feature = "decoder-autodiff")]
 
 use burn::tensor::Device;
@@ -70,9 +52,6 @@ fn train(
     .expect("train adapter")
 }
 
-/// The manifest the loader checks the adapter against. Built directly rather
-/// than through the eidetic corridor: the corridor is the forcing receipt's
-/// subject, and here the subject is the loader's admission checks.
 fn manifest(settings: &AutodiffLoraSettings, trained: &TrainedLoraAdapter) -> ModelAdapterManifest {
     let base_model_ref = ManifestId::of_blob(b"autodiff base");
     ModelAdapterManifest {
@@ -102,8 +81,6 @@ fn manifest(settings: &AutodiffLoraSettings, trained: &TrainedLoraAdapter) -> Mo
     }
 }
 
-/// Baseline and adapted next-token logits for one prompt, both through the
-/// unchanged [`PeftLoraAdapterLoader`].
 fn logits_before_and_after(
     settings: &AutodiffLoraSettings,
     trained: &TrainedLoraAdapter,
@@ -177,8 +154,6 @@ fn trained_adapter_loads_through_the_unchanged_loader_and_moves_the_logits() {
     let settings = settings(&["v_proj"], 8);
     let trained = train(&settings, &train_cases(), &Device::flex());
 
-    // The published config carries the v1 stamp the manifest is checked
-    // against; a v0 stamp here would be refused by `apply_peft_lora`.
     let config: serde_json::Value = serde_json::from_slice(&trained.adapter_config_json).unwrap();
     assert_eq!(config["peft_version"], "esp-trainer-v1");
     assert_eq!(config["bias"], "none");
@@ -203,7 +178,6 @@ fn two_module_adapter_covers_both_projections() {
     assert!(trained.trained_loss < trained.initial_loss);
 
     let tensors = safetensors::SafeTensors::deserialize(&trained.adapter_safetensors).unwrap();
-    // Two layers x two modules x {A, B}.
     assert_eq!(tensors.len(), 8);
     for layer in 0..2 {
         for module in ["q_proj", "v_proj"] {
@@ -232,7 +206,6 @@ fn two_module_adapter_covers_both_projections() {
 
 #[test]
 fn per_case_targets_train_without_a_shared_expected_token() {
-    // v0 refuses this batch by name; v1's objective gathers a target per row.
     let cases: Vec<TrainingCase> = TRAIN_PREFIXES
         .iter()
         .enumerate()
@@ -289,11 +262,6 @@ fn cases_with_different_lengths_are_refused_by_name() {
     );
 }
 
-/// The same loss-decrease claim on the best GPU (discrete, else integrated).
-///
-/// Strict improvement only: f32 summation order differs between the ndarray
-/// and wgpu lanes, so the numbers are not expected to reproduce the CPU
-/// run's — the v0 GPU receipt's posture, unchanged.
 #[test]
 #[cfg(feature = "decoder-wgpu")]
 fn training_strictly_reduces_the_loss_on_the_gpu() {
@@ -301,9 +269,6 @@ fn training_strictly_reduces_the_loss_on_the_gpu() {
     let settings = settings(&["v_proj"], 8);
     let cases = train_cases();
 
-    // Twice, because the first run pays for adapter acquisition and kernel
-    // compilation and the second does not. Reporting only the cold number
-    // would charge the trainer for wgpu's start-up.
     let cold_started = std::time::Instant::now();
     let trained = train(&settings, &cases, &device);
     let cold = cold_started.elapsed();

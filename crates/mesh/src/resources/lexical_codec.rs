@@ -1,44 +1,18 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Canonical wire codec for the lexical embedding resource.
-//!
-//! Hand-specified little-endian layout rather than a serde format, for two
-//! reasons: the bytes are content-addressed, so their identity must not move
-//! when a serialization library changes its mind; and the exactness receipt
-//! wants a layout that can be reproduced from the spec text alone.
-//!
-//! ```text
-//! batch   := b"mesh.lexical.batch/v1\0" dims:u32 count:u32 (len:u32 utf8)*
-//! vectors := b"mesh.lexical.vectors/v1\0" dims:u32 count:u32 metric:u8 f32*
-//! ```
-//!
-//! Everything here depends only on `esp` and `std`, so the wasm determinism
-//! probe compiles this exact source for another target.
-
 use esp::embed::{EmbeddingProvider, LexicalEmbeddingProvider, SimilarityMetric};
 
 pub const BATCH_MAGIC: &[u8; 22] = b"mesh.lexical.batch/v1\0";
 pub const VECTORS_MAGIC: &[u8; 24] = b"mesh.lexical.vectors/v1\0";
 
-/// Widest embedding this resource will produce.
 pub const MAX_DIMENSIONS: u32 = 4096;
-/// Most texts one batch may carry.
 pub const MAX_TEXTS: u32 = 1024;
-/// Longest single text, in bytes.
 pub const MAX_TEXT_BYTES: u32 = 64 * 1024;
 
-/// A canonical batch of texts to embed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LexicalBatch {
     pub dimensions: u32,
     pub texts: Vec<String>,
 }
 
-/// The canonical result: one vector per input, in input order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LexicalVectors {
     pub dimensions: u32,
@@ -46,7 +20,6 @@ pub struct LexicalVectors {
     pub vectors: Vec<Vec<f32>>,
 }
 
-/// Why canonical bytes were refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CodecError {
     #[error("not a {0} record")]
@@ -162,8 +135,6 @@ impl LexicalVectors {
     }
 }
 
-/// Embed a canonical batch. The whole compute half of `esp.embed.lexical/v1`,
-/// isolated from the mesh so another target can run exactly this.
 pub fn embed_batch(batch: &LexicalBatch) -> Result<LexicalVectors, CodecError> {
     let provider = LexicalEmbeddingProvider::new(batch.dimensions as usize)
         .map_err(|err| CodecError::Provider(err.to_string()))?;
@@ -178,8 +149,6 @@ pub fn embed_batch(batch: &LexicalBatch) -> Result<LexicalVectors, CodecError> {
     })
 }
 
-/// Canonical output bytes for a canonical input — the single function the
-/// determinism receipt compares across targets.
 pub fn run_canonical(input: &[u8]) -> Result<Vec<u8>, CodecError> {
     Ok(embed_batch(&LexicalBatch::decode(input)?)?.encode())
 }
@@ -201,8 +170,6 @@ fn metric_from_code(code: u8) -> Result<SimilarityMetric, CodecError> {
     }
 }
 
-/// A bounds-checked forward reader. Every read either advances or errors, so a
-/// truncated record can never be read as a short one.
 struct Cursor<'a> {
     bytes: &'a [u8],
     at: usize,

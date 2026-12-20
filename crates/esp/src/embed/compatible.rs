@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Provider-bound persistence. Legacy numerical indexes remain independent;
-//! this path refuses missing identities, foreign spaces and changed corpora.
 use super::{EmbeddingProvider, SemanticSearch, SimilarityMetric, SparseIndex, VectorIndex};
 use eidetic::models::embedding::{EmbeddingCorpusV1, EmbeddingEnvelopeV1, EmbeddingMetric};
 use eidetic::{ManifestId, SchemaRef, TypedPayload};
@@ -47,8 +42,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> CompatibleSearch<K, P> {
     ) -> Result<Self, String> {
         let envelope = envelope(&provider, corpus)?;
         let mut search = SemanticSearch::new(provider);
-        // Validate batch cardinality before inserting: a partial provider batch
-        // must not silently publish an incomplete derived projection.
         let prefixed: Vec<_> = items
             .iter()
             .map(|(_, t)| format!("{}{t}", envelope.space.document_prefix))
@@ -160,8 +153,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> CompatibleSearch<K, P> {
             None => self.search.index().iter().map(|(k, _)| k.clone()).collect(),
         }
     }
-    /// Numerical vector storage cost, excluding entry keys, provider weights
-    /// and allocator/map overhead. Used alongside the resident's byte ceiling.
     pub fn vector_bytes(&self) -> usize {
         match self.search.sparse_index() {
             Some(index) => index.iter().map(|(_, v)| v.heap_bytes()).sum(),

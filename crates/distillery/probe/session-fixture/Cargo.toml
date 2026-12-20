@@ -19,7 +19,6 @@ pollster = "1"
 safetensors = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Mere's ruled 0.11 row; a standalone workspace states it inline.
 sha2 = "0.11"
 
 [workspace.package]

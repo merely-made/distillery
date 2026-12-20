@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use safetensors::tensor::{Dtype, TensorView};
 
 pub const CONFIG_JSON: &str = r#"{
@@ -33,7 +27,6 @@ fn det_vec(n: usize, salt: usize) -> Vec<f32> {
 }
 
 pub fn weights_bytes() -> Vec<u8> {
-    // Dims must match CONFIG_JSON: h=8, kv=2*2=4, inter=16, vocab=32.
     let (h, kv, inter, vocab) = (8usize, 4usize, 16usize, 32usize);
     let mut table: Vec<(String, Vec<usize>, Vec<f32>)> = Vec::new();
     let mut push = |name: String, shape: Vec<usize>, salt: usize| {

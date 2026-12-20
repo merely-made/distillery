@@ -1,13 +1,3 @@
-// Copyright 2026 The Watershed contributors; changes copyright 2026 Mark Alan Boykin
-// Ported from Watershed (https://github.com/edarbieto/watershed, 1046832), MIT OR
-// Apache-2.0, taken under MIT; NOTICE.md in this directory carries its notices.
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The building blocks, as in `bs_roformer.py`.
-
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use burn::prelude::*;
@@ -20,7 +10,6 @@ use crate::audio::weights::{Source, WeightsError};
 
 type Result<T> = std::result::Result<T, WeightsError>;
 
-/// `nn.Linear`. PyTorch stores the weight as (out, in); burn wants (in, out).
 pub struct Linear {
     weight: Tensor<2>,
     bias: Option<Tensor<1>>,
@@ -41,8 +30,6 @@ impl Linear {
         })
     }
 
-    /// Applied to all leading dimensions as one matrix: burn runs a 3D input as a
-    /// batched matmul, which with many short batches took 1.7× as long on Vulkan.
     pub fn forward<const D: usize>(&self, x: Tensor<D>) -> Tensor<D> {
         let mut dims = x.dims();
         let features = dims[D - 1];
@@ -59,9 +46,7 @@ impl Linear {
     }
 }
 
-/// Unit length over the last dimension, then a learned gain per feature.
 pub struct RmsNorm {
-    /// The gain, times the root of the dimension as PyTorch's norm is scaled by.
     gamma: Tensor<1>,
     epsilon: f32,
 }
@@ -70,7 +55,6 @@ impl RmsNorm {
     pub fn load(source: &Source, name: &str) -> Result<Self> {
         let gamma: Tensor<1> = source.tensor(&format!("{name}.gamma"))?;
         let scale = (gamma.dims()[0] as f32).sqrt();
-        // PyTorch's 1e-12 is zero in f16.
         let epsilon = if source.dtype == DType::F16 {
             1e-6
         } else {
@@ -93,14 +77,9 @@ impl RmsNorm {
     }
 }
 
-/// The rotary position embedding for one sequence length: every pair of features
-/// turns by an angle that grows with the position.
 pub struct Rotary {
-    /// (1, 1, sequence, pairs, 2): `[cos, cos]` and `[-sin, sin]`, so that a pair
-    /// `(a, b)` turns into `(a, b) * cos + (b, a) * sin`.
     cos: Tensor<5>,
     sin: Tensor<5>,
-    /// The same angles for our own kernel, when the device runs it.
     tables: Option<RotaryTables>,
 }
 
@@ -128,7 +107,6 @@ impl Rotary {
         }
     }
 
-    /// `x` is (batch, heads, sequence, dim).
     fn rotate(&self, x: Tensor<4>) -> Tensor<4> {
         let [batch, heads, sequence, dim] = x.dims();
         let x: Tensor<5> = x.reshape([batch, heads, sequence, dim / 2, 2]);
@@ -137,7 +115,6 @@ impl Rotary {
     }
 }
 
-/// Multi-head self-attention with one learned gate per head.
 struct Attention {
     norm: RmsNorm,
     to_qkv: Linear,
@@ -159,7 +136,6 @@ impl Attention {
         })
     }
 
-    /// `x` is (batch, sequence, dim).
     fn forward(&self, x: Tensor<3>, rotary: &Rotary) -> Tensor<3> {
         let x = self.norm.forward(x);
         let qkv = self.to_qkv.forward(x.clone());
@@ -172,7 +148,6 @@ impl Attention {
         self.to_out.forward(out)
     }
 
-    /// The same as [`kernels::attention`], with burn's ops.
     fn attention(&self, qkv: Tensor<3>, gates: Tensor<3>, rotary: &Rotary) -> Tensor<3> {
         let [batch, sequence, _] = qkv.dims();
         let qkv: Tensor<5> = qkv.reshape([batch, sequence, 3, self.heads, self.dim_head]);
@@ -188,8 +163,6 @@ impl Attention {
         let out = (0..batch)
             .step_by(step)
             .map(|start| {
-                // Not burn's `attention`: without autotune it ends in burn's matmul, which
-                // can panic on GPUs without matrix instructions.
                 let slice = |t: &Tensor<4>| t.clone().narrow(0, start, step.min(batch - start));
                 let scale = (self.dim_head as f32).sqrt().recip();
                 let scores = matmul(slice(&q) * scale, slice(&k).swap_dims(2, 3), kernel);
@@ -205,7 +178,6 @@ impl Attention {
     }
 }
 
-/// A norm, then two linear layers with a GELU between them.
 struct FeedForward {
     norm: RmsNorm,
     expand: Linear,
@@ -213,8 +185,6 @@ struct FeedForward {
 }
 
 impl FeedForward {
-    /// GELU(y) = y (1 + erf(y / sqrt 2)) / 2 costs five GPU kernels. With z = y / sqrt 2
-    /// it is z (1 + erf z) / sqrt 2, and both divisions fit in the weights around it.
     fn load(source: &Source, name: &str) -> Result<Self> {
         let mut expand = Linear::load(source, &format!("{name}.net.1"))?;
         expand.weight = expand.weight * FRAC_1_SQRT_2;
@@ -234,7 +204,6 @@ impl FeedForward {
     }
 }
 
-/// Attention and feed-forward layers, each added to its input.
 pub struct Transformer {
     layers: Vec<(Attention, FeedForward)>,
 }
@@ -261,7 +230,6 @@ impl Transformer {
     }
 }
 
-/// Turns each frequency band into one feature vector.
 pub struct BandSplit {
     bands: Vec<(usize, RmsNorm, Linear)>,
 }
@@ -284,7 +252,6 @@ impl BandSplit {
         Ok(Self { bands })
     }
 
-    /// (batch, time, features) to (batch, time, bands, dim).
     pub fn forward(&self, x: Tensor<3>) -> Tensor<4> {
         let mut start = 0;
         let bands = self
@@ -300,9 +267,7 @@ impl BandSplit {
     }
 }
 
-/// Turns each band's features into its part of one stem's complex mask.
 pub struct MaskEstimator {
-    /// Per band, the layers of its network, with a tanh between them.
     bands: Vec<Vec<Linear>>,
 }
 
@@ -312,7 +277,6 @@ impl MaskEstimator {
             .map(|band| {
                 (0..config.mask_estimator_depth)
                     .map(|layer| {
-                        // Sequential(Linear, Tanh, Linear, ...)
                         let name =
                             format!("mask_estimators.{stem}.to_freqs.{band}.0.{}", layer * 2);
                         Linear::load(source, &name)
@@ -323,7 +287,6 @@ impl MaskEstimator {
         Ok(Self { bands })
     }
 
-    /// (batch, time, bands, dim) to (batch, time, mask values).
     pub fn forward(&self, x: &Tensor<4>) -> Tensor<3> {
         let bands = self
             .bands

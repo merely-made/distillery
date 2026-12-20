@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Qwen2 routed and shared experts. A streamed forward reads only experts
-//! selected by this query block and drains each before releasing its weights.
 use super::attention::linear_no_bias_from_loaded;
 use super::{
     WeightFormat,
@@ -151,8 +143,6 @@ impl DecoderMlp {
         let dtype = x.dtype();
         let device = x.device();
         let x = x.reshape([count, hidden]);
-        // Routing is fp32 even when activations are half precision. The CPU
-        // selection is transient private material; nothing is logged or stored.
         let probabilities = softmax(router.forward(x.clone()).cast(burn::tensor::DType::F32), 1)
             .into_data()
             .try_to_vec::<f32>()
@@ -234,8 +224,6 @@ impl DecoderMlp {
                     )?;
                     let expert = Expert::new(weights, &device);
                     let delta = evaluate(&expert);
-                    // Execute while this expert is held. The next selected
-                    // expert cannot retain this one's weights through laziness.
                     device
                         .sync()
                         .map_err(|e| InferError::Backend(format!("drain streamed expert: {e}")))?;

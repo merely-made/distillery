@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Compare public evidence briefs through the workshop host driver.
-//! See the Athanor README for the corpus format and receipt fields.
-
 use athanor::{
     alembic::workshop::{Owner, Passage, Review, Source},
     decision::{Decision, DecisionDriver, DecisionError, Turn},
@@ -55,9 +49,6 @@ struct Input {
     text: String,
 }
 
-// Preserve every raw decision and wall latency, even if owner validation or
-// the run deadline subsequently refuses it. Only the host journal determines
-// actual retries, and only a proposal awaiting review is eligible for scoring.
 struct Trial {
     model: Arc<ModelDecider>,
     ask: String,
@@ -170,7 +161,6 @@ async fn run_case(case: &Case, model: Option<&Arc<ModelDecider>>) -> Result<Valu
     }
     let elapsed_ms = clock();
     drop(driver);
-    // Reopen the same store through a fresh workshop without sending work.
     let view = athanor::workshop::Workshop::new(store, owner, INSTALLATION)
         .view(Some(1))
         .await?;

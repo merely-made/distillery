@@ -1,27 +1,13 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Every tensor the checkpoint must hold, by its name in the file, with its
-//! type and shape, derived from the config. The checkpoint is compared with
-//! this table whole, so a tensor outside it is refused by name.
-
 use std::collections::BTreeMap;
 
 use safetensors::tensor::Dtype;
 
 use super::InklingConfig;
 
-/// How a layer's expert weights are stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExpertFormat {
-    /// 4-bit codes, an e4m3 scale per 16 and a factor per expert.
     Nvfp4,
-    /// e4m3 values and a power-of-two scale per 32.
     Mxfp8,
-    /// Plain floats, as the reference writes a model it built itself.
     Float(FloatType),
 }
 
@@ -32,7 +18,6 @@ pub enum FloatType {
 }
 
 impl ExpertFormat {
-    /// From the type of the layer's `w13_weight`.
     pub(super) fn of(dtype: Dtype) -> Option<Self> {
         match dtype {
             Dtype::U8 => Some(Self::Nvfp4),
@@ -49,7 +34,6 @@ pub(super) type Table = BTreeMap<String, (Dtype, Vec<usize>)>;
 pub(super) const TEXT: &str = "model.llm.";
 pub(super) const VISION: &str = "model.visual.";
 
-/// The table, given each layer's expert format.
 pub(super) fn expected(config: &InklingConfig, formats: &[ExpertFormat]) -> Table {
     let mut table = Table::new();
     let t = &config.text_config;
@@ -143,8 +127,6 @@ pub(super) fn expected(config: &InklingConfig, formats: &[ExpertFormat]) -> Tabl
     let mut f32 = |name: String, shape: &[usize]| {
         table.insert(name, (Dtype::F32, shape.to_vec()));
     };
-    // Query i builds the attention input of layer i + 1; a full-attention
-    // layer takes three (query, key, value).
     for query in 0..t.num_hidden_layers - 1 {
         let shape: &[usize] = if t.is_sliding(query + 1) { &[h] } else { &[3, h] };
         f32(format!("{TEXT}attn_res.attn_queries.{query}"), shape);
@@ -161,7 +143,6 @@ pub(super) fn expected(config: &InklingConfig, formats: &[ExpertFormat]) -> Tabl
     let (n, i) = (t.n_routed_experts, t.intermediate_size);
     for (layer, format) in formats.iter().enumerate() {
         let p = format!("{TEXT}layers.{layer}.mlp.experts.");
-        // (name, rows, columns): gate and up stacked, then down.
         for (name, rows, columns) in [("w13_weight", 2 * i, h), ("w2_weight", h, i)] {
             let mut put = |suffix: &str, dtype, shape: &[usize]| {
                 table.insert(format!("{p}{name}{suffix}"), (dtype, shape.to_vec()));

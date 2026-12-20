@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//
-// Loads the probe's wasm32-unknown-unknown module in Node's WebAssembly engine
-// and prints the canonical-output length and blake3 digest.
-
 import { readFile } from "node:fs/promises";
 
 const wasmPath = process.argv[2];

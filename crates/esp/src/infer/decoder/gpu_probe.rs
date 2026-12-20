@@ -1,75 +1,15 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Which adapter the wgpu runtime *would* bind, asked without binding it.
-//!
-//! [`DecoderDevice::wgpu`](super::DecoderDevice::wgpu) is infallible by
-//! construction: it names a [`DecoderGpuKind`] and the adapter is not resolved
-//! until the first kernel launches, inside cubecl, where the failure mode is a
-//! panic. And the panic is not the dangerous part. cubecl's
-//! `select_from_adapter_list` partitions the enumerated adapters into "matches
-//! the requested device type" and "reports `DeviceType::Other`", and when the
-//! requested list is too short it **falls through to the `Other` list** at the
-//! same index, panicking only when that is short too. A host that asked for a
-//! discrete GPU can therefore be handed something else and never be told.
-//!
-//! So a host that means to advertise a GPU has to know *which* adapter it got,
-//! before it advertises anything. This module answers that question by
-//! mirroring cubecl's selection — the same graphics backend, the same
-//! `enumerate_adapters`, the same device-type filter, the same index, the same
-//! `CUBECL_WGPU_DEFAULT_DEVICE` rule — and reporting the adapter's own
-//! `wgpu::AdapterInfo` as plain data. It creates an instance and enumerates; it
-//! never requests a device or a queue, so nothing here binds the GPU.
-//!
-//! It is a *mirror*, which means it can drift. The mirrored code is
-//! `cubecl-wgpu`'s `runtime.rs` (`request_adapter`, `select_from_adapter_list`,
-//! `get_device_override`) and `graphics.rs` (`AutoGraphicsApi`), read at
-//! cubecl-wgpu 0.11.0-pre.2. A caller that composes on the strength of this
-//! answer is asserting the mirror is current; a receipt that runs real work on
-//! the reported adapter is what keeps that assertion honest.
-//!
-//! ## The `CUBECL_WGPU_DEFAULT_DEVICE` rule, copied rather than invented
-//!
-//! cubecl consults that variable **only** when the requested device is
-//! `DefaultDevice`/`BestAvailable`. An explicit `DiscreteGpu(0)` ignores it
-//! outright. This module does the same, so the answer stays an answer about
-//! what cubecl would do. A value the variable carries that cubecl cannot parse
-//! is refused by name instead of being silently dropped: cubecl logs and
-//! ignores it, and an owner who set it deserves better than a log line nobody
-//! reads.
-
 use burn::tensor::DeviceKind;
 
 use crate::infer::provider::InferError;
 
-/// The device vocabulary the wgpu backend selects from, re-exported so a
-/// composition layer never names `burn` itself — the same courtesy
-/// [`DecoderDevice`](super::DecoderDevice) already pays.
 pub use burn::tensor::DeviceKind as DecoderGpuKind;
 
-/// What kind of adapter the runtime found, in this crate's own vocabulary.
-///
-/// A restatement of `wgpu::DeviceType` rather than a re-export, for the reason
-/// the whole module exists: a host asks this question in order to *decide*, and
-/// a decision that had to name `wgpu` would put the host back inside the
-/// backend it is trying to hold at arm's length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GpuDeviceType {
-    /// A discrete GPU on its own board and its own memory.
     Discrete,
-    /// A GPU sharing the CPU package and system memory.
     Integrated,
-    /// A virtualised GPU, as presented by a hypervisor.
     Virtual,
-    /// A software rasteriser running on the CPU.
     Cpu,
-    /// An adapter the driver declines to classify. **This is the trap**:
-    /// cubecl hands these out in place of a requested class rather than
-    /// failing, so a host must check for it rather than assume it got what it
-    /// asked for.
     Other,
 }
 
@@ -99,26 +39,11 @@ impl From<wgpu::DeviceType> for GpuDeviceType {
     }
 }
 
-/// The adapter the wgpu runtime would bind for one [`DecoderGpuKind`], as
-/// plain data.
-///
-/// Deliberately small and owned: it is meant to be logged, asserted on, and
-/// carried into a host's own facts, none of which should keep a live wgpu
-/// handle alive.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GpuAdapterFacts {
-    /// The adapter's own name, as the driver reports it.
     pub name: String,
-    /// The graphics API this selection ran through — the one
-    /// `AutoGraphicsApi` picks on this platform, because that is the one the
-    /// runtime will use.
     pub backend: String,
-    /// What the driver says the adapter *is*, which is not always what was
-    /// asked for.
     pub device_type: GpuDeviceType,
-    /// Whether this adapter came out of the requested class's list, or out of
-    /// the unclassified `Other` list cubecl falls through to. `false` is the
-    /// silent substitution this module exists to make visible.
     pub matched_requested_class: bool,
 }
 
@@ -132,13 +57,6 @@ impl std::fmt::Display for GpuAdapterFacts {
     }
 }
 
-/// The graphics API `AutoGraphicsApi` resolves to on this platform.
-///
-/// Copied from cubecl-wgpu's `graphics.rs` rather than called, because the
-/// trait is not in esp's dependency graph: cubecl arrives through burn, whose
-/// re-exports do not carry it. cubecl's `AUTO_GRAPHICS_BACKEND` override is
-/// deliberately not mirrored — it is `#[cfg(test)]` inside cubecl's own crate
-/// and is never active in a build that consumes it.
 #[cfg(not(target_family = "wasm"))]
 fn auto_backend() -> wgpu::Backend {
     if cfg!(target_os = "macos") {
@@ -148,11 +66,6 @@ fn auto_backend() -> wgpu::Backend {
     }
 }
 
-/// cubecl's `get_device_override`, with its unparseable case made loud.
-///
-/// Returns `Ok(None)` when the variable is unset, `Ok(Some(kind))` when it
-/// carries a value cubecl would honour, and an error when it carries one
-/// cubecl would warn about and drop.
 #[cfg(not(target_family = "wasm"))]
 fn device_override() -> Result<Option<DeviceKind>, InferError> {
     const VAR: &str = "CUBECL_WGPU_DEFAULT_DEVICE";
@@ -190,19 +103,6 @@ fn device_override() -> Result<Option<DeviceKind>, InferError> {
     })
 }
 
-/// Report the adapter the wgpu runtime would bind for `kind`, without binding
-/// it and without panicking when there is none.
-///
-/// The failure cases are exactly cubecl's, turned from panics into refusals:
-/// no adapter of the requested class *and* none in the unclassified fallback
-/// list at that index. The *quiet* case — a fallback adapter standing in for
-/// the requested class — is reported rather than refused, through
-/// [`GpuAdapterFacts::matched_requested_class`], because whether an
-/// unclassified adapter is acceptable is the caller's policy and not this
-/// module's.
-///
-/// `DeviceKind::Existing` is refused: an externally created setup is not a
-/// selection this module can predict, and answering for it would be a guess.
 #[cfg(not(target_family = "wasm"))]
 pub fn probe_gpu_adapter(kind: DecoderGpuKind) -> Result<GpuAdapterFacts, InferError> {
     let backend = auto_backend();
@@ -211,8 +111,6 @@ pub fn probe_gpu_adapter(kind: DecoderGpuKind) -> Result<GpuAdapterFacts, InferE
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
 
-    // cubecl consults the override only for the "best available" request; an
-    // explicit class ignores it. Mirrored exactly, including the asymmetry.
     let requested = match kind {
         DeviceKind::DefaultDevice => device_override()?.unwrap_or(DeviceKind::DefaultDevice),
         other => other,
@@ -258,8 +156,6 @@ pub fn probe_gpu_adapter(kind: DecoderGpuKind) -> Result<GpuAdapterFacts, InferE
     )))
 }
 
-/// The `DefaultDevice` arm: cubecl asks wgpu for a high-power adapter rather
-/// than enumerating, so the mirror does the same.
 #[cfg(not(target_family = "wasm"))]
 fn best_available(
     instance: &wgpu::Instance,
@@ -290,15 +186,6 @@ fn facts(info: wgpu::AdapterInfo, matched_requested_class: bool) -> GpuAdapterFa
     }
 }
 
-/// On the browser there is one device and no enumeration, so there is nothing
-/// to mirror and nothing this probe could add over simply asking for it.
-/// The best GPU this machine has: the first discrete adapter, otherwise the
-/// first integrated one (Apple silicon, most laptops without a separate card).
-/// Each is taken only when the probe confirms its class, never through the
-/// unclassified fallback list. The refusal names both classes it tried.
-///
-/// # Errors
-/// [`InferError::Backend`] when neither class is present and confirmed.
 #[cfg(not(target_family = "wasm"))]
 pub fn best_gpu() -> Result<(DecoderGpuKind, GpuAdapterFacts), InferError> {
     let confirmed = |kind: DecoderGpuKind, class: GpuDeviceType| {
@@ -335,11 +222,6 @@ pub fn probe_gpu_adapter(_kind: DecoderGpuKind) -> Result<GpuAdapterFacts, Infer
 mod tests {
     use super::*;
 
-    /// The forcing question, on real hardware: the adapter of `class` this
-    /// machine has is the one the runtime would bind, and it is reported as
-    /// that class rather than substituted from the unclassified list. A
-    /// machine without one says so and passes: the other class's test, and
-    /// `best_gpu`'s, still run.
     fn probe_names_a_real(kind: DecoderGpuKind, class: GpuDeviceType) {
         let facts = match probe_gpu_adapter(kind.clone()) {
             Ok(facts) => facts,
@@ -372,8 +254,6 @@ mod tests {
         probe_names_a_real(DecoderGpuKind::IntegratedGpu(0), GpuDeviceType::Integrated);
     }
 
-    /// The GPU tests bind `best_gpu`: discrete first, integrated otherwise,
-    /// each confirmed as its class.
     #[test]
     fn the_best_gpu_is_a_confirmed_discrete_or_integrated_adapter() {
         let (kind, facts) = best_gpu().expect("this machine has a discrete or integrated GPU");
@@ -392,9 +272,6 @@ mod tests {
         }
     }
 
-    /// The absent case is a refusal carrying the index it could not satisfy —
-    /// not the panic cubecl would raise, and not a quietly substituted
-    /// adapter.
     #[test]
     fn an_absent_index_is_refused_rather_than_panicking_or_substituting() {
         let refusal = probe_gpu_adapter(DecoderGpuKind::DiscreteGpu(99))

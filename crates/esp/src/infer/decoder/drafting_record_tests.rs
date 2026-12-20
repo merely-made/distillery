@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The acceptance rule in requests and records (inkling-body D44 to D46).
-
 use std::ops::ControlFlow;
 
 use super::drafting_tests::{Drafting, Hashed, Mode, drafting, reads, words};
@@ -17,7 +9,6 @@ fn request(temperature: f32) -> GenerationRequest {
     GenerationRequest { prompt: "t1 t5".into(), max_tokens: 9, temperature, seed: Some(42), ..Default::default() }
 }
 
-/// A drafting provider whose drafts are always right, and the undrafted run.
 fn right(r: &GenerationRequest) -> (DecoderProvider<Drafting<Hashed>>, GenerationCheckpoint) {
     right_over(r, 32, words)
 }
@@ -82,7 +73,6 @@ fn off_and_exact_replay_each_other_and_rejection_only_itself() {
         .unwrap();
     assert_eq!(paused.acceptance, Acceptance::Exact);
 
-    // The request's own rule may move between off and exact on resume.
     let off = GenerationRequest { acceptance: Some(Acceptance::Off), ..r.clone() };
     let resumed = drafted.generate_checkpointed(&off, Some(&paused), &mut |_| Ok(()), &mut || false).unwrap();
     assert_eq!((resumed.token_ids.clone(), resumed.acceptance), (whole.token_ids.clone(), Acceptance::Off));
@@ -100,8 +90,6 @@ fn off_and_exact_replay_each_other_and_rejection_only_itself() {
     let result = plain_provider().generate_checkpointed(&request(0.85), Some(&rejected), &mut |_| Ok(()), &mut || false);
     assert!(matches!(result, Err(InferError::InvalidRequest(_))), "{result:?}");
 
-    // A sampled, unconstrained run under rejection runs and names the rule;
-    // a rejection record resumes under it.
     let asked = GenerationRequest { acceptance: Some(Acceptance::Rejection), ..r };
     let ran = drafted.generate_checkpointed(&asked, None, &mut |_| Ok(()), &mut || false).unwrap();
     assert_eq!((ran.acceptance, ran.token_ids.len(), ran.draws), (Acceptance::Rejection, 9, 9));
@@ -141,7 +129,6 @@ fn asking_to_draft_on_a_body_that_cannot_is_refused() {
         let (mut fragment, mut token) = (|_: &str| ControlFlow::Continue(()), |_: u32| {});
         refused_as(pollster::block_on(provider.generate_streaming_observed_async(&asked, &mut fragment, &mut token)), "drafting");
 
-        // A provider default the body cannot meet runs as off, and says so.
         let provider = plain_provider().with_acceptance(rule);
         let cp = provider.generate_checkpointed(&request(0.85), None, &mut |_| Ok(()), &mut || false).unwrap();
         assert_eq!(cp.acceptance, Acceptance::Off);

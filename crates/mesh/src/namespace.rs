@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The restricted job namespace — the only door a resource has to data.
-//!
-//! A [`JobSpec`] names blobs; it does not grant them. The host builds a
-//! [`JobNamespaceView`] *after* checking the job and its own authority, and the
-//! view exposes exactly two capabilities: read an input the job named, and
-//! write the single output slot the job was granted. It hands out no
-//! `muniment::Backend`, no filesystem handle, no network client, and no ambient
-//! blob resolver, so an adapter cannot widen its own reach.
-//!
-//! Reads verify the content address inside the view, so unverified bytes never
-//! reach an adapter at all.
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -25,12 +7,8 @@ use proofs::BlobRef;
 
 use crate::spec::JobSpec;
 
-/// A boxed future, spelled out so the blob seams stay object-safe without
-/// pulling in an async-trait macro.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Where granted input bytes come from. Host-owned: the mesh never resolves a
-/// blob on an adapter's behalf.
 pub trait BlobSource: Send + Sync {
     fn fetch<'a>(
         &'a self,
@@ -38,19 +16,16 @@ pub trait BlobSource: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<Vec<u8>>, NamespaceError>>;
 }
 
-/// Where a granted output is committed.
 pub trait BlobSink: Send + Sync {
     fn commit<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, Result<BlobRef, NamespaceError>>;
 }
 
-/// What was committed for the granted slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputCommit {
     pub name: String,
     pub blob: BlobRef,
 }
 
-/// Why a namespace access was refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NamespaceError {
     #[error("job does not grant input {0:?}")]
@@ -67,13 +42,10 @@ pub enum NamespaceError {
     Backend(String),
 }
 
-/// A content-addressed blob space over any muniment backend: the ordinary way
-/// a host realizes [`BlobSource`] + [`BlobSink`].
 pub struct MunimentBlobSpace<B> {
     store: BlobStore<B>,
 }
 
-/// The in-process space tests and rehearsals use.
 pub type MemoryBlobSpace = MunimentBlobSpace<MemoryBackend>;
 
 impl MemoryBlobSpace {
@@ -89,8 +61,6 @@ impl<B: Backend> MunimentBlobSpace<B> {
         }
     }
 
-    /// Store bytes and return their content address — the host's own put path,
-    /// used to stage a job's inputs before posting it.
     pub async fn put(&self, bytes: &[u8]) -> Result<BlobRef, NamespaceError> {
         self.store
             .put(bytes)
@@ -99,7 +69,6 @@ impl<B: Backend> MunimentBlobSpace<B> {
         Ok(BlobRef::blake3(bytes))
     }
 
-    /// Whether this device holds the referenced bytes.
     pub async fn has(&self, blob: &BlobRef) -> Result<bool, NamespaceError> {
         let Ok(bytes) = blob.digest.as_32() else {
             return Ok(false);
@@ -110,8 +79,6 @@ impl<B: Backend> MunimentBlobSpace<B> {
             .map_err(|err| NamespaceError::Backend(err.to_string()))
     }
 
-    /// Ambient read of the device's own space. The *host* has this; a resource
-    /// never does — it sees only [`JobNamespaceView`].
     pub async fn get(&self, blob: &BlobRef) -> Result<Option<Vec<u8>>, NamespaceError> {
         let Ok(bytes) = blob.digest.as_32() else {
             return Ok(None);
@@ -144,7 +111,6 @@ impl<B: Backend + Send + Sync> BlobSink for MunimentBlobSpace<B> {
     }
 }
 
-/// One job's whole world.
 pub struct JobNamespaceView<'a> {
     inputs: BTreeMap<&'a str, &'a BlobRef>,
     output_name: &'a str,
@@ -154,10 +120,6 @@ pub struct JobNamespaceView<'a> {
 }
 
 impl<'a> JobNamespaceView<'a> {
-    /// Construct the view for `spec`. **Host-only**: calling this is the act of
-    /// granting access, so a caller must already have resolved authorization.
-    /// The spec is assumed validated (the store refuses malformed specs before
-    /// they are stored).
     pub fn grant(spec: &'a JobSpec, source: &'a dyn BlobSource, sink: &'a dyn BlobSink) -> Self {
         Self {
             inputs: spec
@@ -172,12 +134,10 @@ impl<'a> JobNamespaceView<'a> {
         }
     }
 
-    /// The input slots this job granted, in name order.
     pub fn input_names(&self) -> impl Iterator<Item = &str> {
         self.inputs.keys().copied()
     }
 
-    /// The single output slot this job granted.
     pub fn output_name(&self) -> &str {
         self.output_name
     }
@@ -186,8 +146,6 @@ impl<'a> JobNamespaceView<'a> {
         self.max_output_bytes
     }
 
-    /// Read a granted input. Fails for any name the job did not grant, and
-    /// fails on a content-address mismatch *before* returning bytes.
     pub async fn read(&self, name: &str) -> Result<Vec<u8>, NamespaceError> {
         let blob = *self
             .inputs
@@ -204,9 +162,6 @@ impl<'a> JobNamespaceView<'a> {
         Ok(bytes)
     }
 
-    /// Commit the granted output. Refuses another slot name, and refuses an
-    /// oversized write before anything reaches the sink — so a rejected write
-    /// leaves no partial output behind.
     pub async fn commit(&self, name: &str, bytes: &[u8]) -> Result<OutputCommit, NamespaceError> {
         if name != self.output_name {
             return Err(NamespaceError::UngrantedOutput(name.to_string()));
@@ -232,7 +187,6 @@ mod tests {
     use crate::spec::{DeterminismClass, JobInput, JobSpec};
     use std::sync::Mutex;
 
-    /// A sink that records every write, so "nothing was committed" is testable.
     #[derive(Default)]
     struct RecordingSink {
         writes: Mutex<Vec<Vec<u8>>>,
@@ -247,7 +201,6 @@ mod tests {
         }
     }
 
-    /// A source that lies: it returns bytes that do not match the address.
     struct LyingSource;
 
     impl BlobSource for LyingSource {
@@ -339,7 +292,7 @@ mod tests {
         let space = MemoryBlobSpace::in_memory();
         let sink = RecordingSink::default();
         let granted = space.put(b"in").await.unwrap();
-        let spec = spec_for(&granted); // grants 16 bytes
+        let spec = spec_for(&granted);
         let view = JobNamespaceView::grant(&spec, &space, &sink);
 
         let too_big = vec![b'x'; 17];

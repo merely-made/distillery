@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! P6, D57 and D62: a blob larger than 64 MiB, written to disk on one host,
-//! reaches another through the courier. The second host finds the first by a
-//! listed address, both start through `app::start` (the path the
-//! `distillery-host` binary takes), neither holds the blob whole in memory,
-//! and a fetch cut short resumes.
-
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::Duration;
@@ -61,7 +49,6 @@ blob_gc_secs = 3600
     HostSettings::load(&file).unwrap()
 }
 
-/// Both hosts' personas, so each admits the other to the named mesh (D57).
 fn accepted() -> String {
     [0xa1, 0xb2]
         .map(|seed| {
@@ -71,7 +58,6 @@ fn accepted() -> String {
         .join(", ")
 }
 
-/// A file of `len` bytes that does not repeat, written a block at a time.
 fn write_blob(path: &Path, len: u64) {
     let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
     let (mut state, mut block, mut left) = (0x9e37_79b9_7f4a_7c15u64, vec![0u8; 1 << 20], len);
@@ -117,7 +103,6 @@ fn peak_working_set() -> u64 {
         peak: 0,
         rest: [0; 7],
     };
-    // SAFETY: `c` is a correctly sized, writable PROCESS_MEMORY_COUNTERS.
     unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
     c.peak as u64
 }
@@ -139,7 +124,6 @@ async fn a_big_blob_on_disk_reaches_a_listed_peer_and_a_cut_fetch_resumes() {
 }
 
 async fn run(dir_a: &Path, dir_b: &Path) {
-    // Host A holds the blob. It lists nobody.
     let a = app::start(&settings(dir_a, 0xa1, "", "")).await.expect("host a");
     let key_a = a.authority().host().me();
     let port = a
@@ -154,7 +138,6 @@ async fn run(dir_a: &Path, dir_b: &Path) {
         r#"{{ key = "{}", addr = "127.0.0.1:{port}" }}"#,
         to_hex(&key_a)
     );
-    // Host B finds A only by that listing.
     let b = app::start(&settings(dir_b, 0xb2, &listed, "")).await.expect("host b");
 
     let source = dir_a.join("model.bin");
@@ -170,8 +153,6 @@ async fn run(dir_a: &Path, dir_b: &Path) {
     assert!(a.storage().space().has(&blob).await);
     assert!(!b.storage().space().has(&blob).await, "b starts without it");
 
-    // Windows of 100 ms, many retries: a fetch that restarted from nothing
-    // each time could never finish a blob that takes longer than one window.
     let courier = TransportCourier::for_mesh(b.transport().carrier().clone(), b.storage().blobs(), MESH)
         .with_settings(DeliverySettings {
             timeout: Duration::from_millis(100),
@@ -195,7 +176,6 @@ async fn run(dir_a: &Path, dir_b: &Path) {
     );
     assert!(courier.holds(&blob).await);
 
-    // The bytes are the same ones, checked from disk windows.
     let copy = dir_b.join("copy.bin");
     b.storage().space().export_path(&blob, &copy).await.expect("export");
     assert_eq!(std::fs::metadata(&copy).unwrap().len(), BLOB_BYTES);
@@ -252,7 +232,6 @@ async fn post(
     JobId(*op.hash.as_bytes())
 }
 
-/// Tick both hosts until `done` holds over B's steps, within a bound.
 async fn drive(
     a: &mut distillery::ResidentAuthority<muniment::RedbBackend>,
     b: &mut distillery::ResidentAuthority<muniment::RedbBackend>,
@@ -273,7 +252,6 @@ async fn drive(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn deliveries_land_in_the_step_stream_pieces_by_manifest_and_a_miss_is_recorded() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    // A lends nothing the job asks for, so B is the worker.
     let mut a = app::start(&settings(
         dir_a.path(),
         0xa1,
@@ -301,7 +279,6 @@ async fn deliveries_land_in_the_step_stream_pieces_by_manifest_and_a_miss_is_rec
         .unwrap();
     let space = a.storage().space();
 
-    // Forty pieces on A's disk, named by one manifest.
     let mut pieces = Vec::new();
     for i in 0..40u8 {
         let path = dir_a.path().join(format!("piece-{i}.bin"));
@@ -334,7 +311,6 @@ async fn deliveries_land_in_the_step_stream_pieces_by_manifest_and_a_miss_is_rec
         assert!(b.storage().space().has(piece).await);
     }
 
-    // A blob nobody holds: the miss is a record, then the lease is handed back.
     let ghost = BlobRef::blake3(b"nobody holds these bytes");
     let ghost_job = post(
         &a,
@@ -360,15 +336,11 @@ async fn deliveries_land_in_the_step_stream_pieces_by_manifest_and_a_miss_is_rec
     assert_eq!(miss.0, 2, "one try and one retry against the one peer");
     assert!(seen.iter().any(|s| matches!(s, Step::InputHeld { job: j, .. } if *j == ghost_job)),
         "the payload B already held is recorded as held");
-    // The blake3 resource never reads the ghost, so the job still completes: a
-    // miss is a record, and only a run that needs the bytes fails on them.
 
     b.shutdown().await.expect("b closes");
     a.shutdown().await.expect("a closes");
 }
 
-/// mDNS needs a real network interface, so this runs on request:
-/// `cargo test --test host_blob_delivery_large mdns -- --ignored`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn mdns_finds_a_peer_with_no_listing() {

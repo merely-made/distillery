@@ -1,80 +1,22 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Lexical feature-hashing [`EmbeddingProvider`] — the "hashing trick".
-//!
-//! Tokenizes text and hashes configured token n-gram orders into a
-//! fixed-dimension vector (signed, to cancel some hash collisions), then
-//! L2-normalizes so cosine similarity is well-defined. Pure Rust, no model.
-//!
-//! The distinction from [`StubEmbeddingProvider`](crate::embed::StubEmbeddingProvider)
-//! is the whole point: that one hashes the *entire string* to a seed, so two
-//! texts that differ by a single character get unrelated vectors (deterministic
-//! but **semantically meaningless** — good only as a test double). This one
-//! hashes *per token feature*, so texts that **share tokens** get correlated vectors:
-//! "rust async runtime" and "async rust internals" land near each other in
-//! cosine space. That is a real, cheap, burn-free *lexical* similarity signal —
-//! useful for clustering nodes by shared vocabulary without loading a model.
-//! Unigrams are the compatibility default. Callers can add bigrams or trigrams
-//! when phrase order matters; changing the orders changes the vector space, so
-//! any derived index must be re-minted under the same setting.
-//!
-//! It is still lexical, not semantic: it clusters on shared surface words, so
-//! paraphrases with no shared tokens ("car" vs "automobile") stay apart. True
-//! semantic similarity needs the Burn-backed BERT provider (the `bert` feature).
-
 use std::collections::{HashMap, HashSet};
 
 use crate::embed::provider::{EmbedError, EmbeddingProvider, SimilarityMetric};
 use crate::embed::sparse::SparseVector;
 
-/// Compatibility/default token n-gram orders: unigrams only.
 pub const DEFAULT_TOKEN_NGRAM_ORDERS: [usize; 1] = [1];
 
-/// The dimension range this provider is built for on short texts — titles,
-/// tag sets, one-line descriptions.
-///
-/// Below it, distinct n-grams share buckets often enough to blur similarity;
-/// above it, a dense vector is nearly all zeros and costs `4 · dimensions`
-/// bytes to hold a handful of features. A number to check against a corpus
-/// rather than take on faith: [`LexicalEmbeddingProvider::hashing_stats`]
-/// reports the collision rate a candidate dimension actually produces, and
-/// [`LexicalEmbeddingProvider::embed_sparse_one`] removes the storage half of
-/// the argument entirely.
 pub const RECOMMENDED_DIMENSIONS_SHORT_TEXT: std::ops::RangeInclusive<usize> = 256..=512;
 
-/// What feature hashing did to a corpus at one dimension.
-///
-/// Produced by [`LexicalEmbeddingProvider::hashing_stats`]. Plain data, no
-/// assertions: a caller picks a dimension by measuring, and a test asserts
-/// whatever bound it wants.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HashingStats {
-    /// Dimension (bucket count) measured.
     pub dimensions: usize,
-    /// Texts examined.
     pub texts: usize,
-    /// Total n-gram occurrences, counting repeats.
     pub features: usize,
-    /// Distinct n-grams across the corpus.
     pub distinct_features: usize,
-    /// Buckets those distinct n-grams landed in.
     pub occupied_buckets: usize,
-    /// Distinct n-grams that had to share a bucket, as a fraction of
-    /// `distinct_features`: `(distinct - occupied) / distinct`. `0.0` on an
-    /// empty corpus.
     pub collision_rate: f32,
 }
 
-/// Lexical feature-hashing embedding provider.
-///
-/// Construction takes the output dimension (the number of hash buckets). Larger
-/// dimensions reduce token collisions at the cost of sparser vectors; see
-/// [`RECOMMENDED_DIMENSIONS_SHORT_TEXT`] for short texts like titles and tag
-/// sets, and [`Self::hashing_stats`] for measuring the trade on a real corpus.
 #[derive(Debug, Clone)]
 pub struct LexicalEmbeddingProvider {
     dimensions: usize,
@@ -82,23 +24,10 @@ pub struct LexicalEmbeddingProvider {
 }
 
 impl LexicalEmbeddingProvider {
-    /// Construct a unigram provider with the desired output dimension.
-    ///
-    /// This preserves the original provider's byte-stable feature hashes and
-    /// vectors. Use [`Self::with_token_ngram_orders`] to opt into phrase features.
-    ///
-    /// `dimensions` is the bucket count. [`RECOMMENDED_DIMENSIONS_SHORT_TEXT`]
-    /// is the documented range for short texts; [`Self::hashing_stats`] turns
-    /// that guidance into a measurement over the caller's own corpus.
     pub fn new(dimensions: usize) -> Result<Self, EmbedError> {
         Self::with_token_ngram_orders(dimensions, DEFAULT_TOKEN_NGRAM_ORDERS)
     }
 
-    /// Construct with explicit token n-gram orders.
-    ///
-    /// Orders must be non-empty and positive. They are sorted and deduplicated
-    /// so equivalent settings produce the same vector space. Every feature has
-    /// equal weight before the final L2 normalization.
     pub fn with_token_ngram_orders(
         dimensions: usize,
         token_ngram_orders: impl AsRef<[usize]>,
@@ -127,14 +56,10 @@ impl LexicalEmbeddingProvider {
         })
     }
 
-    /// Canonical token n-gram orders used by this provider.
     pub fn token_ngram_orders(&self) -> &[usize] {
         &self.token_ngram_orders
     }
 
-    /// Accumulated `(bucket, weight)` pairs for one text: ascending by bucket,
-    /// duplicates summed, not yet normalized. The shared core of the dense and
-    /// sparse forms, which is what makes them bit-identical.
     fn hashed_pairs(&self, text: &str) -> Vec<(u32, f32)> {
         let tokens: Vec<String> = tokenize(text).collect();
         let mut pairs: Vec<(u32, f32)> = Vec::new();
@@ -142,15 +67,10 @@ impl LexicalEmbeddingProvider {
             for ngram in tokens.windows(order) {
                 let h = hash_token_ngram(ngram);
                 let idx = (h % self.dimensions as u64) as u32;
-                // Signed hashing (Weinberger et al.): a second hash bit picks the sign,
-                // so colliding features partially cancel instead of always reinforcing —
-                // it keeps the dot product an unbiased estimate of the true overlap.
                 let sign = if (h >> 63) & 1 == 0 { 1.0 } else { -1.0 };
                 pairs.push((idx, sign));
             }
         }
-        // Stable, so weights at one bucket sum in occurrence order — the order
-        // the dense `+=` used before this was factored out.
         pairs.sort_by_key(|&(idx, _)| idx);
         let mut merged: Vec<(u32, f32)> = Vec::with_capacity(pairs.len());
         for (idx, weight) in pairs {
@@ -159,13 +79,10 @@ impl LexicalEmbeddingProvider {
                 _ => merged.push((idx, weight)),
             }
         }
-        // A bucket whose signs cancelled exactly is a zero, and a sparse vector
-        // holds no zeros; dense leaves the same 0.0 there either way.
         merged.retain(|&(_, weight)| weight != 0.0);
         merged
     }
 
-    /// Feature-hash one text into an L2-normalized token n-gram vector.
     fn embed_text(&self, text: &str) -> Vec<f32> {
         let mut vec = vec![0.0f32; self.dimensions];
         for (idx, weight) in self.hashed_pairs(text) {
@@ -175,24 +92,12 @@ impl LexicalEmbeddingProvider {
         vec
     }
 
-    /// Feature-hash one text straight into a [`SparseVector`], never
-    /// materializing the dense form.
-    ///
-    /// `to_dense()` on the result equals [`EmbeddingProvider::embed_one`] bit
-    /// for bit: the same accumulation, and a normalization whose sum visits the
-    /// same terms in the same order (every omitted bucket contributes exactly
-    /// `0.0`). Cost is `8 · non-zeros` heap bytes rather than `4 · dimensions`.
     pub fn embed_sparse_one(&self, text: &str) -> SparseVector {
         let mut sparse = SparseVector::from_sorted(self.dimensions, self.hashed_pairs(text));
         sparse.l2_normalize();
         sparse
     }
 
-    /// Measure what hashing does to a corpus at this provider's dimension.
-    ///
-    /// Walks the same tokenization and the same n-gram orders `embed` uses and
-    /// reports how many distinct n-grams had to share a bucket. Diagnostic
-    /// only: it allocates per distinct feature and is not on the embed path.
     pub fn hashing_stats<'a, I: IntoIterator<Item = &'a str>>(&self, texts: I) -> HashingStats {
         let mut distinct: HashMap<String, u32> = HashMap::new();
         let mut features = 0usize;
@@ -203,8 +108,6 @@ impl LexicalEmbeddingProvider {
             for &order in &self.token_ngram_orders {
                 for ngram in tokens.windows(order) {
                     features += 1;
-                    // The unit separator cannot appear inside an alphanumeric
-                    // token, matching `hash_token_ngram`'s own boundary.
                     let name = ngram.join("\u{1f}");
                     distinct.entry(name).or_insert_with(|| {
                         (hash_token_ngram(ngram) % self.dimensions as u64) as u32
@@ -280,16 +183,11 @@ impl EmbeddingProvider for LexicalEmbeddingProvider {
         Ok(texts.iter().map(|t| self.embed_text(t)).collect())
     }
 
-    /// The hashed pairs are already the sparse form, so this is the cheaper
-    /// path, not a compression of the dense one.
     fn embed_sparse(&self, texts: &[&str]) -> Option<Result<Vec<SparseVector>, EmbedError>> {
         Some(Ok(texts.iter().map(|t| self.embed_sparse_one(t)).collect()))
     }
 }
 
-/// Split text into lowercased alphanumeric tokens. Punctuation and whitespace are
-/// separators; empty tokens are dropped. Lowercasing folds case so "Rust" and
-/// "rust" hash to the same bucket.
 fn tokenize(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
@@ -299,9 +197,6 @@ fn tokenize(text: &str) -> impl Iterator<Item = String> + '_ {
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
-/// FNV-1a 64-bit hash. Deterministic, allocation-free, byte-stable — the same
-/// hash the whole-string [`StubEmbeddingProvider`](crate::embed::StubEmbeddingProvider)
-/// uses, applied here per token feature.
 fn fnv1a_64(text: &str) -> u64 {
     let mut h = FNV_OFFSET;
     for byte in text.bytes() {
@@ -311,9 +206,6 @@ fn fnv1a_64(text: &str) -> u64 {
     h
 }
 
-/// Hash a token n-gram without allocating a joined string. Unigrams delegate
-/// to the original token hash exactly. Higher orders use an ASCII unit
-/// separator, which cannot appear inside an alphanumeric token, as the boundary.
 fn hash_token_ngram(tokens: &[String]) -> u64 {
     if let [token] = tokens {
         return fnv1a_64(token);
@@ -333,8 +225,6 @@ fn hash_token_ngram(tokens: &[String]) -> u64 {
     h
 }
 
-/// Scale a vector to unit L2 length in place (a no-op on the zero vector, which a
-/// token-free text produces — its cosine similarity to anything is then 0).
 fn l2_normalize(vec: &mut [f32]) {
     let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm > f32::EPSILON {
@@ -348,8 +238,6 @@ fn l2_normalize(vec: &mut [f32]) {
 mod tests {
     use super::*;
 
-    /// Cosine similarity of two same-length vectors (they are already L2-normalized,
-    /// so this is just their dot product).
     fn cosine(a: &[f32], b: &[f32]) -> f32 {
         a.iter().zip(b).map(|(x, y)| x * y).sum()
     }
@@ -372,8 +260,6 @@ mod tests {
             explicit.embed_one("Rust, async runtime!").unwrap()
         );
 
-        // Golden bins from the original unigram implementation: keeping these
-        // fixes compatibility more strongly than comparing two new constructors.
         let vector = default.embed_one("Rust, async runtime!").unwrap();
         let expected = 1.0f32 / 3.0f32.sqrt();
         assert!((vector[39] + expected).abs() < 1.0e-6);
@@ -424,9 +310,6 @@ mod tests {
 
     #[test]
     fn shared_tokens_are_more_similar_than_disjoint_ones() {
-        // The core property the StubEmbeddingProvider lacks: shared vocabulary →
-        // higher cosine. "async rust" overlaps "rust runtime" (share "rust") more
-        // than it overlaps "italian dinner recipes" (no shared token).
         let p = LexicalEmbeddingProvider::new(512).unwrap();
         let a = p.embed_one("async rust programming").unwrap();
         let related = p.embed_one("rust runtime internals").unwrap();
@@ -441,8 +324,6 @@ mod tests {
 
     #[test]
     fn case_and_punctuation_are_folded() {
-        // "Rust!" and "rust" tokenize to the same token, so identical up to case /
-        // punctuation gives cosine ~1.
         let p = LexicalEmbeddingProvider::new(256).unwrap();
         let a = p.embed_one("Rust, Async!").unwrap();
         let b = p.embed_one("rust async").unwrap();

@@ -1,30 +1,14 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The two M1 kinds, behind adapters.
-//!
-//! `Echo` and `Blake3` used to be a `match` in the worker. They are resources
-//! now, so the inline-payload wire and the V2 wire share one execution route
-//! instead of two.
-
 use crate::ident::{ImplementationId, ResourceId};
 use crate::namespace::{BoxFuture, JobNamespaceView};
 use crate::resource::{JobControl, MeshResource, Prepared, ResourceDescriptor, ResourceError};
 use crate::spec::{ResourceRequirements, VerificationClass};
 
-/// The slot both M1 adapters read. The legacy compatibility path binds the
-/// inline payload to this name in an ephemeral namespace.
 pub const PAYLOAD: &str = "payload";
 
-/// Return the payload unchanged — the round-trip proof.
 pub struct EchoResource {
     descriptor: ResourceDescriptor,
 }
 
-/// Return the BLAKE3 hash of the payload.
 pub struct Blake3Resource {
     descriptor: ResourceDescriptor,
 }
@@ -63,12 +47,10 @@ fn descriptor(resource: &str, implementation: &str) -> ResourceDescriptor {
         implementation: ImplementationId::parse(implementation)
             .expect("built-in implementation id is well formed"),
         requires: ResourceRequirements::cpu(),
-        // Pure byte functions: any conforming device reproduces the bytes.
         verification: VerificationClass::ExactBytes,
     }
 }
 
-/// Both adapters read the same single slot, so preparation is shared.
 fn read_payload<'a>(
     namespace: &'a JobNamespaceView<'a>,
 ) -> BoxFuture<'a, Result<Prepared, ResourceError>> {

@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Durable generation on the Inkling body (inkling-body P3), as
-//! `durable_generation.rs` checks it on the llama-family body: the small random
-//! model in `fixtures/inkling_tiny` on the CPU, behind a word-level tokenizer
-//! built here (the fixture has none).
-
 use std::cell::Cell;
 use std::path::PathBuf;
 
@@ -18,7 +7,6 @@ use esp::infer::inkling::{Checkpoint, InklingConfig, InklingModel, InklingSettin
 use esp::infer::{GenerationRequest, InferenceProvider};
 use tokenizers::Tokenizer;
 
-/// Words `t0` to `t36`, one per id the model scores.
 fn tokenizer() -> Tokenizer {
     let vocab: Vec<String> = (0..37).map(|i| format!("\"t{i}\": {i}")).collect();
     let json = format!(

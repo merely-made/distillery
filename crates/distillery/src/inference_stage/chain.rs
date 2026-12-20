@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The coordinator's side: an ordered chain of leased stages, relayed over
-//! protocol v2.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,9 +14,6 @@ use super::{
     CONTROL_BYTES, STAGE_ALPN, StageCall, StageOperation, StageRequest, StageSettings, discovery,
 };
 
-/// Read a stage's one reply frame, then its end of stream. Dropping the
-/// stream with the end unread stops it (code 0), which can reach the stage
-/// before its last bytes are acknowledged and fail its own shutdown.
 pub(super) async fn read_reply(
     stream: &mut (impl tokio::io::AsyncRead + Unpin),
     limit: usize,
@@ -41,58 +29,35 @@ pub(super) async fn read_reply(
     }
 }
 
-/// A single assigned lease. Credentials are signed by the job poster; the
-/// server rechecks them on every forward, after input, and before output.
 #[derive(Clone)]
 pub struct StagePeer {
-    /// Authenticated worker transport address.
     pub peer: PeerID,
-    /// The poster's signed claim for this exact live lease.
     pub credential: Vec<u8>,
-    /// Exact content-addressed job input checked again by the worker.
     pub request: StageRequest,
 }
 
-/// Completed tensor transfers. Wire framing, QUIC overhead and incomplete
-/// failed calls are excluded; a partial chain's completed hops still count.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct StageTraffic {
-    /// Complete chain passes, including prefill and a terminating EOS pass.
     pub forwards: u64,
-    /// Completed hidden-state request payload bytes.
     pub payload_bytes_sent: u64,
-    /// Completed hidden-state or final-logits reply payload bytes.
     pub payload_bytes_received: u64,
-    /// Wall time in complete chain passes; includes their device readback.
     pub elapsed_seconds: f64,
-    /// Each time a stage could not rewind and the run restarted from the
-    /// first token (inkling-body D70). `at_token` is the position, prompt
-    /// included, the rewind was cutting back to.
     pub restarts: Vec<esp::infer::provider::ExecutionPlacement>,
 }
 
-/// A stage's transport author and layers, as placements name it.
 pub(super) fn peer_label(peer: &StagePeer) -> String {
     let id: String = peer.peer.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
     format!("{id} layers {}..{}", peer.request.range.first, peer.request.range.end)
 }
 
-/// Dimensions bound to the selected model. The final worker returns exactly
-/// one f32 vocabulary row; intermediate workers retain the hidden width.
 #[derive(Clone, Copy, Debug)]
 pub struct StageShape {
-    /// Intermediate tensor width.
     pub hidden: usize,
-    /// Final f32 logits width.
     pub vocab: usize,
-    /// Absolute model context limit.
     pub context: usize,
-    /// Total layers the assignments must cover once.
     pub layers: usize,
 }
 
-/// Ordered disjoint stages, relayed by the coordinator. Only hidden states
-/// move; no individual Burn operations or remote weight downloads occur.
 pub struct StageChain {
     transport: Arc<IrohTransport>,
     pub(super) runtime: tokio::runtime::Handle,
@@ -115,7 +80,6 @@ impl std::fmt::Debug for StageChain {
     }
 }
 impl StageChain {
-    /// Validate distinct devices and a complete, ordered session-bound cover.
     pub fn new(
         transport: Arc<IrohTransport>,
         runtime: tokio::runtime::Handle,
@@ -170,12 +134,10 @@ impl StageChain {
             peers_permitted,
         })
     }
-    /// Shared counters survive the scoped decoder provider.
     pub fn traffic(&self) -> Arc<Mutex<StageTraffic>> {
         self.traffic.clone()
     }
 
-    /// Bound the entire best-effort close, independently of a compute call.
     pub fn with_cleanup_timeout(mut self, timeout: Duration) -> Result<Self, String> {
         if timeout.is_zero() {
             return Err("stage cleanup timeout must be positive".into());
@@ -183,8 +145,6 @@ impl StageChain {
         self.cleanup_timeout = timeout;
         Ok(self)
     }
-    /// Compact compute provenance for the coordinator's sealed checkpoint.
-    /// Device ids are transport authors; their roots remain in the mesh directory.
     pub fn placement_description(&self) -> String {
         let workers = self
             .peers
@@ -242,8 +202,6 @@ impl StageChain {
         .await
         .map_err(|_| "stage call timed out".to_string())?
     }
-    /// Wait for tensor preparation without sending a prompt or hidden state.
-    /// A bound deadline turns an unavailable plan into the streamed fallback.
     pub fn wait_ready(&self) -> Result<(), InferError> {
         self.runtime
             .block_on(async {
@@ -275,8 +233,6 @@ impl StageChain {
             })
             .map_err(InferError::StageUnavailable)
     }
-    /// Best-effort lease-session completion on the actor thread. Unreachable
-    /// workers remain subject to their host's cancellation/lease expiry.
     pub fn finish(&self) {
         if self.finished.swap(true, Ordering::SeqCst) {
             return;

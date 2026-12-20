@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The separation contract and loader on the tiny BS-RoFormer fixture: what a host
-//! sees through `SeparationModel` and `load`.
-
 #[path = "audio/compare.rs"]
 mod compare;
 #[path = "separation/reference.rs"]
@@ -21,10 +12,8 @@ use esp::audio::separation::{
 };
 use safetensors::SafeTensors;
 
-/// Largest relative error allowed on audio, in f32: 80 dB under the signal.
 const AUDIO_LIMIT: f64 = 1e-4;
 
-/// `reference::tiny_config()` as an MSST `.yaml`.
 const TINY_YAML: &str = "
 audio: {chunk_size: 496, sample_rate: 44100}
 model:
@@ -44,7 +33,6 @@ model:
 inference: {num_overlap: 2}
 ";
 
-/// The tiny checkpoint through the loader, with `yaml` as its config file.
 fn load_tiny(yaml: &str) -> Result<Box<dyn SeparationModel>, LoadError> {
     let dir = tempfile::tempdir().expect("a directory");
     let config = dir.path().join("tiny.yaml");
@@ -67,7 +55,6 @@ fn load_tiny(yaml: &str) -> Result<Box<dyn SeparationModel>, LoadError> {
     )
 }
 
-/// The tiny model as its own type, from a config made by hand.
 fn tiny_model(config: &Config) -> Result<BsRoformer> {
     let weights = Weights::open(reference::fixture("tiny.ckpt"))?;
     Ok(BsRoformer::load(
@@ -127,8 +114,6 @@ fn a_wrong_sample_rate_is_an_error_through_the_trait_only() -> Result<()> {
     );
     assert_eq!(calls.get(), 0);
 
-    // A plain call on the model's own type finds its inherent method, which does
-    // not check: the error type is that method's.
     let unchecked: Result<Vec<StereoBuffer>, Cancelled> =
         model.separate(&song, &progress, &|| false);
     assert!(unchecked.is_ok());
@@ -169,8 +154,6 @@ fn an_empty_buffer_gives_empty_stems_and_one_progress() -> Result<()> {
     Ok(())
 }
 
-/// A config made by hand may list another number of names than the model has
-/// stems; the model still gives one name for each buffer.
 #[test]
 fn a_model_names_every_buffer_whatever_the_config_lists() -> Result<()> {
     let config = Config {
@@ -200,7 +183,6 @@ fn the_loader_refuses_a_config_that_cannot_run() {
     ] {
         let yaml = TINY_YAML.replace(from, to);
         assert_ne!(yaml, TINY_YAML, "{from}");
-        // Hosts read such a config and check it themselves.
         assert!(Config::from_yaml(&yaml).is_ok(), "{to}");
         assert!(
             matches!(load_tiny(&yaml), Err(LoadError::Invalid(_))),

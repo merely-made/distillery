@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Rejection sampling in the shared step (inkling-body D48, D49): seeded
-//! runs repeat, a pause anywhere resumes to the same tokens, the committed
-//! tokens follow the main model's distribution whatever the drafter, and the
-//! events the exact-match step handles end a step the same way.
-
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -23,27 +12,18 @@ use super::sample::{Sampler, SplitMix64};
 use crate::infer::image::Image;
 use crate::infer::provider::{Acceptance, GenerationCheckpoint, GenerationRequest, InferError};
 
-/// How the test drafter's row stands to the main model's row.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Kind {
-    /// The main model's own row: every draft is kept.
     Equal,
-    /// The main row with small noise.
     Close,
-    /// Noise unrelated to the main row.
     Far,
-    /// Peaked on the main row's least likely id.
     Wrong,
 }
 
-/// Any body with a drafter shaped from the main model: its state keeps the
-/// ids read, and a draft reads them again into a fresh state to see the
-/// main model's rows.
 pub(crate) struct Shadow<M> {
     pub inner: M,
     pub kind: Kind,
     pub block: usize,
-    /// Reads the loop asked for, the drafter's own not counted.
     pub reads: AtomicUsize,
 }
 
@@ -161,9 +141,6 @@ fn provider<M: Body>(inner: M, kind: Kind) -> DecoderProvider<Shadow<M>> {
     DecoderProvider::from_parts(shadow(inner, kind), words(), "t", "t")
 }
 
-/// A run repeats; a pause at every boundary, inside steps too, resumes to
-/// the uninterrupted run, commit for commit; the step start is set only
-/// while a step is committing.
 fn check_pauses<M: Body>(p: &DecoderProvider<Shadow<M>>, r: &GenerationRequest) -> usize {
     let whole = run(p, r, None, None).unwrap();
     assert_eq!(run(p, r, None, None).unwrap(), whole, "a seeded run repeats");
@@ -198,16 +175,12 @@ fn rejection_repeats_and_resumes_from_every_boundary() {
         }
         check_pauses(&provider(llama(32, 16), kind), &rejecting(9));
     }
-    // A different seed gives a different run: the streams follow the seed.
     let p = provider(Hashed { vocab: 32, eos: vec![] }, Kind::Close);
     let a = run(&p, &rejecting(9), None, None).unwrap().1.token_ids.clone();
     let b = run(&p, &GenerationRequest { seed: Some(43), ..rejecting(9) }, None, None).unwrap().1.token_ids.clone();
     assert_ne!(a, b);
 }
 
-/// Equal rows keep every draft: nine tokens in three reads (the prompt, a
-/// block of four and a bonus, a block of two and a bonus) against nine. A
-/// drafter that is always wrong still gives a full, valid run.
 #[test]
 fn an_equal_drafter_keeps_every_draft_and_a_wrong_one_still_runs() {
     let equal = provider(Hashed { vocab: 32, eos: vec![] }, Kind::Equal);
@@ -223,8 +196,6 @@ fn an_equal_drafter_keeps_every_draft_and_a_wrong_one_still_runs() {
     assert_eq!((done.token_ids.len(), equal.model.reads.load(Relaxed)), (9, 3));
 }
 
-/// P(token at each of the first four positions) from the main model alone,
-/// by enumerating every path.
 fn exact_marginals(body: &Hashed, sampler: &Sampler, prompt: &[u32], depth: usize) -> Vec<Vec<f64>> {
     let mut out = vec![vec![0.0; body.vocab]; depth];
     let mut paths = vec![(prompt.to_vec(), 1.0f64)];
@@ -244,10 +215,6 @@ fn exact_marginals(body: &Hashed, sampler: &Sampler, prompt: &[u32], depth: usiz
     out
 }
 
-/// Over 3000 seeds on a vocabulary of 4, the committed token at each of the
-/// first four positions is distributed as the main model's, within 0.045
-/// (five standard errors at 0.5), for a drafter that is close, far, or
-/// peaked on the wrong id. Drafts taken unchecked would miss by more.
 #[test]
 fn committed_tokens_follow_the_main_model_whatever_the_drafter() {
     let (vocab, depth, trials, tolerance) = (4, 4, 3000, 0.045);
@@ -275,7 +242,6 @@ fn committed_tokens_follow_the_main_model_whatever_the_drafter() {
                 assert!((want[id] - got).abs() < tolerance, "{kind:?} position {at} id {id}: {} against {got}", want[id]);
             }
         }
-        // The control: the drafter's own first draft is far from p.
         if !matches!(kind, Kind::Close) {
             let mut drafted = vec![0.0f64; vocab];
             for (t0, &w) in want[0].iter().enumerate() {
@@ -291,9 +257,6 @@ fn committed_tokens_follow_the_main_model_whatever_the_drafter() {
     }
 }
 
-/// The first index whose token is committed inside a step (the commit
-/// holding `at` tokens names a step start) and whose text appears in no
-/// earlier token's. Commit `i` holds `i` tokens.
 fn first_inside_step(commits: &[GenerationCheckpoint], tokens: &[u32]) -> usize {
     let word = |t: u32| format!("t{t}");
     (2..tokens.len())
@@ -301,8 +264,6 @@ fn first_inside_step(commits: &[GenerationCheckpoint], tokens: &[u32]) -> usize 
         .expect("a token first committed inside a step")
 }
 
-/// An end token, a stop string, the token limit and a callback break inside
-/// a step end the run there; the plain, async and durable loops agree.
 #[test]
 fn events_inside_a_rejection_step() {
     let r = rejecting(12);
@@ -325,13 +286,11 @@ fn events_inside_a_rejection_step() {
     let awaited = pollster::block_on(p.generate_streaming_observed_async(&stopped, &mut fragment, &mut token)).unwrap();
     assert_eq!(awaited.token_ids, cut.token_ids);
 
-    // The limit lands inside a step: the step is cut to the room left.
     let limited = run(&p, &rejecting(at + 1), None, None).unwrap().1;
     assert_eq!((limited.token_ids.len(), limited.complete, limited.step_start), (at + 1, true, None));
     assert_eq!(limited.token_ids[..at], tokens[..at]);
     check_pauses(&p, &rejecting(at + 1));
 
-    // A callback break stops after the token it saw.
     let seen = std::cell::Cell::new(0);
     let broke = p
         .generate_streaming_observed(
@@ -356,8 +315,6 @@ fn events_inside_a_rejection_step() {
     assert_eq!(cancelled.token_ids, tokens[..at]);
 }
 
-/// A non-finite row anywhere in a step reads the step again from its start
-/// and the run is unchanged; a second one fails before any token from it.
 #[test]
 fn a_non_finite_row_inside_a_rejection_step() {
     let r = rejecting(9);
@@ -378,8 +335,6 @@ fn a_non_finite_row_inside_a_rejection_step() {
     }
 }
 
-/// Greedy and constrained requests under rejection run by exact match in
-/// every loop and name exact in the record.
 #[test]
 fn greedy_runs_under_rejection_in_every_loop() {
     let p = provider(Hashed { vocab: 32, eos: vec![] }, Kind::Close);
@@ -395,8 +350,6 @@ fn greedy_runs_under_rejection_in_every_loop() {
     assert_eq!(awaited.token_ids, want.token_ids);
 }
 
-/// A checkpoint whose step does not redo as recorded is refused: a changed
-/// token inside the step, a start outside the tokens, a start under exact.
 #[test]
 fn a_tampered_step_is_refused_on_resume() {
     let p = provider(Hashed { vocab: 32, eos: vec![] }, Kind::Equal);
@@ -424,7 +377,6 @@ fn a_tampered_step_is_refused_on_resume() {
     relabelled.acceptance = Acceptance::Exact;
     assert!(matches!(run(&p, &exact, Some(&relabelled), None), Err(InferError::InvalidRequest(_))));
 
-    // The step start survives JSON and an old checkpoint without it reads.
     let json = serde_json::to_value(&paused).unwrap();
     assert_eq!(json["step_start"], start);
     let at_boundary = run(&p, &r, None, Some(1)).unwrap().1;

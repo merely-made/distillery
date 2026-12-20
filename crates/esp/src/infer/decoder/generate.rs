@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The token-level generation loop: prefill the prompt once, then
-//! KV-cached single-token decode steps.
-//!
-//! Token choice is a [`TokenPicker`]: greedy argmax (deterministic, the
-//! validation-fixture path) or seeded temperature/top-p sampling
-//! ([`super::sample::Sampler`]). Both run over the same cached forward.
-//! Each loop reads its next row through [`super::drafting::Reader`], which
-//! drafts ahead when the rule and the body allow (inkling-body D43).
-
 use std::ops::ControlFlow;
 
 use burn::tensor::Tensor;
@@ -25,11 +10,8 @@ use crate::infer::provider::Acceptance;
 use super::model::DecoderModel;
 use super::sample::Sampler;
 
-/// How the next token is chosen from a logits block.
 pub enum TokenPicker {
-    /// Argmax — deterministic.
     Greedy,
-    /// Seeded temperature/top-p sampling.
     Sampled(Sampler),
 }
 
@@ -70,10 +52,6 @@ impl TokenPicker {
     }
 }
 
-/// Greedy-pick the token at the last position of a logits block.
-/// `into_scalar().elem()` converts from the backend's int element type
-/// (i64 on ndarray, i32 on the wgpu instantiation) instead of assuming
-/// one.
 fn argmax_last(logits: &Tensor<3>) -> u32 {
     let [batch, seq, vocab] = logits.dims();
     debug_assert_eq!(batch, 1, "generation is single-sequence");
@@ -85,9 +63,6 @@ fn argmax_last(logits: &Tensor<3>) -> u32 {
     id as u32
 }
 
-/// Async counterpart to [`argmax_last`] for promise-backed devices such as
-/// browser WebGPU. The reduction stays on the device; only its scalar result
-/// crosses the readback boundary.
 async fn argmax_last_async(logits: &Tensor<3>) -> Result<u32, String> {
     let [batch, seq, vocab] = logits.dims();
     debug_assert_eq!(batch, 1, "generation is single-sequence");
@@ -102,7 +77,6 @@ async fn argmax_last_async(logits: &Tensor<3>) -> Result<u32, String> {
     Ok(id as u32)
 }
 
-/// Greedy [`generate_ids_with`].
 pub fn generate_ids<M: Body>(
     model: &M,
     prompt_ids: &[u32],
@@ -120,12 +94,6 @@ pub fn generate_ids<M: Body>(
     )
 }
 
-/// Generate up to `max_new` tokens after `prompt_ids` with a KV cache,
-/// choosing each token via `picker`. Each generated id goes through
-/// `on_token` (return `Break` to stop after it); generation also stops
-/// on any id in `eos`. Returns the generated ids (prompt excluded, eos
-/// excluded). Drafts by exact match when the body can (D40), which commits
-/// the same tokens.
 pub fn generate_ids_with<M: Body>(
     model: &M,
     prompt_ids: &[u32],
@@ -138,9 +106,6 @@ pub fn generate_ids_with<M: Body>(
         .expect("resident decoder generation")
 }
 
-/// Fallible generation for a provider whose next layer may fail to read,
-/// drafting under `rule`. Rejection needs a sampled picker; a greedy one
-/// checks drafts by exact match (inkling-body D45).
 #[allow(clippy::too_many_arguments)]
 pub fn try_generate_ids_with<M: Body>(
     model: &M,
@@ -174,9 +139,6 @@ pub fn try_generate_ids_with<M: Body>(
     Ok(out)
 }
 
-/// Async-readback counterpart to [`generate_ids_with`]. Model execution is
-/// identical, but token choice awaits device readback instead of trying to
-/// block the current thread. Browser WebGPU requires this path.
 pub async fn generate_ids_with_async<M: Body>(
     model: &M,
     prompt_ids: &[u32],
@@ -198,20 +160,12 @@ pub async fn generate_ids_with_async<M: Body>(
     .map(|outcome| outcome.token_ids)
 }
 
-/// Result of promise-backed generation with a host-supplied cancellation
-/// check. A cancelled token has completed device readback but is not added to
-/// the output or delivered to the observer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AsyncGenerationOutcome {
-    /// Generated token ids that crossed the observer boundary.
     pub token_ids: Vec<u32>,
-    /// Whether the host cancelled before the next token was emitted.
     pub cancelled: bool,
 }
 
-/// Async generation with a cooperative host cancellation check at the token
-/// boundary. Browser workers can update the flag while token readback yields
-/// to the event loop.
 pub async fn generate_ids_with_async_controlled<M: Body>(
     model: &M,
     prompt_ids: &[u32],
@@ -225,8 +179,6 @@ pub async fn generate_ids_with_async_controlled<M: Body>(
         .await
 }
 
-/// [`generate_ids_with_async_controlled`] for a prompt with images, drafting
-/// under `rule` as [`try_generate_ids_with`] does.
 #[allow(clippy::too_many_arguments)]
 pub async fn generate_ids_with_async_images<M: Body>(
     model: &M,
@@ -278,8 +230,6 @@ pub async fn generate_ids_with_async_images<M: Body>(
     })
 }
 
-/// Reference implementation for the tests: no cache, full recompute of
-/// the whole sequence every step. Slow and simple on purpose.
 #[cfg(test)]
 pub(crate) fn generate_ids_uncached(
     model: &DecoderModel,
@@ -314,17 +264,12 @@ mod tests {
     use super::super::test_support::tiny_config;
     use super::*;
 
-    // backend chosen per call site via Device
-
     fn model() -> DecoderModel {
         let config = tiny_config();
         let dev = Device::flex();
         DecoderModel::from_loaded(config.clone(), det_loaded(&config, &dev), &dev)
     }
 
-    /// THE correctness lock for the KV cache: cached incremental decode
-    /// must produce exactly the same token sequence as naive full
-    /// recompute.
     #[test]
     fn cached_generation_equals_full_recompute() {
         let m = model();
@@ -348,8 +293,6 @@ mod tests {
     fn eos_stops_generation_without_emitting_it() {
         let m = model();
         let prompt = [1u32, 5, 9, 2];
-        // Discover what the model would emit, then make its second token
-        // the eos and expect exactly the first token back.
         let free = generate_ids(&m, &prompt, 3, &[], &mut |_| ControlFlow::Continue(()));
         let stopped = generate_ids(&m, &prompt, 3, &[free[1]], &mut |_| {
             ControlFlow::Continue(())

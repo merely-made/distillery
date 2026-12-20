@@ -1,27 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The mesh's store of record — muniment behind the p2panda-store adapter.
-//!
-//! [`MeshStore`] wraps [`stickleback::MunimentStore`]: one operation store that both
-//! the [`JobBoard`] fold and the LogSync session read, backed by muniment — an
-//! in-memory backend for tests, redb on a real device. [`MeshStore::accept`]
-//! applies mesh policy, then persists the operation pointer, log entry, and
-//! topic-to-log association in one backend batch. Everything accepted locally
-//! or from a session is served to peers on the next round.
-//!
-//! This is the M1 plan's step-0 seam, now over the shared substrate: where the
-//! mesh once carried p2panda-store's own SQLite store, it rides the same
-//! muniment-backed adapter Murm and Standing converge on, so all three share one
-//! store family (redb desktop, IndexedDB + OPFS in the browser).
-//!
-//! Each author has an event log and a checkpoint log under the mesh topic. An
-//! event prefix can therefore disappear while the signed checkpoint operation
-//! that authorizes it remains available.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -40,7 +16,6 @@ use crate::retention::{
 };
 use crate::wire::{MeshEvent, MeshExt, MeshLogId, from_operation};
 
-/// A mesh store failure (the underlying muniment backend).
 #[derive(Debug, thiserror::Error)]
 pub enum MeshStoreError {
     #[error("mesh store: {0}")]
@@ -51,14 +26,12 @@ pub enum MeshStoreError {
     Retention(String),
 }
 
-/// Latest accepted checkpoint and its signed operation identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredCheckpoint {
     pub operation: [u8; 32],
     pub checkpoint: RetentionCheckpoint,
 }
 
-/// Mesh addressing and body policy supplied to the shared processor.
 #[derive(Clone, Copy)]
 struct MeshPolicy<'a> {
     mesh_id: [u8; 32],
@@ -101,9 +74,6 @@ impl OperationPolicy<MeshExt> for MeshPolicy<'_> {
                         &checkpoint,
                     )
                     .map_err(checkpoint_reject)?;
-                // Only M1's inline inputs live in an operation body, so only
-                // they are erasable this way. A V2 input is a blob; collecting
-                // it is a blob-retention job, not a body erasure.
                 let erased = checkpoint.snapshot.jobs.iter().filter_map(|job| {
                     (job.spec.is_none() && job.state.is_terminal() && job.payload.is_none())
                         .then_some(Hash::from(job.id.0))
@@ -138,13 +108,6 @@ impl OperationPolicy<MeshExt> for MeshPolicy<'_> {
                         "only a history-pruned event may carry the prune flag",
                     ));
                 }
-                // V2 and M3 bodies carry attacker-supplied structure, so their
-                // bounds are re-established here — before the operation is
-                // stored, not when the board later folds it. Rules that need
-                // the *job* (is this author the epoch's claim winner? does the
-                // window fit the envelope?) belong to the fold, which has the
-                // spec and the claim set; admission checks what one operation
-                // can be judged on alone.
                 match &event {
                     MeshEvent::JobPostedV2 { spec, .. } => {
                         spec.validate()
@@ -220,14 +183,6 @@ fn checkpoint_reject(error: CheckpointError) -> Reject {
     Reject::new(code, error.to_string())
 }
 
-/// One retained operation beside its decoded event.
-///
-/// `from_operation` decodes a CBOR body, which is the most expensive thing any
-/// of the read paths below does per operation. Checkpoint selection, the board
-/// tail filter and the frontier scan each used to redo it over the whole mesh,
-/// so the paths that need more than one of them decode once and pass the slice
-/// down. Operations whose body is absent or malformed are dropped here, which
-/// is what every one of those scans did individually.
 struct DecodedOp<'a> {
     op: &'a Operation<MeshExt>,
     event: MeshEvent,
@@ -242,10 +197,6 @@ fn decode_ops(ops: &[Operation<MeshExt>]) -> Vec<DecodedOp<'_>> {
         .collect()
 }
 
-/// The mesh's operation store: insert once, serve to both the board fold and the
-/// LogSync session. Clone-cheap (the muniment handle is shared). Generic over the
-/// backend — [`MemoryBackend`] for tests and rehearsals, [`RedbBackend`] for a
-/// durable device.
 #[derive(Clone)]
 pub struct MeshStore<B> {
     store: MunimentStore<B, MeshExt>,
@@ -254,7 +205,6 @@ pub struct MeshStore<B> {
 }
 
 impl MeshStore<MemoryBackend> {
-    /// An ephemeral in-memory store (tests, the `mesh-peer` rehearsal).
     pub fn in_memory() -> Self {
         Self {
             store: MunimentStore::new(MemoryBackend::new()),
@@ -273,7 +223,6 @@ impl MeshStore<MemoryBackend> {
 }
 
 impl MeshStore<RedbBackend> {
-    /// A durable store backed by a redb database at `path`, created if missing.
     pub fn at_path(path: impl AsRef<Path>) -> Result<Self, MeshStoreError> {
         Ok(Self {
             store: MunimentStore::new(RedbBackend::open(path)?),
@@ -295,24 +244,14 @@ impl MeshStore<RedbBackend> {
 }
 
 impl<B: Backend + Clone> MeshStore<B> {
-    /// A clone of the underlying store, for `LogSync::builder` (which takes the
-    /// store by value and reconciles through its trait surface).
     pub fn sync_store(&self) -> MunimentStore<B, MeshExt> {
         self.store.clone()
     }
 
-    /// Validate, persist, and index one operation. Returns `true` when it is new,
-    /// `false` when it was already present (idempotent on the hash — re-delivery
-    /// during sync is normal, not an error).
-    ///
-    /// This convenience uses the operation's addressed mesh. A session receiving
-    /// from an expected mesh uses [`accept`](Self::accept) so cross-mesh replay is
-    /// rejected before mutation.
     pub async fn insert(&self, op: &Operation<MeshExt>) -> Result<bool, MeshStoreError> {
         self.accept(op.header.extensions.mesh_id, op).await
     }
 
-    /// Run the shared policy-before-insert path for an expected mesh.
     pub async fn accept(
         &self,
         mesh_id: [u8; 32],
@@ -321,7 +260,6 @@ impl<B: Backend + Clone> MeshStore<B> {
         Ok(self.accept_outcome(mesh_id, op).await?.inserted())
     }
 
-    /// Accept one operation and report each durable retention effect.
     pub async fn accept_outcome(
         &self,
         mesh_id: [u8; 32],
@@ -343,13 +281,10 @@ impl<B: Backend + Clone> MeshStore<B> {
         Ok(outcome)
     }
 
-    /// Fetch a retained operation, including whether its payload is present.
     pub async fn operation(&self, id: &Hash) -> Result<Option<Operation<MeshExt>>, MeshStoreError> {
         Ok(self.store.get_operation(id).await?)
     }
 
-    /// The latest operation in `author`'s log on this mesh — the seq/backlink
-    /// source for authoring the next one. `None` for a first-ever event.
     pub async fn latest(
         &self,
         author: &VerifyingKey,
@@ -366,13 +301,10 @@ impl<B: Backend + Clone> MeshStore<B> {
         Ok(self.store.get_latest_entry(author, &log_id).await?)
     }
 
-    /// Every operation on `mesh_id`, across all known authors' logs — the board
-    /// fold's input.
     pub async fn ops(&self, mesh_id: [u8; 32]) -> Result<Vec<Operation<MeshExt>>, MeshStoreError> {
         self.ops_in(mesh_id, None).await
     }
 
-    /// Every operation on `mesh_id`, optionally narrowed to one log.
     async fn ops_in(
         &self,
         mesh_id: [u8; 32],
@@ -398,7 +330,6 @@ impl<B: Backend + Clone> MeshStore<B> {
         Ok(out)
     }
 
-    /// Fold the store's view of `mesh_id` into its [`JobBoard`].
     pub async fn board(&self, mesh_id: [u8; 32]) -> Result<JobBoard, MeshStoreError> {
         let ops = self.ops(mesh_id).await?;
         let decoded = decode_ops(&ops);
@@ -406,9 +337,6 @@ impl<B: Backend + Clone> MeshStore<B> {
         Ok(self.board_from(mesh_id, &decoded, current.as_ref()))
     }
 
-    /// The board fold over an already-decoded mesh, under an already-selected
-    /// checkpoint. Callers that need the checkpoint or the decoded events for
-    /// their own work share them with the fold rather than recomputing both.
     fn board_from(
         &self,
         mesh_id: [u8; 32],
@@ -438,11 +366,6 @@ impl<B: Backend + Clone> MeshStore<B> {
         JobBoard::fold_from_snapshot(mesh_id, &stored.checkpoint.snapshot, tail)
     }
 
-    /// Blobs this device may stop holding — jobs the mesh has agreed are
-    /// finished, by way of an accepted checkpoint.
-    ///
-    /// Empty until a checkpoint exists. A device that has never agreed anything
-    /// with its ring keeps everything, which is the fail-closed answer.
     pub async fn collectable_blobs(
         &self,
         mesh_id: [u8; 32],
@@ -461,9 +384,6 @@ impl<B: Backend + Clone> MeshStore<B> {
         &self,
         mesh_id: [u8; 32],
     ) -> Result<Option<StoredCheckpoint>, MeshStoreError> {
-        // Admission addresses a checkpoint to `MeshLogId::Checkpoints`, so that
-        // log holds every accepted one. Reading it alone keeps the accept path
-        // off a whole-mesh read and decode for each operation admitted.
         let ops = self.ops_in(mesh_id, Some(MeshLogId::Checkpoints)).await?;
         self.latest_checkpoint_from_decoded(mesh_id, &decode_ops(&ops))
     }
@@ -520,8 +440,6 @@ impl<B: Backend + Clone> MeshStore<B> {
         if policy.erasure.terminal_job_payload == PayloadRule::EraseTerminalAtCheckpoint {
             snapshot.erase_terminal_payloads();
         }
-        // Refuse here as well as on the accept path, so a host does not author
-        // a checkpoint every one of its peers is going to reject.
         if let Some(job) = snapshot.live_leases(at_ms, &policy.lease).first() {
             return Err(MeshStoreError::Retention(
                 CheckpointError::LiveLease(*job).to_string(),
@@ -747,8 +665,6 @@ mod tests {
             assert!(store.accept(MESH, &op).await.is_err(), "spec case {n}");
         }
 
-        // A result whose identities do not parse is refused on its own, before
-        // any board is consulted.
         let forged: ResourceId = p2panda_core::cbor::decode_cbor(
             p2panda_core::cbor::encode_cbor(&"not an id")
                 .unwrap()
@@ -779,7 +695,6 @@ mod tests {
             "nothing malformed reached the store"
         );
 
-        // The well-formed spec goes through the same door and lands.
         let accepted = to_operation(
             &kp,
             MESH,
@@ -795,11 +710,6 @@ mod tests {
         assert_eq!(store.board(MESH).await.unwrap().len(), 1);
     }
 
-    /// H2's fail-closed rule. A checkpoint prunes the operations beneath its
-    /// frontier — including the *claims* a later lease epoch needs to prove its
-    /// grant came from the deterministic winner. Prune those and the lease chain
-    /// can never advance again, so the checkpoint is refused while a lease is
-    /// live rather than repaired afterwards.
     #[tokio::test]
     async fn a_live_lease_blocks_a_checkpoint_until_it_ends() {
         use crate::ident::ResourceId;
@@ -863,16 +773,12 @@ mod tests {
             "a checkpoint while the lease runs is refused: {refused:?}"
         );
 
-        // The same facts, observed after the signed window closes: nothing is
-        // live, nothing would be stranded, and the checkpoint is allowed.
         assert!(
             store.build_checkpoint(MESH, 62_000).await.is_ok(),
             "an expired lease strands nothing"
         );
     }
 
-    /// The same rule on the accept path, so one device cannot checkpoint a
-    /// stranding frontier onto everybody else.
     #[tokio::test]
     async fn a_peers_checkpoint_that_would_strand_a_lease_is_refused() {
         use crate::board::{Claimant, Job, JobId};
@@ -934,8 +840,6 @@ mod tests {
         ));
     }
 
-    /// Blobs stay until the *mesh* has agreed the job is finished, not merely
-    /// until this device thinks so.
     #[tokio::test]
     async fn blobs_are_kept_until_an_accepted_checkpoint_says_the_job_is_done() {
         use crate::ident::{ImplementationId, ResourceId};
@@ -996,8 +900,6 @@ mod tests {
         );
         store.insert(&done).await.unwrap();
 
-        // The local board already says Committed. That is this device's own
-        // opinion, and it is not enough to start dropping bytes.
         assert!(
             store
                 .board(MESH)
@@ -1031,10 +933,6 @@ mod tests {
              {collectable:?}"
         );
 
-        // Content addressing means another job can name the same bytes. A job
-        // posted after this checkpoint is not part of its agreement, so its
-        // reference protects the shared input even though the older job was
-        // settled. The older job's unshared output remains collectable.
         let tail = to_operation(
             &authority,
             MESH,

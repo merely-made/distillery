@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Audio models: audio in; stems, timed words or other audio out.
-//!
-//! `separation` and `transcription` are contracts, each with its model
-//! families beneath it. They share the weight reader in `weights`,
-//! `Cancelled` and `ModelFile`. The third-party files the models load are
-//! listed in [`AUDIO_MODELS_MANIFEST`]; the person fetches them and ESP
-//! bundles none.
-
 #[cfg(feature = "audio-separation")]
 pub mod separation;
 #[cfg(feature = "audio-transcription")]
@@ -19,27 +5,13 @@ pub mod transcription;
 #[cfg(feature = "audio-core")]
 pub mod weights;
 
-/// The one manifest of the audio models' pinned files (`models.json` beside
-/// this file, schema `esp.audio-models/v1`), in the manner of
-/// [`MEANING_MODEL_MANIFEST`](crate::embed::MEANING_MODEL_MANIFEST): one row
-/// per model with its published revision, its license or the statement that
-/// none is declared, and every file's size, SHA-256 and commit-pinned URL. A
-/// host fetches files and checks them against a row. The weights stay outside
-/// the tree.
 pub const AUDIO_MODELS_MANIFEST: &str = include_str!("models.json");
 
-/// A run stopped because the caller's `cancel` answered true.
 #[cfg(feature = "audio-core")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("cancelled")]
 pub struct Cancelled;
 
-/// One of a model's files on disk, and what it is to the model.
-///
-/// `role` is the `role` of the file's entry in [`AUDIO_MODELS_MANIFEST`]
-/// (`"weights"`, `"config"`, ...), so a host builds the list a loader takes
-/// straight from a row. A file must keep its extension when it is stored:
-/// the weight reader picks its format from it.
 #[cfg(feature = "audio-core")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelFile<'a> {
@@ -64,7 +36,6 @@ mod tests {
         "yaml",
     ];
 
-    /// The non-empty string at `key`.
     fn text<'a>(value: &'a Value, key: &str) -> &'a str {
         value[key]
             .as_str()
@@ -76,7 +47,6 @@ mod tests {
         text.len() == digits && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
 
-    /// `key` is a non-empty list of unique, lower-case names.
     fn names(row: &Value, key: &str) {
         let list = row[key]
             .as_array()
@@ -94,8 +64,6 @@ mod tests {
         );
     }
 
-    /// Checks one fetched artifact or one derived file of row `id`; gives its name
-    /// and hash.
     fn file<'a>(id: &str, revision: &str, fetched: bool, entry: &'a Value) -> (&'a str, &'a str) {
         let name = text(entry, "file");
         text(entry, "role");

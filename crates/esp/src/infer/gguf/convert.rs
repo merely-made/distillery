@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A GGUF model as the Hugging Face files the importer already reads:
-//! `config.json`, `tokenizer.json`, `tokenizer_config.json` and an f32
-//! `model.safetensors`. Every metadata key of the architecture and every
-//! tensor is either carried over or refused by name.
-
 use std::io::{Read, Seek, Write};
 use std::path::Path;
 
@@ -26,12 +15,8 @@ fn unsupported(feature: impl Into<String>, detail: impl Into<String>) -> InferEr
 
 const BOS: &str = "tokenizer.ggml.bos_token_id";
 
-/// GGUF architecture name, `model_type`, transformers class.
 const ARCHITECTURES: &[(&str, &str, &str)] = &[("qwen3", "qwen3", "Qwen3ForCausalLM")];
 
-/// A pre-tokenizer name and what it stands for: the normalizer and the split
-/// pattern ahead of byte-level BPE. llama.cpp carries these as code, keyed by
-/// the same name.
 const PRE_TOKENIZERS: &[(&str, &str, &str)] = &[(
     "qwen2",
     "NFC",
@@ -49,7 +34,6 @@ impl<R: Read + Seek> Gguf<R> {
             .as_u64()
             .ok_or_else(|| bad(format!("{key} is not an unsigned integer")))
     }
-    /// A float stored as f32, as the shortest decimal that names it.
     fn float(&self, key: &str) -> Result<f64, InferError> {
         let value = self
             .get(key)?
@@ -75,7 +59,6 @@ impl<R: Read + Seek> Gguf<R> {
             .ok_or_else(|| bad(format!("{key} names no token")))
     }
 
-    /// The `config.json` of this model.
     pub fn config(&self) -> Result<Json, InferError> {
         let name = self.text("general.architecture")?;
         let &(_, model_type, class) = ARCHITECTURES
@@ -125,20 +108,12 @@ impl<R: Read + Seek> Gguf<R> {
             "tie_word_embeddings": !self.tensors().contains_key("output.weight"),
             "eos_token_id": self.unsigned("tokenizer.ggml.eos_token_id")?,
         });
-        // Not every model has a beginning-of-text token.
         if self.metadata().contains_key(BOS) {
             config["bos_token_id"] = json!(self.unsigned(BOS)?);
         }
         Ok(config)
     }
 
-    /// The `tokenizer.json` of this model, rebuilt from its vocabulary,
-    /// merges, token types and pre-tokenizer name.
-    ///
-    /// A GGUF records an added token as control or user-defined by how it
-    /// looks, so `special` here can differ from the original file for tokens
-    /// such as `<|fim_prefix|>`. Encoding is unaffected; decoding that skips
-    /// special tokens skips those too.
     pub fn tokenizer(&self) -> Result<Json, InferError> {
         let model = self.text("tokenizer.ggml.model")?;
         if model != "gpt2" {
@@ -161,12 +136,10 @@ impl<R: Read + Seek> Gguf<R> {
                 Some(1) => {
                     vocab.insert(token.to_owned(), json!(id));
                 }
-                // Control, then user-defined.
                 Some(kind @ (3 | 4)) => added.push(json!({
                     "id": id, "content": token, "single_word": false, "lstrip": false,
                     "rstrip": false, "normalized": false, "special": kind == 3,
                 })),
-                // An unused slot: no text encodes to it.
                 Some(5) => {}
                 _ => return Err(unsupported(format!("gguf token type {kind:?}"), format!("token {id}"))),
             }
@@ -205,7 +178,6 @@ impl<R: Read + Seek> Gguf<R> {
         }))
     }
 
-    /// A `tokenizer_config.json` carrying the chat template and its tokens.
     pub fn tokenizer_config(&self) -> Result<Json, InferError> {
         Ok(json!({
             "chat_template": self.text("tokenizer.chat_template")?,
@@ -214,8 +186,6 @@ impl<R: Read + Seek> Gguf<R> {
         }))
     }
 
-    /// Write every tensor as f32 safetensors under its Hugging Face name, one
-    /// tensor in memory at a time. `limit` bounds a tensor as stored.
     pub fn write_safetensors(&mut self, out: &mut impl Write, limit: u64) -> Result<(), InferError> {
         let io = |error: std::io::Error| InferError::Backend(format!("write safetensors: {error}"));
         let layers = self.unsigned(&format!("{}.block_count", self.text("general.architecture")?))?;
@@ -226,7 +196,6 @@ impl<R: Read + Seek> Gguf<R> {
             let target = hugging_face_name(name, layers)
                 .ok_or_else(|| unsupported(format!("gguf tensor {name}"), "no place in this architecture"))?;
             let end = offset + info.values * 4;
-            // GGUF lists dimensions innermost first.
             let shape: Vec<u64> = info.dims.iter().rev().copied().collect();
             header.insert(target, json!({ "dtype": "F32", "shape": shape, "data_offsets": [offset, end] }));
             order.push(name.clone());
@@ -245,7 +214,6 @@ impl<R: Read + Seek> Gguf<R> {
     }
 }
 
-/// The transformers name of a llama.cpp tensor in a model of `layers` blocks.
 fn hugging_face_name(name: &str, layers: u64) -> Option<String> {
     match name {
         "token_embd.weight" => return Some("model.embed_tokens.weight".into()),
@@ -272,11 +240,9 @@ fn hugging_face_name(name: &str, layers: u64) -> Option<String> {
     Some(format!("model.layers.{layer}.{part}"))
 }
 
-/// Convert the GGUF at `source` into a model directory at `directory`.
 pub fn convert_to_directory(source: &Path, directory: &Path, limit: u64) -> Result<(), InferError> {
     let io = |error: std::io::Error| InferError::Backend(format!("gguf conversion: {error}"));
     let mut gguf = Gguf::open(std::io::BufReader::new(std::fs::File::open(source).map_err(io)?))?;
-    // Refuse what cannot be converted before writing a large file.
     let files = [
         ("config.json", gguf.config()?),
         ("tokenizer.json", gguf.tokenizer()?),

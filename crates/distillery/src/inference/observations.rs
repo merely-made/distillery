@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Redacted observations at the inference owner's actual command/reply boundaries.
-//! They are an optional bounded copy, never the run table or durable journal.
-
 use super::{InferUpdate, InferenceLane, RunStateV1};
 use apparatus_core::{
     Batch, Cursor, ObservationMetadata, ObservationStore, OperationId, RetentionLimits, RunId,
@@ -14,35 +5,21 @@ use apparatus_core::{
 use serde::Serialize;
 use std::time::Instant;
 
-/// Fixed categories only: prompts, answers, caller run names and error text are
-/// deliberately absent. Worker reply and accepted run outcome are separate facts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum InferenceObservation {
-    /// The actor inbox accepted this execution request, before execution.
     Queued,
-    /// The owner requested a stop; its terminal reply is still outstanding.
     CancelRequested,
-    /// The owner received the worker's execution-start notification.
     WorkerStarted,
-    /// The worker returned a successful answer, before journal adjudication.
     WorkerFinished,
-    /// The worker returned a failure; diagnostic details remain private.
     WorkerFailed,
-    /// The worker acknowledged cancellation.
     WorkerCancelled,
-    /// The worker acknowledged a checkpoint pause.
     WorkerPaused,
-    /// The run table refused a reply for unknown or already terminal work.
     UpdateDiscarded,
-    /// The owner accepted a finished state after its required journal barrier.
     RunFinished,
-    /// The owner recorded failure, including journal refusal or actor loss.
     RunFailed,
-    /// The owner accepted the cancelled state.
     RunCancelled,
-    /// The owner accepted the paused state.
     RunPaused,
 }
 
@@ -54,8 +31,6 @@ pub(super) struct Observations {
 
 impl Observations {
     pub(super) fn note(&mut self, id: u64, phase: InferenceObservation) {
-        // Unit variants have fixed JSON encodings; account this phase's bytes.
-        // Metadata carries the owner-generated execution id, never a user label.
         if let Err(error) = self.store.record(
             phase,
             serde_json::to_vec(&phase)
@@ -96,10 +71,6 @@ pub(super) fn accepted_state(state: &RunStateV1) -> Option<InferenceObservation>
 }
 
 impl InferenceLane {
-    /// Opt in before the operations to be observed. The host supplies a fresh,
-    /// bounded, nonsecret run identity and retention/export policy. There is no
-    /// backfill and no automatic export, screenshot, frame or causal attribution.
-    /// Enabling twice refuses rather than silently resetting reader coverage.
     pub fn enable_observations(
         &self,
         run: RunId,
@@ -119,8 +90,6 @@ impl InferenceLane {
         Ok(cursor)
     }
 
-    /// Another independent reader, starting at the run's beginning. Missing
-    /// retained records remain visible as Apparatus gaps and cumulative loss.
     pub fn observation_cursor(&self) -> Result<Cursor, String> {
         self.shared
             .table()
@@ -130,8 +99,6 @@ impl InferenceLane {
             .ok_or_else(|| "inference observations are not enabled".into())
     }
 
-    /// Read already-redacted records. Observation failures fail the requested
-    /// read, but do not alter inference or claim successful domain completion.
     pub fn read_observations(
         &self,
         cursor: &mut Cursor,
@@ -151,8 +118,6 @@ impl InferenceLane {
             .map_err(|error| error.to_string())
     }
 
-    /// Apply the host's changed retention policy without resetting run identity,
-    /// cursors or loss counters. A zero bound disables retention explicitly.
     pub fn set_observation_limits(&self, limits: RetentionLimits) -> Result<(), String> {
         let mut table = self.shared.table();
         let observations = table
@@ -247,8 +212,6 @@ mod tests {
             })
             .unwrap();
         drop(sender);
-        // Exercise the actual receiving bridge with stale replies after its
-        // real actor has closed. It must retain the already accepted outcome.
         super::super::bridge(&lane.shared, &updates);
         let table = lane.shared.table();
         assert!(!table.runs[0].executing);

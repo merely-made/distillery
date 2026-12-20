@@ -1,16 +1,8 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use std::collections::{BTreeMap, VecDeque};
 use stickleback::inventory::{Inventory, InventoryLimits, ObjectDigest, RetainedEntry, Snapshot};
 
 use super::IngressError;
 
-/// A volatile owner-held availability window after domain admission. This is
-/// neither the durable operation store nor a receipt promising future custody.
 pub(super) struct Records {
     inventory: Inventory,
     bytes: BTreeMap<ObjectDigest, Vec<u8>>,

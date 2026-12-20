@@ -1,10 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Local, single-file or indexed Hugging Face checkpoints for decision trials.
-//! Each admitted layer is immutable for the lifetime of the session. A session
-//! identifies the exact config and ordered tensor payloads consumed by ESP.
-
 use crate::decision::{ChatPrompt, DecideError, ModelDecider};
 use eidetic::ManifestId;
 use esp::infer::InferError;
@@ -36,43 +29,25 @@ impl LayerSource for Layers {
     }
 }
 
-/// Device placement requested for an offline comparison.
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Placement {
-    /// Expand the checkpoint to F32 and retain all layers on the device.
     ResidentF32,
-    /// Keep verified host layers and up to 2 GiB of cached F32 device layers.
     StreamedF32,
-    /// Convert to ESP's block-32 Q8 weights and retain all layers on the device.
     ResidentQ8,
 }
 
-/// Immutable identities and actual placement used for a measured model load.
 #[derive(Serialize)]
 pub struct CheckpointReceipt {
-    /// Content identity of the original HF model configuration.
     pub config: ManifestId,
-    /// Content identity of the tokenizer used by the decoder.
     pub tokenizer: ManifestId,
-    /// Content identity of the shared tensors in the selected format.
     pub shared: ManifestId,
-    /// Content identities of the consumed layer artifacts in execution order.
     pub layers: Vec<ManifestId>,
-    /// Precision and residency selected for this process.
     pub placement: Placement,
-    /// Session's base-model reference derived from config, shared weights and layers.
     pub model_ref: ManifestId,
-    /// Name, graphics backend and class of the bound device.
     pub device: String,
 }
 
-/// Assemble one decoder on a discrete (else integrated) GPU and bind its content identity to the
-/// prompt. Timing this operation measures loading separately from generation.
-///
-/// # Errors
-/// Returns an error if checkpoint files, execution format, GPU placement or
-/// session binding cannot serve the requested model.
 pub fn load_checkpoint(
     directory: &Path,
     model_id: &str,
@@ -88,11 +63,6 @@ pub fn load_checkpoint(
     )
 }
 
-/// [`load_checkpoint`] on the first confirmed GPU that `classes` allows.
-///
-/// # Errors
-/// As [`load_checkpoint`]; with no allowed and confirmed adapter, the error
-/// names each class tried.
 pub fn load_checkpoint_on(
     directory: &Path,
     model_id: &str,

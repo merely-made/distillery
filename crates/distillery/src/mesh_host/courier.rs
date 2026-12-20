@@ -1,27 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Getting a job's inputs onto the device that has to run it — gate **H1**.
-//!
-//! Operations replicate over LogSync; blobs do not. A signed spec names bytes
-//! by content address, and the worker may never have seen them.
-//!
-//! **One store, not two.** A host's blob space *is* `mere-transport`'s
-//! `BlobStore`: the same iroh-blobs store the transport's router already
-//! serves. So staging a blob makes it fetchable by peers, the restricted
-//! namespace reads out of it, and pulling one in is `fetch_from` against that
-//! same store. Keeping a separate muniment space beside it would mean copying
-//! every blob twice and deciding, forever, which copy is real.
-//!
-//! **Discovery, not transfer, was the open question.** A mesh operation is
-//! signed by a key derived under [`mesh::MESH_AUTHOR_SALT`]; a transport addresses
-//! the persona master key. [`mesh::DeviceDirectory`] closes that gap with
-//! attestations the ring publishes about itself, so a courier is handed master
-//! keys and does the obvious thing with them.
-
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -33,9 +9,6 @@ use transport::{BlobError, BlobHash, BlobStore, IrohTransport, PeerID};
 
 use crate::mesh_host::delivery::{DeliverySettings, FetchReport};
 
-/// Why a fetch could not happen. A blob nobody served is **not** an error here:
-/// that is `Ok(false)`, and the run will fail with `MissingBlob`, which the
-/// supervisor reports as `InputUnavailable` rather than as a bad worker.
 #[derive(Debug, thiserror::Error)]
 pub enum CourierError {
     #[error("blob reference does not carry a 32-byte digest")]
@@ -44,27 +17,17 @@ pub enum CourierError {
     Store(String),
 }
 
-/// Brings a named blob onto this device from somebody who has it.
 pub trait BlobCourier: Send + Sync {
-    /// Try each candidate in turn. `from` holds **carrier** keys, the
-    /// transport keys the board gives each source device
-    /// ([`carrier_of`](crate::mesh_host::carrier::carrier_of)).
-    ///
-    /// `Ok(false)` means nobody served it — a fact about the ring, not a fault.
     fn fetch<'a>(
         &'a self,
         blob: &'a BlobRef,
         from: &'a [[u8; 32]],
     ) -> BoxFuture<'a, Result<bool, CourierError>>;
 
-    /// Whether the blob is already here, asked of the store and never by
-    /// reading the bytes. A courier with no store says no.
     fn holds<'a>(&'a self, _blob: &'a BlobRef) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
     }
 
-    /// [`fetch`](Self::fetch) with the account of how it went. A courier that
-    /// makes no attempts reports zero, which the supervisor does not record.
     fn fetch_reported<'a>(
         &'a self,
         blob: &'a BlobRef,
@@ -81,7 +44,6 @@ pub trait BlobCourier: Send + Sync {
     }
 }
 
-/// A host with no delivery lane. Every job must already hold its own inputs.
 pub struct NoCourier;
 
 impl BlobCourier for NoCourier {
@@ -109,7 +71,6 @@ fn mesh_blob_tag(mesh_id: [u8; 32], digest: [u8; 32]) -> Vec<u8> {
     tag
 }
 
-/// This device's blobs, in the store its transport already serves.
 #[derive(Clone)]
 pub struct TransportBlobSpace {
     blobs: Arc<BlobStore>,
@@ -117,9 +78,6 @@ pub struct TransportBlobSpace {
 }
 
 impl TransportBlobSpace {
-    /// An indefinitely retained transport space for compatibility callers.
-    /// A production mesh host should use [`for_mesh`](Self::for_mesh), whose
-    /// named custody claims can be released after an accepted checkpoint.
     pub fn new(blobs: Arc<BlobStore>) -> Self {
         Self {
             blobs,
@@ -127,7 +85,6 @@ impl TransportBlobSpace {
         }
     }
 
-    /// A transport space whose blobs are retained under this mesh's own tag.
     pub fn for_mesh(blobs: Arc<BlobStore>, mesh_id: [u8; 32]) -> Self {
         Self {
             blobs,
@@ -135,13 +92,10 @@ impl TransportBlobSpace {
         }
     }
 
-    /// The underlying store, for wiring into a transport at bind time.
     pub fn store(&self) -> &Arc<BlobStore> {
         &self.blobs
     }
 
-    /// Stage bytes this device wants to hold — and, because this is the store
-    /// the router serves, wants to be able to hand out.
     pub async fn put(&self, bytes: &[u8]) -> Result<BlobRef, NamespaceError> {
         let blob = BlobRef::blake3(bytes);
         let result = match self.tag(&blob) {
@@ -159,8 +113,6 @@ impl TransportBlobSpace {
         self.blobs.has(hash).await.unwrap_or(false)
     }
 
-    /// Import a file by path. The store streams it from disk, so a model
-    /// larger than memory never passes through a `Vec`.
     pub async fn put_path(&self, path: &Path) -> Result<BlobRef, NamespaceError> {
         let backend = |err: String| NamespaceError::Backend(err);
         let byte_len = std::fs::metadata(path)
@@ -168,7 +120,6 @@ impl TransportBlobSpace {
             .len();
         let add = self.blobs.store().blobs().add_path(path);
         let hash = if self.mesh_id.is_some() {
-            // Hold the bytes with a temporary tag while the mesh tag lands.
             let held = add
                 .temp_tag()
                 .await
@@ -202,7 +153,6 @@ impl TransportBlobSpace {
         }
     }
 
-    /// Write a held blob out to a file, streamed.
     pub async fn export_path(&self, blob: &BlobRef, path: &Path) -> Result<(), NamespaceError> {
         let hash = blob_hash(blob).map_err(|err| NamespaceError::Backend(err.to_string()))?;
         self.blobs
@@ -214,7 +164,6 @@ impl TransportBlobSpace {
             .map_err(|err| NamespaceError::Backend(format!("export: {err:?}")))
     }
 
-    /// Up to `length` bytes from `offset`, and the blob's total length.
     pub async fn read_range(
         &self,
         blob: &BlobRef,
@@ -230,12 +179,6 @@ impl TransportBlobSpace {
         Ok((bytes.to_vec(), total))
     }
 
-    /// Release this mesh's custody claims for settled blobs.
-    ///
-    /// The backing store may still hold a hash because another mesh or
-    /// subsystem tagged the same content. The returned count is the number of
-    /// mesh-owned tags actually removed, which makes repeated maintenance
-    /// idempotent.
     pub async fn release(&self, blobs: &[BlobRef]) -> Result<u64, NamespaceError> {
         if self.mesh_id.is_none() {
             return Err(NamespaceError::Backend(
@@ -271,9 +214,6 @@ impl TransportBlobSpace {
 }
 
 impl BlobSource for TransportBlobSpace {
-    /// The namespace's read returns the blob whole, so this is a `Vec` by
-    /// contract. Read big blobs with [`read_range`](TransportBlobSpace::read_range)
-    /// or [`export_path`](TransportBlobSpace::export_path) instead.
     fn fetch<'a>(
         &'a self,
         blob: &'a BlobRef,
@@ -282,7 +222,6 @@ impl BlobSource for TransportBlobSpace {
             let Ok(hash) = blob_hash(blob) else {
                 return Ok(None);
             };
-            // `get_bytes` checks presence itself and says NotFound.
             match self.blobs.get_bytes(hash).await {
                 Ok(bytes) => Ok(Some(bytes.to_vec())),
                 Err(BlobError::NotFound(_)) => Ok(None),
@@ -298,7 +237,6 @@ impl BlobSink for TransportBlobSpace {
     }
 }
 
-/// The real courier: `fetch_from` over the transport the host already has.
 pub struct TransportCourier {
     transport: Arc<IrohTransport>,
     blobs: Arc<BlobStore>,
@@ -316,7 +254,6 @@ impl TransportCourier {
         }
     }
 
-    /// A courier that pins fetched bytes to one mesh's retention scope.
     pub fn for_mesh(
         transport: Arc<IrohTransport>,
         blobs: Arc<BlobStore>,
@@ -330,17 +267,12 @@ impl TransportCourier {
         }
     }
 
-    /// Take the owner's timeout and retry settings.
     pub fn with_settings(mut self, settings: DeliverySettings) -> Self {
         self.settings = settings;
         self
     }
 
     async fn fetch_once(&self, peer: PeerID, hash: BlobHash) -> Result<(), BlobError> {
-        // iroh-blobs verifies the BLAKE3 tree as it transfers, so a peer
-        // that sends the wrong bytes fails here rather than handing the
-        // namespace something it would have to catch later. Over a store on
-        // disk it asks only for the ranges still missing.
         match self.mesh_id {
             Some(mesh_id) => {
                 let tag = mesh_blob_tag(mesh_id, hash.to_bytes());
@@ -415,8 +347,6 @@ mod tests {
 
     #[tokio::test]
     async fn the_transport_store_addresses_blobs_the_way_the_mesh_does() {
-        // The whole one-store design rests on this: iroh-blobs and `BlobRef`
-        // must agree on what a blob is called.
         let space = TransportBlobSpace::new(Arc::new(BlobStore::new()));
         let bytes = b"a job's input";
         let blob = space.put(bytes).await.unwrap();

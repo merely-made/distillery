@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! First real-model run of the goal model path (P4 S3): the ESP adapter over
-//! the pinned all-MiniLM-L6-v2 checkpoint, and a calibration of
-//! `match_similarity_milli` against the frozen corpus in
-//! `tests/fixtures/goal_calibration/corpus.txt`.
-//!
-//! Ignored: the checkpoint is a 90 MB local artifact. Run on the CPU backend:
-//!
-//! `ESP_MINILM_DIR=/path/to/all-MiniLM-L6-v2 cargo test -p esp --features goal-model,bert --test goal_model_minilm -- --ignored --nocapture`
 #![cfg(all(feature = "bert", feature = "goal-model"))]
 
 use eidetic::models::recall::{RecallSourceId, RecallSourceKind, RetainedSourceText};
@@ -191,18 +177,14 @@ fn adapter_end_to_end() {
         assert_eq!(v.len(), space.dimensions);
         assert!(v.iter().all(|x| x.is_finite()) && v.iter().any(|x| *x != 0.0));
     }
-    // Prefixes are applied exactly as the space declares: with an empty
-    // prefix both roles agree; otherwise the roles must differ per prefix.
     if space.query_prefix == space.document_prefix {
         assert_eq!(q, d, "same prefix, same vectors");
     } else {
         assert_ne!(q, d, "different prefixes must change the vectors");
     }
-    // Determinism of the adapter itself.
     assert_eq!(q, embedder.embed(&texts, EmbedRole::Query).unwrap());
 }
 
-/// Lends one loaded embedder to several assessors.
 struct Shared<'a, E: GoalEmbedder>(&'a mut E);
 
 impl<E: GoalEmbedder> GoalEmbedder for Shared<'_, E> {
@@ -214,7 +196,6 @@ impl<E: GoalEmbedder> GoalEmbedder for Shared<'_, E> {
     }
 }
 
-/// One scored (goal, source) pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Row {
     id: String,
@@ -228,7 +209,6 @@ struct Row {
 fn score_all<E: GoalEmbedder>(embedder: &mut E, goals: &[String], cases: &[Case]) -> Vec<Row> {
     let mut rows = Vec::new();
     for (g, goal) in goals.iter().enumerate() {
-        // RecordOnly: S1 decides, the model's similarity is recorded.
         let settings = ModelGoalSettings {
             assess_rule: ModelAssessRule::RecordOnly,
             ..ModelGoalSettings::default()
@@ -343,23 +323,13 @@ fn summary(label: &str, mut v: Vec<i16>) {
     );
 }
 
-/// Calibrated `match_similarity_milli` for all-MiniLM-L6-v2 under the `Or`
-/// rule (see the criterion below). The test asserts that this constant is
-/// still a good threshold on the corpus (F1 within `F1_TOLERANCE` of the
-/// sweep's best, and inside the margin window), so a corpus or model change
-/// cannot silently invalidate it. A change that only moves S1's side of the
-/// sweep, such as the stop list, moves the sweep's best point but not this
-/// window, and does not fail it (2026-11-06, "Keep 220, fix test").
 const CALIBRATED_MILLI: i16 = 220;
-/// The constant's `Or` F1 may trail the sweep's best by at most this much.
 const F1_TOLERANCE: f64 = 0.01;
-/// Required distance, in thousandths, between the threshold and the nearest
-/// labelled score on the far side that it must separate.
 const MARGIN_MILLI: i16 = 75;
 
 #[test]
 #[ignore = "needs the local all-MiniLM-L6-v2 checkpoint (ESP_MINILM_DIR)"]
-#[allow(clippy::too_many_lines)] // one linear report
+#[allow(clippy::too_many_lines)]
 fn calibrate_match_similarity() {
     let (goals, cases) = parse_corpus();
     let (mut embedder, load_ms) = load_embedder();
@@ -421,8 +391,6 @@ fn calibrate_match_similarity() {
     }
 
     let all: Vec<&Row> = rows.iter().collect();
-    // Criterion: the threshold maximising F1 of the `Or` rule over a 10-milli
-    // sweep; among ties, the middle of the tied thresholds.
     let sweep: Vec<i16> = (0..=900).step_by(10).collect();
     println!("\nsweep (t: Or P/R/F1 | ModelReplaces P/R/F1):");
     for &t in &sweep {
@@ -503,7 +471,6 @@ fn calibrate_match_similarity() {
         );
     }
 
-    // Robust properties.
     let (s1, or) = (pr(&all, Rule::S1Only, chosen), pr(&all, Rule::Or, chosen));
     assert!(or.recall() >= s1.recall(), "Or can only add matches");
     let para_or = pr(&para, Rule::Or, chosen);
@@ -515,8 +482,6 @@ fn calibrate_match_similarity() {
     assert!(or.f1() >= s1.f1(), "Or does not lose F1 against S1 alone");
     let constant_f1 = or.f1();
     println!("constant {CALIBRATED_MILLI}: Or F1 {constant_f1:.3}, sweep best {best:.3}");
-    // Compared in thousandths, as the report prints them: the unrounded gap
-    // today is 0.0101 (0.8000 against 0.8101), which is the 0.01 ruled.
     let milli = |f: f64| (f * 1000.0).round() as i32;
     assert!(
         milli(best) - milli(constant_f1) <= milli(F1_TOLERANCE),
@@ -528,8 +493,6 @@ fn calibrate_match_similarity() {
         Some(CALIBRATED_MILLI),
         "the pinned weights are recognised"
     );
-    // Every unrelated source below the threshold and every paraphrase above
-    // it, each by MARGIN_MILLI.
     let max_unrelated = rows
         .iter()
         .filter(|r| r.kind == Kind::Unrelated)
@@ -550,6 +513,5 @@ fn calibrate_match_similarity() {
         "unrelated {max_unrelated}"
     );
     assert!(chosen + MARGIN_MILLI <= min_para, "paraphrase {min_para}");
-    // The generic default (500) misses most paraphrases for this model.
     assert!(pr(&para, Rule::Or, 500).recall() < 0.5);
 }

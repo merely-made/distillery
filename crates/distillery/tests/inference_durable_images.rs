@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A journaled run with images resumes when the caller supplies matching
-//! pixels (inkling-body D25, D32, D37), and the journal never holds them.
-
 #![cfg(feature = "inference-model")]
 use distillery::inference::durable::PersonaRunJournal;
 use distillery::inference::*;
@@ -25,8 +16,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// The fixture decoder behind a front that takes images: each image adds one
-/// word chosen by its hash to the prompt, so the output depends on the images.
 struct Seeing(SessionProvider<DecoderProvider>);
 
 fn session_provider() -> SessionProvider<DecoderProvider> {
@@ -67,7 +56,6 @@ fn provider() -> Box<dyn InferenceProvider> {
 }
 
 impl Seeing {
-    /// The request the fixture sees: image words in the prompt, no images.
     fn plain(request: &GenerationRequest) -> GenerationRequest {
         let mut inner = request.clone();
         for image in &request.images {
@@ -167,7 +155,6 @@ fn open(journal: &Arc<PersonaRunJournal<RedbBackend>>) -> InferenceLane {
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|window| window == needle)
 }
-/// A run of 24 pixel bytes of the first image, raw and as JSON would write it.
 fn needles() -> [Vec<u8>; 2] {
     let run = right()[0].clone();
     let run = &picture_bytes(&run)[6..30];
@@ -180,7 +167,6 @@ fn picture_bytes(image: &Image) -> Vec<u8> {
 
 #[test]
 fn a_reloaded_image_run_resumes_only_with_matching_images_and_the_journal_holds_no_pixels() {
-    // The search can see a run when it is there.
     let [raw, json] = needles();
     assert!(contains(&picture_bytes(&right()[0]), &raw));
     assert!(contains(&serde_json::to_vec(&picture_bytes(&right()[0])).unwrap(), &json));
@@ -199,7 +185,6 @@ fn a_reloaded_image_run_resumes_only_with_matching_images_and_the_journal_holds_
 
     let second = journal(&path);
     let lane = open(&second);
-    // Reloaded without pixels: it waits, it does not run or fail.
     std::thread::sleep(Duration::from_millis(150));
     let held = lane.runs().runs[0].clone();
     assert_eq!(held.state, RunStateV1::Paused);
@@ -216,14 +201,12 @@ fn a_reloaded_image_run_resumes_only_with_matching_images_and_the_journal_holds_
         assert_eq!(now.state, RunStateV1::Paused, "{name}");
         assert_eq!(now.continuations, held.continuations, "{name}");
     }
-    // The plain call refuses too, by name, and does not queue the run.
     assert!(matches!(lane.resume("one", "manual"), Err(InferenceLaneError::Images(_))));
     assert_eq!(lane.runs().runs[0].state, RunStateV1::Paused);
 
     lane.resume_with_images("one", "images", &right()).unwrap();
     let run = wait(&lane, |run| run.state.is_terminal());
 
-    // Same tokens as a run that was never interrupted.
     let expected =
         provider().generate_checkpointed(&sample(right()), None, &mut |_| Ok(()), &mut || false).unwrap();
     assert_eq!(run.state, RunStateV1::Finished, "{run:?}");
@@ -238,7 +221,6 @@ fn a_reloaded_image_run_resumes_only_with_matching_images_and_the_journal_holds_
     let kept: GenerationCheckpoint = serde_json::from_slice(&second.resolve_evidence_blob(cp).unwrap().unwrap()).unwrap();
     assert_eq!(kept.token_ids, expected.token_ids);
 
-    // No pixels in what was kept: every record, the evidence, the sealed ops.
     let mut clear = Vec::new();
     for record in second.load().unwrap() {
         clear.push(serde_json::to_vec(&record).unwrap());

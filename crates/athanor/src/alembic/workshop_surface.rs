@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The same retained evidence-brief controls for every embedding host.
-//! Queued actions are requests; the owner supplies live gates and persistence.
-
 use crate::alembic::workshop::{
     Control, Digest, InstallationStatus, Review, RunStatus, Source, WorkshopView,
 };
@@ -59,8 +50,6 @@ pub struct SurfaceState {
     pub view: Option<WorkshopView>,
     pub choices: Vec<SourceChoice>,
     pub busy: bool,
-    /// The owner has permanently retired this window's private binding.
-    /// A fresh owner/window is required; pending local actions carry source data.
     pub owner_retired: bool,
     pub status: String,
     pub error: Option<String>,
@@ -85,11 +74,7 @@ impl SurfaceState {
     pub fn take_actions(&mut self) -> Vec<SurfaceAction> {
         std::mem::take(&mut self.actions)
     }
-    /// Merge an asynchronous owner observation without undoing a newer local
-    /// selection. A replacement version requires a fresh selection.
     pub fn apply_owner_update(&mut self, mut update: Self) {
-        // Retirement is terminal for this window. A queued older DTO cannot
-        // bring private content or source-bearing actions back after lock.
         if self.owner_retired {
             return;
         }
@@ -116,8 +101,6 @@ impl SurfaceState {
         if self.owner_retired {
             return;
         }
-        // Coalesce identical unhandled UI activations. Durable identity and
-        // target deduplication remain the domain and owner's responsibility.
         if !self.actions.contains(&action) {
             self.actions.push(action);
         }

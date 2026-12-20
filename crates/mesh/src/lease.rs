@@ -1,60 +1,22 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Lease vocabulary: the facts a lending device signs, and what the fold keeps.
-//!
-//! **Authority (settled at the M3a gate).** The job author signs [`LeaseTerms`]
-//! into the spec once, at post time. The deterministic claim winner for an
-//! epoch then authors its *own* grant, valid only inside that envelope. Author
-//! authority is therefore exercised while the author is online and stays valid
-//! after it goes away — the alternative, granting each lease by hand, stalls
-//! every job whose author closed the lid.
-//!
-//! **No clocks in the fold.** Every rule here compares one *signed* timestamp
-//! with another: a grant for epoch N+1 is admissible when its `granted_at_ms`
-//! is at or past epoch N's signed end. Liveness — the only question that needs
-//! "now" — lives in [`crate::projection`] and takes the observation time as an
-//! argument.
-//!
-//! **Trusted-ring assumption.** A device could claim with a far-future `at_ms`
-//! and reserve later epochs for itself. Inside the own-devices ring that is a
-//! misconfiguration, not an attack, and the projection will not treat the
-//! matching grant as live until that time actually arrives. The kith plan, which
-//! widens the ring beyond one owner, has to revisit it.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// A lease's identity: the hash of the operation that granted it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct LeaseId(pub [u8; 32]);
 
-/// Longest lease window a job may authorize (24 hours).
 pub const MAX_LEASE_DURATION_MS: u64 = 24 * 60 * 60 * 1000;
-/// Shortest heartbeat interval a job may demand.
 pub const MIN_HEARTBEAT_MS: u64 = 1_000;
-/// Most consecutive missed heartbeats a job may tolerate.
 pub const MAX_MISS_ALLOWANCE: u32 = 60;
 
-/// The envelope the job author signs. A holder picks its window inside this and
-/// cannot exceed it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseTerms {
-    /// Longest window a single grant may claim.
     pub max_duration_ms: u64,
-    /// How often the holder must publish a heartbeat.
     pub heartbeat_ms: u64,
-    /// Consecutive intervals of silence an observer tolerates before calling
-    /// the lease lapsed.
     pub miss_allowance: u32,
 }
 
 impl LeaseTerms {
-    /// A window with heartbeats every `heartbeat_ms` and three misses allowed.
     pub const fn new(max_duration_ms: u64, heartbeat_ms: u64) -> Self {
         Self {
             max_duration_ms,
@@ -76,15 +38,12 @@ impl LeaseTerms {
         Ok(())
     }
 
-    /// How long an observer waits after the last sign of life before calling a
-    /// lease silent.
     pub fn silence_window_ms(&self) -> u64 {
         self.heartbeat_ms
             .saturating_mul(u64::from(self.miss_allowance))
     }
 }
 
-/// Why lease terms were refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LeaseTermsError {
     #[error("lease duration {0}ms is outside 1..={MAX_LEASE_DURATION_MS}")]
@@ -95,64 +54,37 @@ pub enum LeaseTermsError {
     MissAllowance(u32),
 }
 
-/// What a holder is doing under its lease, as distinct from how far it has got.
-///
-/// A device that is fetching a job's inputs looks exactly like a device that
-/// has stalled if all it can report is a counter — and transfer time is lease
-/// time. This is the difference between "slow" and "stuck".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LeaseActivity {
-    /// Pulling granted inputs this device did not already hold.
     Fetching,
-    /// Decoding and validating them.
     Preparing,
-    /// Doing the work. The default, because a pre-H1 heartbeat carried no
-    /// activity and every one of them was a run.
     #[default]
     Running,
-    /// Reaching a checkpoint boundary before stopping.
     Checkpointing,
 }
 
 impl LeaseActivity {
-    /// Whether this is the encoding-invisible default. A [`LeaseProgress`] can
-    /// ride inside a retention snapshot, which is re-encoded and hashed, so the
-    /// field has to disappear when it says nothing new.
     pub fn is_running(&self) -> bool {
         matches!(self, Self::Running)
     }
 }
 
-/// What a holder reports about how far it has got. Resource-defined units; the
-/// mesh only carries them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseProgress {
     pub done: u64,
-    /// `0` when the resource cannot say how much work there is.
     pub total: u64,
-    /// Whether a resumable checkpoint exists on the holder's device. It is
-    /// **local**: no other device can start from it until a blob lane exists.
     pub checkpoint_held: bool,
-    /// Which phase the run is in. Skipped when `Running` so a snapshot written
-    /// before H1 still hashes to the bytes its checkpoint committed to.
     #[serde(default, skip_serializing_if = "LeaseActivity::is_running")]
     pub activity: LeaseActivity,
 }
 
-/// Why a holder gave the lease back. About the *work*.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReleaseReason {
-    /// The holder decided not to continue, without failing.
     Yielded,
-    /// The run errored.
     Failed,
-    /// A granted input is not held by this device. Not unreliability: blob
-    /// delivery is a host lane the mesh does not yet provide.
     InputUnavailable,
 }
 
-/// Why a device's own owner took the hardware back. About the *device*, never
-/// about the worker — none of these is a reliability signal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReclaimReason {
     ForegroundActivity,
@@ -165,7 +97,6 @@ pub enum ReclaimReason {
     Manual,
 }
 
-/// How an epoch ended, by its own signed fact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LeaseEnd {
     Released { reason: ReleaseReason, at_ms: u64 },
@@ -182,44 +113,32 @@ impl LeaseEnd {
         }
     }
 
-    /// Whether this end closes the job rather than opening the next epoch.
     pub fn is_final(&self) -> bool {
         matches!(self, Self::Completed { .. })
     }
 }
 
-/// One granted lease and everything admissible that happened under it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseEpoch {
     pub epoch: u32,
     pub lease: LeaseId,
-    /// The granting operation's author — the holder. Never a wire field, so it
-    /// cannot be forged.
     pub holder: [u8; 32],
     pub granted_at_ms: u64,
     pub expires_at_ms: u64,
-    /// Latest admissible heartbeat, or `granted_at_ms` when none has arrived.
     pub last_seen_ms: u64,
     pub progress: LeaseProgress,
     pub end: Option<LeaseEnd>,
 }
 
 impl LeaseEpoch {
-    /// The signed instant at which this epoch stopped binding the job: its end
-    /// fact if it has one, otherwise its expiry.
     pub fn boundary_ms(&self) -> u64 {
         self.end.map_or(self.expires_at_ms, |end| end.at_ms())
     }
 
-    /// Whether `at_ms` falls inside the granted window. Used to refuse facts
-    /// authored outside the lease they name — a comparison of signed values.
     pub fn covers(&self, at_ms: u64) -> bool {
         at_ms >= self.granted_at_ms && at_ms <= self.expires_at_ms
     }
 
-    /// Whether this epoch has stopped being live by `at_ms`, and why. The only
-    /// function here that takes an observation time; everything else compares
-    /// signed values. `skew_ms` slack always favours the holder.
     pub fn lapse_at(&self, at_ms: u64, terms: &LeaseTerms, skew_ms: u64) -> Option<LapseWindow> {
         if at_ms >= self.expires_at_ms.saturating_add(skew_ms) {
             return Some(LapseWindow::Expired);
@@ -235,20 +154,12 @@ impl LeaseEpoch {
     }
 }
 
-/// Which boundary a lease fell off. [`crate::projection`] names these for
-/// callers; this is the raw comparison.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LapseWindow {
-    /// Past the signed window.
     Expired,
-    /// Inside the window, but out of contact.
     Silent,
 }
 
-/// Every admissible lease fact for one job, in epoch order.
-///
-/// Empty for a job with no lease terms, which is why it is skipped on the wire:
-/// an M1/M2 snapshot must still hash to the bytes its checkpoint committed to.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseRecord {
     epochs: Vec<LeaseEpoch>,
@@ -263,7 +174,6 @@ impl LeaseRecord {
         &self.epochs
     }
 
-    /// The highest granted epoch.
     pub fn current(&self) -> Option<&LeaseEpoch> {
         self.epochs.last()
     }
@@ -276,8 +186,6 @@ impl LeaseRecord {
         self.epochs.iter().find(|e| e.lease == lease)
     }
 
-    /// The signed instant from which a claim may target the next epoch, and the
-    /// epoch number it would target. `None` once the job has completed.
     pub fn next_epoch(&self) -> Option<(u32, u64)> {
         match self.epochs.last() {
             None => Some((0, 0)),
@@ -286,8 +194,6 @@ impl LeaseRecord {
         }
     }
 
-    /// Whether a grant for `epoch` at `granted_at_ms` may follow what is already
-    /// retained. Pure: signed value against signed value.
     pub fn accepts_grant(&self, epoch: u32, granted_at_ms: u64) -> bool {
         match self.next_epoch() {
             Some((next, boundary)) => epoch == next && granted_at_ms >= boundary,
@@ -295,8 +201,6 @@ impl LeaseRecord {
         }
     }
 
-    /// Append an already-validated epoch. `pub` so a test can build a record
-    /// the fold would have produced.
     pub fn push_epoch(&mut self, epoch: LeaseEpoch) {
         self.epochs.push(epoch);
     }
@@ -306,7 +210,6 @@ impl LeaseRecord {
     }
 }
 
-/// A grant gathered from the log, before the chain rules are applied.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GrantFact {
     pub operation: [u8; 32],
@@ -316,7 +219,6 @@ pub(crate) struct GrantFact {
     pub expires_at_ms: u64,
 }
 
-/// A fact authored under an existing lease.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LeaseFact {
     pub operation: [u8; 32],
@@ -332,8 +234,6 @@ pub(crate) enum LeaseFactBody {
     End(LeaseEnd),
 }
 
-/// Everything the fold gathered about one job's leases, keyed so that ties
-/// resolve by operation hash on every peer.
 #[derive(Default)]
 pub(crate) struct GatheredLeases {
     pub grants: BTreeMap<[u8; 32], GrantFact>,
@@ -341,28 +241,13 @@ pub(crate) struct GatheredLeases {
 }
 
 impl GatheredLeases {
-    /// Build the epoch chain. `winner_for(from_ms, until_ms)` supplies the
-    /// deterministic claim winner among claims proposed in that signed window;
-    /// the chain refuses any grant whose author is not that winner.
-    ///
-    /// The window is closed at both ends on purpose. Bounded below by the
-    /// previous epoch's end, a stale claim cannot ride into a new epoch;
-    /// bounded above by the grant's own `granted_at_ms`, a claim authored
-    /// *later* cannot retroactively unseat a lease that is already running. A
-    /// holder can only ever narrow the field against itself.
-    ///
-    /// `record` is whatever a retention checkpoint already settled; pass
-    /// `LeaseRecord::default()` to build the chain from nothing.
     pub fn resolve(
         &self,
         mut record: LeaseRecord,
         terms: &LeaseTerms,
         winner_for: impl Fn(u64, u64) -> Option<[u8; 32]>,
     ) -> LeaseRecord {
-        // Facts that arrived after the checkpoint still belong to its epoch.
         self.apply_facts(&mut record);
-        // Grants are keyed by operation hash, so a peer that saw them in a
-        // different order still walks them in the same order.
         let mut pending: Vec<&GrantFact> = self.grants.values().collect();
         pending.sort_by_key(|grant| (grant.epoch, grant.granted_at_ms, grant.operation));
 
@@ -397,7 +282,6 @@ impl GatheredLeases {
         record
     }
 
-    /// Fold the heartbeats and end facts belonging to the newest epoch into it.
     fn apply_facts(&self, record: &mut LeaseRecord) {
         let Some(current) = record.last_mut() else {
             return;
@@ -432,16 +316,12 @@ impl GatheredLeases {
             current.last_seen_ms = current.last_seen_ms.max(at_ms);
             current.progress = progress;
         }
-        // The earliest end is the moment the lease actually stopped, whether it
-        // came from this batch or from a checkpoint.
         if let Some((_, _, end)) = earliest_end
             && current.end.is_none_or(|held| end.at_ms() < held.at_ms())
         {
             current.end = Some(end);
         }
         if let Some(end) = current.end {
-            // A heartbeat authored after the lease ended is not evidence of
-            // life under it.
             current.last_seen_ms = current.last_seen_ms.min(end.at_ms());
         }
     }
@@ -602,7 +482,6 @@ mod tests {
         let record = gathered(
             vec![grant(1, 9, 0, 100, 1_000)],
             vec![
-                // Another device's heartbeat for this lease.
                 fact(
                     2,
                     8,
@@ -615,7 +494,6 @@ mod tests {
                         activity: LeaseActivity::Running,
                     }),
                 ),
-                // The holder's own heartbeat, after the window closed.
                 fact(
                     3,
                     9,

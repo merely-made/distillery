@@ -1,25 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Tiny deterministic models shared by ESP and its integration-test consumers.
-//!
-//! This development-only package supplies test data without a model runtime.
-//! ESP and downstream integration tests share one decoder helper implementation.
-//! The bundled template and MoE assets are versioned qualification snapshots;
-//! they do not acquire model weights or depend on the ESP runtime package.
-
 pub mod decoder;
 
-/// ESP's literal SmolLM2 instruction template, before test-specific shortening.
 pub const SMOLLM2_INSTRUCT_V1: &[u8] = include_bytes!("../fixtures/smollm2-instruct-v1.json");
 
-/// Configuration for the tiny Qwen2 mixture-of-experts qualification model.
 pub const QWEN2_MOE_CONFIG_JSON: &str = include_str!("../fixtures/qwen2_moe/config.json");
 
-/// Safetensors weights matching [`QWEN2_MOE_CONFIG_JSON`].
 pub const QWEN2_MOE_WEIGHTS: &[u8] = include_bytes!("../fixtures/qwen2_moe/model.safetensors");
 
 #[cfg(test)]

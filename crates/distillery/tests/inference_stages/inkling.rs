@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The small Inkling model's layers in two stages on two endpoints in this
-//! process, leased through the mesh and chained over protocol v2
-//! (inkling-body D55's one-machine gate). The stages read the fixture
-//! directory, or layer libraries each holding one stage's pieces (D60); a
-//! stage that cannot rewind restarts the run, which the chain records (D70).
-
 use std::sync::atomic::AtomicBool;
 
 use super::*;
@@ -24,7 +12,6 @@ use esp::infer::inkling::{
 
 const LOADER: &str = "burn-flex";
 const SESSION: &str = "inkling-tiny";
-/// One stage before the loop, the loop and the rest on the other.
 const RANGES: [LayerRange; 2] = [
     LayerRange { first: 0, end: 6 },
     LayerRange { first: 6, end: 24 },
@@ -65,14 +52,11 @@ fn directory_factory() -> Arc<StageFactory> {
     )
 }
 
-/// What a run over two stage services left behind.
 struct Outcome {
     traffic: StageTraffic,
     refusals: Vec<Option<String>>,
 }
 
-/// Serve `RANGES` from `factories` on two endpoints, then generate greedy and
-/// seeded through them, each run's tokens equal to the whole body's.
 async fn two_endpoints(factories: Vec<Arc<StageFactory>>, row: ManifestId) -> Outcome {
     let identities: Vec<_> = [151, 152, 153]
         .into_iter()
@@ -284,7 +268,6 @@ async fn two_endpoints(factories: Vec<Arc<StageFactory>>, row: ManifestId) -> Ou
         let stages = InklingChain::new(chain.clone(), config()).unwrap();
         let checkpoint = Checkpoint::open(&inkling_fixture(), &config()).unwrap();
         let device = DecoderDevice::flex();
-        // The head drafts on the coordinator; wrong drafts rewind the stages.
         let staged = InklingModel::load_staged(
             checkpoint,
             &inkling_settings(DraftPlacement::Cpu),
@@ -363,7 +346,6 @@ async fn two_endpoints_chain_inkling_stages_and_commit_the_whole_bodys_tokens() 
     assert!(outcome.traffic.restarts.is_empty());
 }
 
-/// Copy one manifest and its bytes, as a courier delivers them.
 async fn copy(from: &mut dyn eidetic::Store, to: &mut dyn eidetic::Store, id: ManifestId) {
     let manifest = eidetic::manifest::load_manifest(from, id)
         .await
@@ -404,7 +386,6 @@ async fn stages_load_from_libraries_holding_only_their_own_pieces() {
         for (piece, _) in &needed.pieces {
             copy(&mut whole, &mut part, pieces.get(*piece).unwrap().blob).await;
         }
-        // Every other piece is absent, so a read of one would fail the stage.
         let missing = missing_pieces(&mut part, &all).await.unwrap();
         assert_eq!(missing.len(), all.len() - needed.pieces.len(), "{range:?}");
         factories.push(inkling_library_stage_factory(
@@ -425,7 +406,6 @@ async fn stages_load_from_libraries_holding_only_their_own_pieces() {
     assert!(outcome.traffic.restarts.is_empty());
 }
 
-/// An Inkling stage whose first rewind fails.
 struct FailFirstRewind {
     stage: InklingStage,
     failed: AtomicBool,
@@ -466,7 +446,6 @@ async fn a_failed_stage_rewind_restarts_the_run_and_is_recorded() {
         }))
     });
     let row = ManifestId::of_blob(b"inkling-tiny fixture");
-    // The tokens equal the whole body's (checked inside) despite the restart.
     let outcome = two_endpoints(vec![directory_factory(), failing], row).await;
     let restarts = &outcome.traffic.restarts;
     assert_eq!(restarts.len(), 1, "{restarts:?}");

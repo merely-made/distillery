@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Flat vector index — `O(N)` per query.
-//!
-//! Suitable for graphs up to ~10k nodes; an HNSW-backed implementation will
-//! follow once scale becomes a real constraint. The flat shape keeps the
-//! crate dependency-free and trivially correct.
-//!
-//! The stored representation is a type parameter ([`IndexVector`]), defaulting
-//! to dense `Vec<f32>`. [`SparseIndex`](crate::embed::SparseIndex) is the same
-//! index over [`SparseVector`](crate::embed::SparseVector); both share this
-//! one `nearest` and one [`SimilarityMetric`] surface.
-
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -23,32 +6,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::embed::provider::SimilarityMetric;
 
-/// Reasons an index operation could fail.
 #[derive(Debug, Clone, PartialEq)]
 pub enum IndexError {
-    /// Inserted vector dimension did not match the index dimension.
     DimensionMismatch { expected: usize, got: usize },
-    /// Empty input where a non-empty was required (e.g. `nearest` with `k=0`).
     EmptyInput,
 }
 
-/// A representation a [`VectorIndex`] can store and score.
-///
-/// Two implementations ship: dense `Vec<f32>` (queried by `&[f32]`, the
-/// historical surface) and [`SparseVector`](crate::embed::SparseVector).
-/// Adding a third means writing this trait, not a second index.
 pub trait IndexVector {
-    /// The query form. Dense takes an unsized slice so callers keep passing
-    /// `&[f32]`, `&Vec<f32>` or `&[f32; N]` unchanged.
     type Query: ?Sized;
 
-    /// Dimension of the space this vector lives in.
     fn dimensions(&self) -> usize;
 
-    /// Dimension a query claims, for the index's mismatch check.
     fn query_dimensions(query: &Self::Query) -> usize;
 
-    /// Raw metric value between a query and a stored vector.
     fn score(metric: SimilarityMetric, query: &Self::Query, stored: &Self) -> f32;
 }
 
@@ -68,13 +38,6 @@ impl IndexVector for Vec<f32> {
     }
 }
 
-/// Flat vector index keyed by `K`, over representation `V`.
-///
-/// Insertion overwrites any prior entry at the same key. Removal returns the
-/// previous vector if present.
-///
-/// Serializable when `K` and `V` are, so a caller can persist the index
-/// through its own store.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VectorIndex<K: Hash + Eq + Clone, V = Vec<f32>> {
     dimensions: usize,
@@ -119,7 +82,6 @@ impl<K: Hash + Eq + Clone, V> VectorIndex<K, V> {
         self.entries.contains_key(key)
     }
 
-    /// Iterate `(key, vector)` pairs in arbitrary order.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries.iter()
     }
@@ -141,14 +103,6 @@ impl<K: Hash + Eq + Clone, V: IndexVector> VectorIndex<K, V> {
         Ok(())
     }
 
-    /// Find the `k` keys whose vectors are most similar to `query`.
-    /// Returns `(key, score)` pairs sorted best-first per the index metric.
-    /// `score` is the raw metric value (cosine ∈ [-1, 1], dot product
-    /// unbounded, euclidean ≥ 0).
-    ///
-    /// Equal scores order by key, so the result is a function of the corpus
-    /// and not of hash-map iteration order: two indexes holding the same
-    /// entries return the same top-`k` in the same order.
     pub fn nearest(&self, query: &V::Query, k: usize) -> Result<Vec<(K, f32)>, IndexError>
     where
         K: Ord,
@@ -202,8 +156,6 @@ fn euclidean(a: &[f32], b: &[f32]) -> f32 {
         .sqrt()
 }
 
-/// Rank order: best score first per `metric`, equal scores by key. Total, so
-/// an unstable sort is safe and the ordering is reproducible.
 pub(crate) fn rank_order<K: Ord>(
     metric: SimilarityMetric,
     a: &(K, f32),
@@ -214,14 +166,11 @@ pub(crate) fn rank_order<K: Ord>(
     } else {
         a.1.partial_cmp(&b.1)
     };
-    // NaN cannot be ordered against anything; the key still decides.
     by_score
         .unwrap_or(Ordering::Equal)
         .then_with(|| a.0.cmp(&b.0))
 }
 
-/// Keep the best `k` in rank order. Partial sort — the tail past `k` is
-/// partitioned, never ordered.
 pub(crate) fn select_top<K: Ord>(scored: &mut Vec<(K, f32)>, k: usize, metric: SimilarityMetric) {
     if k < scored.len() {
         scored.select_nth_unstable_by(k, |a, b| rank_order(metric, a, b));
@@ -358,9 +307,9 @@ mod tests {
         idx.insert(1, vec![0.0, 0.0]).unwrap();
         idx.insert(2, vec![10.0, 10.0]).unwrap();
         let result = idx.nearest(&[0.0, 0.1], 2).unwrap();
-        assert_eq!(result[0].0, 1); // closer to origin
+        assert_eq!(result[0].0, 1);
         assert_eq!(result[1].0, 2);
-        assert!(result[0].1 < result[1].1); // smaller distance is better
+        assert!(result[0].1 < result[1].1);
     }
 
     #[test]
@@ -394,8 +343,6 @@ mod tests {
 
     #[test]
     fn ties_order_by_key_regardless_of_insertion_order() {
-        // Same corpus, opposite insertion orders: identical scores throughout,
-        // so only the tiebreak can decide, and it must decide the same way.
         let build = |keys: &[u32]| {
             let mut idx = VectorIndex::<u32>::new(2, SimilarityMetric::Cosine);
             for &k in keys {

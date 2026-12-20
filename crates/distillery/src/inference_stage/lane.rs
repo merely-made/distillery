@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Actor composition for stage placement with local streamed recovery.
-
 use super::{StageChain, StageFallbackProvider};
 use crate::inference::{InferenceLane, RunJournal, borrow_layer_source, library_layer_source};
 use esp::infer::decoder::DecoderDevice;
@@ -15,25 +7,15 @@ use esp::infer::{GenerationRequest, InferError, InferenceProvider, ModelCapabili
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-/// The host supplies newly leased, admitted stages for this exact session.
-/// Called on the actor thread for each generation/resume. The host may use
-/// its Tokio handle to post/wait for mesh leases; no private prompt is passed.
 pub type StageChainFactory =
     dyn Fn(&ResolvedInferenceRow) -> Result<Arc<StageChain>, InferError> + Send + Sync;
 
-/// Coordinator placement. GPU construction retains the resident's foreground
-/// trainer-reclaim guard through the last stage close and local tensor drain.
 pub enum StagedLaneDevice {
-    /// NdArray for legacy f32 rows, Flex for explicit qualified format rows.
     Cpu,
     #[cfg(feature = "inference-gpu")]
-    /// Probed discrete (else integrated) GPU under the resident's existing foreground owner.
     Gpu(crate::gpu::GpuAccess),
 }
 
-/// Compose the ordinary resident actor/journal with an explicit leased stage
-/// plan. This is an embedding API; it does not discover peers or grant them
-/// keys. Existing journals still enforce exact-session resume and lock pause.
 pub fn open_staged_library_lane_with_journal<B: eidetic::Store + Send + 'static>(
     library: Arc<tokio::sync::Mutex<B>>,
     row: eidetic::ManifestId,
@@ -55,8 +37,6 @@ pub fn open_staged_library_lane_with_journal<B: eidetic::Store + Send + 'static>
     )
 }
 
-/// Select whole-model residence within the owner's payload budget, otherwise
-/// use discovered leased stages, then the existing same-session streaming rung.
 pub fn open_automatic_library_lane_with_journal<B: eidetic::Store + Send + 'static>(
     library: Arc<tokio::sync::Mutex<B>>,
     row: eidetic::ManifestId,
@@ -329,8 +309,6 @@ impl InferenceProvider for LibraryStages {
             Ok(result)
         }))
         .unwrap_or_else(|_| Err(InferError::Backend("staged generation panicked".into())));
-        // Includes panic/failure/pause. Foreground ownership ends only after
-        // the scoped provider, its KV, and shared tensors have been dropped.
         self.device
             .sync()
             .map_err(|e| InferError::Backend(format!("staged coordinator drain: {e}")))?;

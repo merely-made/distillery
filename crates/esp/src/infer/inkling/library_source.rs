@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Tensor bytes served from library pieces. A piece is fetched whole (the
-//! store reads blobs whole), checked against its content id and its tensors
-//! against the checkpoint's table, and kept until another piece is asked
-//! for. Each layer's NVFP4 denominator is kept once its layer piece is read,
-//! so an expert read does not fetch the layer piece again.
-
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -24,8 +12,6 @@ use super::source::{TensorSource, Tensors, gapless};
 use crate::infer::InferError;
 use crate::infer::layer_library::LayerArtifact;
 
-/// Fetches a piece's bytes, for example with [`LayerArtifact::read`] on a
-/// store the caller holds.
 pub type PieceFetch = Box<dyn FnMut(&LayerArtifact) -> Result<Vec<u8>, InferError> + Send>;
 
 struct Held {
@@ -39,7 +25,6 @@ pub(super) struct LibrarySource {
     pieces: Arc<InklingPieces>,
     fetch: Arc<Mutex<PieceFetch>>,
     experts: usize,
-    /// Serve every name from this piece (the head file), else route by name.
     only: Option<Piece>,
     held: Option<Held>,
     kept: HashMap<String, Vec<u8>>,
@@ -76,7 +61,6 @@ impl LibrarySource {
         Ok(self.held.as_ref().expect("held above"))
     }
 
-    /// Copy bytes `range` of `name` in `piece`, whose shape there is `shape`.
     fn copy(&mut self, piece: Piece, name: &str, info: &TensorInfo, shape: &[usize], range: Range<usize>, out: &mut [u8])
     -> Result<(), InferError> {
         let held = self.load(piece)?;
@@ -104,7 +88,6 @@ impl TensorSource for LibrarySource {
         match home {
             Home::Whole(piece) => self.copy(piece, name, info, &info.shape.clone(), range, out),
             Home::PerExpert(layer) => {
-                // A range may span experts; each slice comes from its own piece.
                 let slice = (info.data_offsets.1 - info.data_offsets.0) / self.experts;
                 let mut shape = info.shape.clone();
                 shape[0] = 1;

@@ -1,23 +1,10 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! JSON Schema in front of [`OutputGrammar`] (decision-driver D7).
-//!
-//! A bounded subset compiles into the existing grammar variants, so replay,
-//! forced spans and private-text clearing are unchanged. Output is compact
-//! JSON with object members in sorted name order. Every document the grammar
-//! accepts satisfies the schema; the reverse is narrower in one place: a
-//! string is nonempty and `maxLength` bounds its UTF-8 bytes, not its
-//! characters. Anything outside the subset is refused by keyword.
 use super::{InferError, OutputGrammar};
 use serde_json::{Map, Value};
 
-/// Nesting the grammar compiler accepts (`decoder::constraint`).
 const MAX_DEPTH: usize = 24;
 const MAX_ALTERNATIVES: usize = 64;
 const ANNOTATIONS: &[&str] = &["description", "title"];
 
-/// Compile `schema` into a grammar whose accepted documents all satisfy it.
 pub fn grammar_from_schema(schema: &Value) -> Result<OutputGrammar, InferError> {
     let grammar = compile(schema, "$")?;
     if depth(&grammar) > MAX_DEPTH {
@@ -26,8 +13,6 @@ pub fn grammar_from_schema(schema: &Value) -> Result<OutputGrammar, InferError> 
     Ok(grammar)
 }
 
-/// Check `value` against `schema` under the rules [`grammar_from_schema`]
-/// compiles. The error names the first failing path.
 pub fn validate_against_schema(schema: &Value, value: &Value) -> Result<(), InferError> {
     grammar_from_schema(schema)?;
     check(schema, value, "$").map_err(InferError::InvalidRequest)
@@ -50,7 +35,6 @@ fn lit(value: impl Into<String>) -> OutputGrammar {
     }
 }
 
-/// A flat sequence with adjacent literals merged, so syntax stays one span.
 fn seq(parts: Vec<OutputGrammar>) -> OutputGrammar {
     let mut items: Vec<OutputGrammar> = Vec::new();
     let flat = parts.into_iter().flat_map(|part| match part {
@@ -106,7 +90,6 @@ fn depth(grammar: &OutputGrammar) -> usize {
     }
 }
 
-/// Refuse any keyword outside `allowed` (annotations aside) by name.
 fn only(object: &Map<String, Value>, path: &str, allowed: &[&str]) -> Result<(), InferError> {
     match object
         .keys()
@@ -117,7 +100,6 @@ fn only(object: &Map<String, Value>, path: &str, allowed: &[&str]) -> Result<(),
     }
 }
 
-/// The JSON text of a scalar `const` or `enum` member.
 fn scalar(value: &Value, path: &str) -> Result<String, InferError> {
     let integral = value.as_number().is_none_or(|n| n.is_i64() || n.is_u64());
     if value.is_array() || value.is_object() || !integral {
@@ -218,8 +200,6 @@ fn compile(schema: &Value, path: &str) -> Result<OutputGrammar, InferError> {
             if min > max {
                 return Err(invalid(path, "minItems exceeds maxItems"));
             }
-            // Unrolled from the last slot back: after `placed` items the list
-            // closes, or takes one more where the bounds allow it.
             let mut rest = lit("]");
             for placed in (1..max).rev() {
                 let more = seq(vec![lit(","), item.clone(), rest]);
@@ -281,7 +261,6 @@ fn compile(schema: &Value, path: &str) -> Result<OutputGrammar, InferError> {
     }
 }
 
-/// Exactly the decimal integers in `low..=high`, with no leading zeros.
 fn integers(path: &str, low: i128, high: i128) -> Result<OutputGrammar, InferError> {
     let mut parts = Vec::new();
     if low < 0 {
@@ -311,7 +290,6 @@ fn digit_run(path: &str, from: u8, to: u8) -> Result<OutputGrammar, InferError> 
     choice(path, (from..=to).map(|digit| lit(char::from(digit))).collect())
 }
 
-/// Digit strings of one width between `low` and `high`, both inclusive.
 fn between(path: &str, low: &[u8], high: &[u8]) -> Result<OutputGrammar, InferError> {
     let text = |digits: &[u8]| lit(String::from_utf8_lossy(digits).into_owned());
     if low == high {
@@ -423,7 +401,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Every document a string-free grammar accepts; strings stand in as "x".
     fn expand(grammar: &OutputGrammar) -> Vec<String> {
         match grammar {
             OutputGrammar::Literal { value } => vec![value.clone()],
@@ -477,7 +454,6 @@ mod tests {
              "properties": {"op": {"const": "stop"}, "done": {"type": "boolean"}}}
         ]});
         let documents = expand(&grammar_from_schema(&schema).unwrap());
-        // 12 passages x 3 weights x (1 + 2 + 4) tag lists, plus 2 stops.
         assert_eq!(documents.len(), 12 * 3 * 7 + 2);
         assert!(documents.contains(&r#"{"done":true,"op":"stop"}"#.to_string()));
         for document in documents {

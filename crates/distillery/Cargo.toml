@@ -11,7 +11,6 @@ keywords = ["inference", "embedding", "mesh", "harness", "compute"]
 categories = ["concurrency"]
 
 [dependencies]
-# The resident holds the overlay (`IrohOverlay`) it mounts on its carrier.
 murm-sync.workspace = true
 tracing = { workspace = true, optional = true }
 stickleback = { workspace = true, optional = true }
@@ -33,8 +32,6 @@ scenomise.workspace = true
 scenotime.workspace = true
 eidetic = { workspace = true, optional = true }
 eidetic-search = { workspace = true, optional = true }
-# The decoder half is named by the features that need it (`trainer`,
-# `flora`), so `inference` can carry the actor without the Burn stack.
 esp = { workspace = true, optional = true }
 armillary.workspace = true
 apparatus-core = { workspace = true, features = ["serde"], optional = true }
@@ -48,49 +45,27 @@ thiserror = "2"
 toml = "1"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 p2panda-core = { package = "p2mere-core", version = ">=0.13.0" }
-# `directory`: a listed device's carrier key, looked up in its persona's
-# documents (persona document D45).
 transport = { workspace = true, features = ["directory"] }
 burn-backend = { version = "=0.23.0-pre.3", optional = true }
 burn-ir = { version = "=0.23.0-pre.3", optional = true }
 burn-remote = { version = "=0.23.0-pre.3", default-features = false, features = ["client", "server", "iroh"], optional = true }
 iroh = { version = "1.0.3", optional = true }
-# `custodian`: a listed device's keys and documents from the installed
-# custodian (persona document D52).
 castellan-client = { workspace = true, features = ["client"], optional = true }
 ostiary = { workspace = true, optional = true }
 
 [features]
 default = []
-# The mesh host's keys through the installed custodian (`CustodianMesh`).
 custodian = ["dep:castellan-client", "dep:ostiary"]
-# The headless host reads a master seed file: tests and fixtures only
-# (persona document D52). Off by default.
 seed-identity = []
 remote = ["dep:burn-backend", "dep:burn-ir", "dep:burn-remote", "dep:iroh"]
 trainer = ["dep:esp", "esp/decoder-lora", "dep:eidetic", "dep:pollster", "dep:safetensors", "tokio/rt"]
-# The trainer on the local discrete GPU. Additive over `trainer`: it turns on
-# esp's wgpu decoder backend and the adapter probe that comes with it, so a
-# host can ask which adapter the runtime would bind *before* composing a
-# device on it. Nothing here changes what the CPU trainer does.
 trainer-gpu = ["trainer", "esp/decoder-wgpu"]
-# The autodiff trainer (v1). Additive over `trainer`: it turns on esp's
-# `decoder-autodiff`, which is where the burn autodiff and optimizer feature
-# edges enter this build. Composes with `trainer-gpu`; a build carrying both
-# runs either arm on either device. Without it the autodiff request arm still
-# deserializes, and the job refuses it by name.
 trainer-autodiff = ["trainer", "esp/decoder-autodiff"]
 flora = ["dep:eidetic", "dep:esp", "esp/decoder-lora", "dep:safetensors"]
-# The resident inference lane (resident inference and recall plan, I1): esp's
-# actor and provider seam, the run table and the `inference.ask` endpoint. No
-# model runtime: the host supplies the provider.
-# One model decision over an esp provider, constrained by a JSON Schema
-# (decision-driver D10). No lane, no decoder: the host supplies the provider.
 decision = ["dep:esp", "esp/output-schema", "esp/chat-template", "esp/model-session", "dep:eidetic"]
 inference = ["dep:esp", "esp/actor", "dep:apparatus-core"]
 inference-embedding = ["inference-model", "esp/persistence", "esp/bert"]
 inference-gpu = ["inference-model", "esp/decoder-wgpu", "dep:tracing"]
-# Inkling 2 Mini as a decision provider on the discrete GPU (inkling-body P3).
 inference-inkling = ["inference-gpu", "esp/inkling", "decision"]
 inference-stages = ["inference-model", "dep:notochord", "tokio/io-util"]
 inference-wire = ["dep:eidetic"]
@@ -98,14 +73,11 @@ inference-model = ["inference-wire","dep:eidetic-search", "inference", "esp/deco
 
 [dev-dependencies]
 sha2 = { workspace = true }
-# Supplier-owned tiny models and templates; enabled only for test targets.
 esp-testkit = { workspace = true }
 safetensors = "0.8"
 notochord = { workspace = true, features = ["tokio"] }
 stickleback.workspace = true
-# Tests and examples bind throwaway identities (vault lock plan, ruling 96).
 transport = { workspace = true, features = ["test-identity"] }
-# Test personas whose devices' author and carrier keys differ (D53).
 mesh = { workspace = true, features = ["fixtures"] }
 burn-flex = { version = "=0.23.0-pre.3", features = ["default"] }
 gemot.workspace = true
@@ -113,21 +85,11 @@ mien.workspace = true
 mooting.workspace = true
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 tempfile = "3"
-# Personae's residue tracker, included by path, clears its own buffers.
 zeroize = "1"
 proofs.workspace = true
 genet-scripted-dom = { workspace = true }
 layout-dom-api = { workspace = true }
-# The walk fixtures author a p2panda log directly, so the test names
-# `Operation<MeshExt>`. `mesh` re-exports `MeshExt` and `to_operation` but not
-# p2panda's own `Operation`, and a helper that returns one has to say so.
 
-# Personae's tracking allocator owns this binary's heap, so it runs without
-# libtest (vault lock rulings 44 and 92).
-# One real model decision turn (decision-driver P1); ignored without the checkpoint.
-# The resident host a person starts from a TOML settings file (inkling body P6, D61).
-# It takes its keys from the installed custodian, so it needs the client
-# (persona document D63).
 [[bin]]
 name = "distillery-host"
 path = "src/bin/distillery-host.rs"
@@ -141,7 +103,6 @@ required-features = ["decision", "inference-gpu"]
 name = "decision_inkling"
 required-features = ["decision", "inference-inkling"]
 
-# Both start hosts from a seed file, which only `seed-identity` reads (D52).
 [[test]]
 name = "host_blob_delivery_large"
 required-features = ["seed-identity"]
@@ -150,7 +111,6 @@ required-features = ["seed-identity"]
 name = "host_fixed_port"
 required-features = ["seed-identity"]
 
-# Asks a custodian endpoint nothing listens on (D62).
 [[test]]
 name = "custodian_absent"
 required-features = ["custodian"]

@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Drafting under exact match commits what a run without drafting does, in
-//! every loop, with fewer reads when the drafts are right.
-
 use std::cell::Cell;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -25,9 +16,6 @@ use crate::infer::image::Image;
 use crate::infer::provider::{Acceptance, GenerationCheckpoint, GenerationRequest, InferError, OutputGrammar};
 use crate::infer::InferenceProvider;
 
-/// A body whose scores hang on the last two ids read and the position, so a
-/// read from a wrong state shows. Its state is the ids read; it rewinds
-/// anywhere and reads many ids in one call.
 pub(crate) struct Hashed {
     pub vocab: usize,
     pub eos: Vec<u32>,
@@ -107,7 +95,6 @@ impl Body for Hashed {
     }
 }
 
-/// How a scripted drafter guesses.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Mode {
     Right,
@@ -115,18 +102,14 @@ pub(crate) enum Mode {
     RightFor(usize),
 }
 
-/// Any body with a scripted drafter: `script` is the run's ids (prompt then
-/// tokens), and each draft is read from it at its position.
 pub(crate) struct Drafting<M> {
     pub inner: M,
     pub script: Vec<u32>,
     pub mode: Option<Mode>,
     pub block: usize,
-    /// When false, a rewind starts over, as a body without one does.
     pub rewinds: bool,
     pub reads: AtomicUsize,
     pub drafted: AtomicUsize,
-    /// Ids read through `read_rows`.
     pub rows_read: AtomicUsize,
 }
 
@@ -223,13 +206,10 @@ pub(crate) fn llama(vocab: usize, window: usize) -> DecoderModel {
     DecoderModel::from_loaded(config.clone(), det_loaded(&config, &dev), &dev)
 }
 
-/// A streaming call taking its fragment and token callbacks.
 type Streaming<'a> = dyn Fn(&mut dyn FnMut(&str) -> ControlFlow<()>, &mut dyn FnMut(u32)) -> String + 'a;
 
 pub(crate) type Run = (Vec<GenerationCheckpoint>, GenerationCheckpoint);
 
-/// A durable run: every commit and the result, paused once `pause` tokens
-/// are committed.
 pub(crate) fn run<M: Body>(
     p: &DecoderProvider<M>,
     r: &GenerationRequest,
@@ -251,7 +231,6 @@ pub(crate) fn run<M: Body>(
     Ok((commits, done))
 }
 
-/// Checkpoints with the acceptance rule set aside, which is all that differs.
 pub(crate) fn plain(mut run: Run) -> Run {
     for cp in run.0.iter_mut().chain([&mut run.1]) {
         cp.acceptance = Acceptance::Off;
@@ -263,9 +242,6 @@ pub(crate) fn reads<M: Body>(p: &DecoderProvider<Drafting<M>>) -> usize {
     p.model.reads.swap(0, Relaxed)
 }
 
-/// For each mode: the drafted run's commits equal the undrafted run's, and so
-/// do a pause and resume at every boundary, either provider resuming the
-/// other's checkpoint. Returns the reads of the reference and of each mode.
 fn check_exact<M: Body>(
     make: &dyn Fn() -> M,
     tokenizer: &dyn Fn() -> Tokenizer,
@@ -343,8 +319,6 @@ fn exact_match_holds_under_a_grammar_with_forced_tokens() {
     }
 }
 
-/// EOS and a stop string inside a run of accepted drafts end the run where
-/// the undrafted one ends; drafts read past them are dropped.
 #[test]
 fn eos_and_stop_strings_inside_an_accepted_run() {
     for temperature in [0.0, 0.85] {
@@ -388,8 +362,6 @@ fn eos_and_stop_strings_inside_an_accepted_run() {
     }
 }
 
-/// `max_new` inside a block: drafts are read only for tokens the loop may
-/// still choose.
 #[test]
 fn drafts_stop_at_the_token_limit() {
     let r = request("t1 t5", 5, 0.0);
@@ -402,9 +374,6 @@ fn drafts_stop_at_the_token_limit() {
     assert_eq!(reads(&drafted), 2);
 }
 
-/// The plain loop: same tokens and callbacks; a break inside an accepted run
-/// stops at the same token; a body that cannot rewind starts over and still
-/// commits the same tokens.
 #[test]
 fn the_plain_and_async_loops_draft_by_exact_match() {
     let body = || Hashed { vocab: 32, eos: vec![] };
@@ -460,9 +429,6 @@ fn the_plain_and_async_loops_draft_by_exact_match() {
     }
 }
 
-/// A non-finite row anywhere in a verified block is recomputed from the
-/// committed prefix with the drafts dropped, and the run equals an undrafted
-/// one.
 #[test]
 fn score_recovery_inside_a_verified_block() {
     let tokenizer = super::constraint::tests::tokenizer;
@@ -478,7 +444,6 @@ fn score_recovery_inside_a_verified_block() {
                 drafted.score_faults.lock().unwrap().insert(at, vec![f32::NAN; 256]);
                 let got = run(&drafted, &r, None, None).unwrap();
                 assert_eq!(plain(got), plain(want.clone()), "{mode:?} fault at {at}");
-                // A fault at a forced token is never read.
                 drafted.score_faults.lock().unwrap().clear();
             }
             let health = drafted.score_health();

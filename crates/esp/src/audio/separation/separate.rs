@@ -1,13 +1,3 @@
-// Copyright 2026 The Watershed contributors; changes copyright 2026 Mark Alan Boykin
-// Ported from Watershed (https://github.com/edarbieto/watershed, 1046832), MIT OR
-// Apache-2.0, taken under MIT; NOTICE.md in this directory carries its notices.
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! From a song to its stems: STFT, masks, inverse STFT, chunk by chunk.
-
 use burn::prelude::*;
 use burn::tensor::{DType, TensorData};
 use super::{Complex32, StereoBuffer, overlap_add};
@@ -19,15 +9,6 @@ use crate::audio::Cancelled;
 const CHANNELS: usize = 2;
 
 impl BsRoformer {
-    /// One buffer per stem, each as long as `input`.
-    ///
-    /// `progress` gets the fraction done after each chunk. `cancel` is polled before
-    /// each one, so stopping takes at most the time of a chunk. `input.sample_rate`
-    /// is not checked here; [`SeparationModel::separate`] checks it.
-    ///
-    /// # Errors
-    ///
-    /// [`Cancelled`] when `cancel` returns true before a chunk.
     pub fn separate(
         &self,
         input: &StereoBuffer,
@@ -45,11 +26,6 @@ impl BsRoformer {
         })
     }
 
-    /// One interleaved stereo chunk of the model's size to the same for each stem.
-    ///
-    /// # Panics
-    ///
-    /// If an STFT worker thread panics.
     pub fn separate_chunk(&self, chunk: &[f32]) -> Vec<Vec<f32>> {
         let length = chunk.len() / CHANNELS;
         let spectra = std::thread::scope(|scope| {
@@ -78,8 +54,6 @@ impl BsRoformer {
             .forward(Tensor::from_data(input, &self.device))
             .cast(DType::F32);
 
-        // One stem at a time, so that the staging buffer each read goes through, which
-        // the GPU backend keeps for good, is the size of one stem's masks.
         std::thread::scope(|scope| {
             let threads: Vec<_> = (0..self.mask_estimators.len())
                 .map(|stem| {
@@ -112,8 +86,6 @@ impl BsRoformer {
     }
 }
 
-/// Real and imaginary parts as (frequency * channel, time, 2), which is what the
-/// model reads, from spectrograms stored frame after frame.
 fn model_input(spectra: &[Vec<Complex32>; CHANNELS], freqs: usize, frames: usize) -> Vec<f32> {
     let mut input = Vec::with_capacity(freqs * CHANNELS * frames * 2);
     for freq in 0..freqs {
@@ -127,8 +99,6 @@ fn model_input(spectra: &[Vec<Complex32>; CHANNELS], freqs: usize, frames: usize
     input
 }
 
-/// `spectrum` times one stem's complex masks, with the DC bin silenced as the original
-/// model does. `masks` is (frequency * channel, time, 2).
 fn apply_mask(
     spectrum: &[Complex32],
     masks: &[f32],
@@ -162,7 +132,6 @@ impl SeparationModel for BsRoformer {
         progress: &dyn Fn(f32),
         cancel: &dyn Fn() -> bool,
     ) -> Result<Vec<StereoBuffer>, Cancelled> {
-        // The inherent method: it is found before the trait's.
         BsRoformer::separate(self, input, progress, cancel)
     }
 }

@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use crate::{MESH, Result, hex, network, require, source::Source, unhex};
 use identity::{IdentityProvider, InMemoryProvider};
 use mesh::ingress::{RecordIngress, read_exact_inventory, submit_original};
@@ -128,7 +122,6 @@ async fn framing_refusal(client: &mut network::Client, bytes: &[u8], case: &str)
         },
         _ => return Err("framing case".into()),
     }
-    // Transport shutdown may itself observe the receiver's reset on refusal.
     let _ = tokio::time::timeout(network::CALL, stream.shutdown()).await?;
     let mut response = Vec::new();
     let _ = tokio::time::timeout(
@@ -416,8 +409,6 @@ pub async fn run(peer: &Path) -> Result<Value> {
         framing.push(json!({"case":case,"owner_called":false,"owner_receipt":false}));
     }
 
-    // Actual shared ingress: two stalled handshakes occupy both active slots;
-    // four more reserve the carrier queue, and another attempt is refused.
     let mut stalls = Vec::new();
     for _ in 0..6 {
         let mut stream = client.connect().await?;

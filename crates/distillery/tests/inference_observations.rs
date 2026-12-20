@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 #![cfg(feature = "inference")]
 
 use apparatus_core::RetentionLimits;
@@ -169,8 +163,6 @@ impl RunJournal for RefusingJournal {
 
 #[test]
 fn unsupported_worker_and_refused_journal_never_become_successful_observations() {
-    // The stub truthfully refuses checkpointed generation; then the real
-    // receiving journal refuses the failed record. Neither is a success.
     let lane = InferenceLane::try_open_with_journal(
         8,
         || Ok(Box::new(StubInferenceProvider::new())),

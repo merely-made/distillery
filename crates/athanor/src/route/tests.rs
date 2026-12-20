@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 use crate::decision::Scripted;
 use chirograph::{
@@ -43,8 +37,6 @@ fn cadence_form() -> ActionFormV1 {
     ))
 }
 
-/// Board 0 offers a cadence change (with a form) and a refresh (without one).
-/// Board 1 advertises a form naming another schema, and one intent twice.
 fn snapshot() -> ProjectionSnapshot {
     let boards = [
         vec![
@@ -106,8 +98,6 @@ fn snapshot() -> ProjectionSnapshot {
     }
 }
 
-/// A carrier that answers every intent with one scripted reply and keeps
-/// what it was sent.
 struct Route {
     reply: Result<CarrierResponseBody, CarrierError>,
     sent: Vec<IntentInvocation>,
@@ -264,13 +254,9 @@ fn the_route_s_refusals_and_stale_replies_are_outcomes_not_successes() {
 #[test]
 fn nothing_unoffered_reaches_the_route() {
     let unoffered = [
-        // Advertised without a form.
         json!({"instance": 0, "intent": "station.refresh"}),
-        // A form naming another schema.
         json!({"instance": 1, "intent": CADENCE, "values": {"every": "60s"}}),
-        // Advertised twice on one instance.
         json!({"instance": 1, "intent": "station.reset", "values": {"every": "60s"}}),
-        // Declining when the turn may not.
         json!({DECLINE: true}),
     ];
     for decision in unoffered {
@@ -325,10 +311,6 @@ fn a_gone_session_is_an_error_and_a_failed_driver_sends_nothing() {
     assert!(route.sent.is_empty());
 }
 
-/// A real model chooses on the route (station-agent P1). Ignored: it needs the
-/// pinned Qwen3-0.6B checkpoint and a discrete or integrated GPU.
-///
-/// `ESP_QWEN3_DIR=/path/to/Qwen3-0.6B cargo test --features route,workshop-model-gpu --lib a_model_chooses -- --ignored --nocapture`
 #[cfg(feature = "workshop-model-gpu")]
 #[test]
 #[ignore = "needs the pinned Qwen3-0.6B checkpoint (ESP_QWEN3_DIR) and a discrete or integrated GPU"]
@@ -375,8 +357,6 @@ fn a_model_chooses_an_offered_action_and_its_decision_replays() {
     )
     .unwrap();
 
-    // A turn that may not decline must invoke an offered action, and the
-    // route receives the endpoint's own payload for it.
     let mut route = Route::answering(accepted());
     let request = RouteTurn {
         context: "Board 0 reports every minute.",
@@ -396,7 +376,6 @@ fn a_model_chooses_an_offered_action_and_its_decision_replays() {
     };
     assert_eq!((sent.target, sent.intent.as_str()), (InstanceId(0), CADENCE));
 
-    // A turn that may decline either declines or invokes; either is recorded.
     let mut route = Route::answering(accepted());
     let declinable = RouteTurn {
         may_decline: true,
@@ -416,7 +395,6 @@ fn a_model_chooses_an_offered_action_and_its_decision_replays() {
         usize::from(turned.outcome == Outcome::Accepted)
     );
 
-    // The same operations decided again keep their checkpoint, which replays.
     let offers = offered(&snapshot());
     let schema = operations(&offers, true).unwrap();
     let context = format!("{}\n\n{}", request.context, describe(&offers, true));

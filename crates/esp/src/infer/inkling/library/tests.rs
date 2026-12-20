@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The import on a checkpoint with every expert format (NVFP4, MXFP8, bf16,
-//! f32), filled with varied bytes so a misplaced slice cannot pass.
-
 use std::sync::{Arc, Mutex};
 
 use eidetic::Store as _;
@@ -22,7 +13,6 @@ fn varied(table: &super::super::names::Table) -> BTreeMap<String, Vec<u8>> {
             continue;
         }
         let seed = name.len();
-        // Below 0x40 every byte keeps bf16, f32 and e4m3 values finite.
         bytes.iter_mut().enumerate().for_each(|(i, b)| *b = ((i * 31 + seed) % 0x3F) as u8);
     }
     data
@@ -62,7 +52,6 @@ fn library(fixture: &Fixture) -> Checkpoint {
 fn every_format_reads_back_byte_for_byte() {
     let mut fixture = fixture();
     let config = tiny_config();
-    // 18 layers of 4 experts, plus embedding, head, loop and vision.
     assert_eq!(fixture.pieces.all().len(), 4 + 18 + 18 * 4);
     assert!(fixture.pieces.draft.is_none());
     let mut ours = library(&fixture);
@@ -83,7 +72,6 @@ fn every_format_reads_back_byte_for_byte() {
             assert_eq!((a.codes, a.scales, a.factor), (b.codes, b.scales, b.factor));
         }
     }
-    // The sizes worked out from the headers are the sizes saved.
     let sizes = piece_sizes(&mut fixture.file).unwrap();
     for (piece, artifact) in fixture.pieces.all() {
         assert_eq!(sizes[&piece], artifact.byte_size, "{piece:?}");
@@ -129,7 +117,6 @@ fn presence_is_found_without_reading_pieces() {
     let all: Vec<(Piece, LayerArtifact)> = fixture.pieces.all().into_iter().map(|(p, a)| (p, a.clone())).collect();
     let mut store = fixture.store.lock().unwrap();
     assert!(pollster::block_on(missing_pieces(&mut *store, &all)).unwrap().is_empty());
-    // Drop one piece's bytes, keep its manifest.
     let gone = fixture.pieces.get(Piece::Expert(3, 1)).unwrap();
     pollster::block_on(store.delete(&format!("blob:{}", gone.blob.0.to_hex()))).unwrap();
     let mut empty = eidetic::MemoryBackend::default();

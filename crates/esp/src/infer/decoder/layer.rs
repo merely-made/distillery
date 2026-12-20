@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One decoder layer: pre-norm attention and pre-norm SwiGLU MLP, each
-//! with a residual — the llama-family block, assembled from burn-nn's
-//! `RmsNorm` + `SwiGlu` plus this crate's [`DecoderAttention`].
-//!
-//! HF weight-name mapping (applied by the loader slice; this module takes
-//! tensors): `input_layernorm.weight` → `input_norm.gamma`,
-//! `self_attn.{q,k,v,o}_proj.weight` → attention (transposed to
-//! `[in, out]`), `post_attention_layernorm.weight` → `post_norm.gamma`,
-//! `mlp.gate_proj` → SwiGlu inner (the silu side), `mlp.up_proj` → SwiGlu
-//! outer, `mlp.down_proj` → `down`.
-
 use burn::nn::{RmsNorm, SwiGlu};
 use burn::tensor::{Device, Tensor};
 
@@ -23,7 +6,6 @@ use super::attention::{
 };
 use super::config::DecoderConfig;
 
-/// Build an `RmsNorm` whose gamma is the supplied tensor.
 pub(crate) fn rms_norm_from_loaded(gamma: Tensor<1>, epsilon: f64, _device: &Device) -> RmsNorm {
     assert!(epsilon > 0.0, "epsilon must be positive");
     RmsNorm {
@@ -32,9 +14,6 @@ pub(crate) fn rms_norm_from_loaded(gamma: Tensor<1>, epsilon: f64, _device: &Dev
     }
 }
 
-/// Build a `SwiGlu` from pre-loaded gate/up weights (`[hidden, inter]`,
-/// bias-free). Gate drives the silu side (`linear_inner`), up the
-/// element-wise side (`linear_outer`) — the HF llama convention.
 pub(crate) fn swiglu_from_loaded(gate_w: Tensor<2>, up_w: Tensor<2>, device: &Device) -> SwiGlu {
     SwiGlu {
         linear_inner: linear_no_bias_from_loaded(gate_w, device),
@@ -42,7 +21,6 @@ pub(crate) fn swiglu_from_loaded(gate_w: Tensor<2>, up_w: Tensor<2>, device: &De
     }
 }
 
-/// One transformer layer of the decoder.
 #[derive(Debug)]
 pub struct DecoderLayer {
     input_norm: RmsNorm,
@@ -52,7 +30,6 @@ pub struct DecoderLayer {
     config: DecoderConfig,
 }
 
-/// The pre-loaded tensors for one layer, in Burn `[in, out]` convention.
 #[derive(Clone)]
 pub struct LoadedDecoderLayer {
     pub attention: super::attention::LoadedAttentionOptions,
@@ -88,7 +65,6 @@ impl DecoderLayer {
         }
     }
 
-    /// `x: [batch, seq, hidden]` → same shape.
     pub fn forward(&self, x: Tensor<3>, rope: &LlamaRotaryEncoding, start: usize) -> Tensor<3> {
         self.forward_cached(
             x,
@@ -98,7 +74,6 @@ impl DecoderLayer {
         )
     }
 
-    /// Cached variant: threads the layer's KV cache through attention.
     pub fn forward_cached(
         &self,
         x: Tensor<3>,
@@ -111,7 +86,6 @@ impl DecoderLayer {
             .expect("resident layer forward")
     }
 
-    /// Cached forward with a bounded attention score block during prefill.
     pub fn forward_cached_chunked(
         &self,
         x: Tensor<3>,
@@ -157,8 +131,6 @@ impl DecoderLayer {
 mod tests {
     use super::super::test_support::{t1_ones, t2, tiny_config};
     use super::*;
-
-    // backend chosen per call site via Device
 
     pub(crate) fn det_layer(config: &DecoderConfig, salt: usize, device: &Device) -> DecoderLayer {
         let h = config.hidden_size;

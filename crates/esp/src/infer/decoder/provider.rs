@@ -1,24 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! [`DecoderProvider`] — the decoder body behind the [`InferenceProvider`]
-//! seam.
-//!
-//! Streaming detokenization decodes the full generated id sequence each
-//! step and emits the string delta, holding a fragment back whenever the
-//! decode is not a clean prefix extension (mid-byte BPE boundaries); the
-//! held text arrives with the next token. Stop sequences truncate before
-//! the completing fragment is emitted, matching `StubInferenceProvider`
-//! semantics.
-//!
-//! Token choice per request: `temperature == 0.0` = greedy;
-//! `temperature > 0` = seeded temperature/top-p sampling with the
-//! seeding policy documented in [`super::sample`] (explicit seed =
-//! reproducible; no seed = a fresh one is drawn and traced).
-
 use std::ops::ControlFlow;
 
 use tokenizers::Tokenizer;
@@ -35,8 +14,6 @@ use crate::infer::image::Image;
 use crate::infer::provider::{Acceptance, GenerationRequest, InferError, InferenceProvider, ModelCapability};
 use burn::tensor::{Device, Int, Tensor, TensorData};
 
-/// Numerical observations for this provider's checkpoint generation calls.
-/// Counts contain no prompt, token text or score values.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct ScoreHealth {
     pub checked_rows: u64,
@@ -63,8 +40,6 @@ impl ScoreCounters {
     }
 }
 
-/// A decoder body wired to the `InferenceProvider` seam; the llama-family
-/// body unless another is named.
 pub struct DecoderProvider<M: Body = DecoderModel> {
     pub(super) model: M,
     tokenizer: Tokenizer,
@@ -77,22 +52,12 @@ pub struct DecoderProvider<M: Body = DecoderModel> {
     pub(super) score_faults: std::sync::Mutex<std::collections::BTreeMap<usize, Vec<f32>>>,
 }
 
-/// Decoder-specific details that the portable [`InferenceProvider`] seam does
-/// not expose. Distillery's measurement harness uses the generated ids to
-/// report token throughput rather than mistaking detokenized text fragments
-/// for tokens.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DecoderGeneration {
-    /// Complete emitted text, identical to the return from
-    /// [`InferenceProvider::generate_streaming`].
     pub text: String,
-    /// Generated token ids, excluding the prompt and EOS.
     pub token_ids: Vec<u32>,
-    /// Number of non-empty detokenized fragments delivered to the caller.
     pub emitted_fragments: usize,
-    /// Whether the caller's fragment callback requested an early stop.
     pub stopped_by_callback: bool,
-    /// Whether an async host cancelled before the next token was emitted.
     pub cooperatively_cancelled: bool,
 }
 
@@ -148,8 +113,6 @@ impl<'a, M: Body> StreamObserver<'a, M> {
                 return ControlFlow::Break(());
             },
         };
-        // Hold back non-prefix decodes (mid-byte BPE boundary); the text
-        // arrives with a later token.
         if !full.starts_with(&self.emitted) || full.len() == self.emitted.len() {
             return ControlFlow::Continue(());
         }
@@ -161,9 +124,6 @@ impl<'a, M: Body> StreamObserver<'a, M> {
             .filter_map(|stop| full.find(stop))
             .min();
         self.stopped_by_string = stop_at.is_some();
-        // Hold a suffix which could become a stop across later fragments.
-        // Every prefix length is a UTF-8 boundary; content is never sliced
-        // through a character.
         let withheld = self
             .request
             .stop
@@ -198,8 +158,6 @@ impl<'a, M: Body> StreamObserver<'a, M> {
         if let Some(error) = self.decode_error.take() {
             return Err(error);
         }
-        // At a normal token limit an incomplete stop prefix is ordinary text.
-        // A cancellation never flushes held bytes after the stop boundary.
         if !self.stopped_by_callback && !self.stopped_by_string && !cooperatively_cancelled {
             let full = self.provider.decode(&self.generated_ids)?;
             if full.starts_with(&self.emitted) && full.len() > self.emitted.len() {
@@ -219,9 +177,6 @@ impl<'a, M: Body> StreamObserver<'a, M> {
     }
 }
 
-/// A corrupt backend row must never become a token decision. Rebuild the
-/// exact committed prefix once per generation call; deterministic corruption
-/// still fails closed. This does not alter checkpoints, grammar or RNG draws.
 fn finite_score_row(
     row: Vec<f32>,
     recovered: &mut bool,
@@ -246,18 +201,14 @@ fn finite_score_row(
 }
 
 impl DecoderProvider {
-    /// Owner-admitted dense layer payload retained only for this provider.
     pub fn with_layer_cache(mut self, budget: u64) -> Result<Self, InferError> {
         self.model = self.model.with_layer_cache(budget)?;
         Ok(self)
     }
-    /// Keep all verified indexed layers resident under host admission.
     pub fn with_resident_layers(mut self) -> Result<Self, InferError> {
         self.model = self.model.with_resident_layers()?;
         Ok(self)
     }
-    /// Use a session-bound remote layer chain with this provider's ordinary
-    /// embedding, output head, tokenizer and checkpoint generation loop.
     pub fn with_stages(
         mut self,
         stages: Box<dyn super::stage::StageExecutor>,
@@ -268,7 +219,6 @@ impl DecoderProvider {
 }
 
 impl<M: Body> DecoderProvider<M> {
-    /// Assemble from already-built parts (tests; pre-loaded models).
     pub fn from_parts(
         model: M,
         tokenizer: Tokenizer,
@@ -296,23 +246,16 @@ impl<M: Body> DecoderProvider<M> {
         }
     }
 
-    /// The declared template owns BOS/EOS and role tokens. Disable tokenizer
-    /// postprocessing so it cannot silently prepend a second BOS.
     pub fn with_literal_prompt(mut self) -> Self {
         self.add_special_tokens = false;
         self
     }
 
-    /// Name how the weights are held, in the capability and so in the session
-    /// identity.
     pub fn with_quantization(mut self, quantization: impl Into<String>) -> Self {
         self.capability.quantization = Some(quantization.into());
         self
     }
 
-    /// An exact template may declare an end-of-turn token absent from the
-    /// base config (for example Qwen2's instruct generation defaults). It is
-    /// session data, so finish before committing/emitting that control token.
     pub fn with_template_eos(mut self, eos: &str) -> Self {
         if let Some(id) = self.tokenizer.token_to_id(eos)
             && !self.eos_token_ids.contains(&id)
@@ -322,7 +265,6 @@ impl<M: Body> DecoderProvider<M> {
         self
     }
 
-    /// Monotonic counts for score rows consumed by checkpoint generation.
     pub fn score_health(&self) -> ScoreHealth {
         use std::sync::atomic::Ordering::Relaxed;
         ScoreHealth {
@@ -343,9 +285,6 @@ impl DecoderProvider {
         self.model.shared_matrix_layout()
     }
 
-    /// Build from the HF artifact triple as byte buffers — the shape
-    /// eidetic's `ModelComponents` resolves to (P2), and what a model
-    /// directory reads into.
     pub fn from_bytes(
         config_bytes: &[u8],
         tokenizer_bytes: &[u8],
@@ -361,9 +300,6 @@ impl DecoderProvider {
         Ok(Self::from_parts(model, tokenizer, model_id, loader))
     }
 
-    /// Build a provider from the resident shared artifact and a source of
-    /// independently verified layers. The ordinary tokenizer and generation
-    /// checkpoint paths are used unchanged.
     pub fn from_layer_source(
         config_bytes: &[u8],
         tokenizer_bytes: &[u8],
@@ -450,14 +386,10 @@ impl DecoderProvider {
 }
 
 impl<M: Body> DecoderProvider<M> {
-    /// Full vocabulary logits for the token immediately following a rendered
-    /// prompt. This decoder-specific diagnostic supports numerical adapter and
-    /// backend receipts without widening the portable provider trait.
     pub fn next_token_logits(&self, rendered_prompt: &str) -> Result<Vec<f32>, InferError> {
         self.next_token_logits_with_images(rendered_prompt, &[])
     }
 
-    /// [`Self::next_token_logits`] for a prompt that places `images`.
     pub fn next_token_logits_with_images(
         &self,
         rendered_prompt: &str,
@@ -499,8 +431,6 @@ impl<M: Body> DecoderProvider<M> {
 
     pub(super) fn decode(&self, ids: &[u32]) -> Result<String, InferError> {
         self.tokenizer
-            // A declared template's stop strings can themselves be special
-            // tokens. Keep them visible to the stop matcher in literal mode.
             .decode(ids, self.add_special_tokens)
             .map_err(|e| InferError::Backend(format!("detokenize: {e}")))
     }
@@ -526,8 +456,6 @@ impl<M: Body> DecoderProvider<M> {
         } else {
             let seed = request.seed.unwrap_or_else(|| {
                 let (_, drawn) = SplitMix64::from_entropy();
-                // Surfaced so an unseeded run is still reproducible after
-                // the fact: re-request with `seed: Some(this)`.
                 tracing::debug!(target: "infer", seed = drawn, "sampling seed drawn");
                 drawn
             });
@@ -551,9 +479,6 @@ impl<M: Body> DecoderProvider<M> {
         Ok((prompt_ids, max_new, picker))
     }
 
-    /// Generate with decoder-specific token observation in addition to the
-    /// portable text-fragment callback. `on_generated_token` is observational;
-    /// cancellation retains the `InferenceProvider` callback semantics.
     pub fn generate_streaming_observed(
         &self,
         request: &GenerationRequest,
@@ -596,9 +521,6 @@ impl<M: Body> DecoderProvider<M> {
         observer.finish(token_ids, false)
     }
 
-    /// Promise-backed counterpart to [`Self::generate_streaming_observed`].
-    /// Use this for browser WebGPU, where reading a generated token must yield
-    /// to the host event loop instead of blocking the worker.
     pub async fn generate_streaming_observed_async(
         &self,
         request: &GenerationRequest,
@@ -614,8 +536,6 @@ impl<M: Body> DecoderProvider<M> {
         .await
     }
 
-    /// Promise-backed generation with cooperative cancellation checked before
-    /// a newly read token crosses the observer boundary.
     pub async fn generate_streaming_observed_async_controlled(
         &self,
         request: &GenerationRequest,
@@ -672,8 +592,6 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
                 "checkpoint request differs from supplied request".into(),
             ));
         }
-        // A resumed record's images hold no pixels: the caller's, which just
-        // matched the record, run.
         let mut request = zeroize::Zeroizing::new(resume.map_or_else(
             || request.clone(),
             |cp| GenerationRequest { images: request.images.clone(), acceptance: request.acceptance, ..cp.request.clone() },
@@ -782,7 +700,6 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
         let mut logits = reader.prompt(&prefix)?;
         let mut score_recovery_used = false;
         while cp.token_ids.len() < max_new {
-            // No draw is spent on a paused, cancelled or stopped device.
             if stop() {
                 return Ok(cp);
             }
@@ -817,9 +734,6 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
                         self.score_counters
                             .prefix_recomputations
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        // Scores correspond to the next token after exactly
-                        // the retained IDs, drafts dropped. No token has been
-                        // selected yet.
                         tracing::warn!(
                             output_tokens = cp.token_ids.len(),
                             "non-finite decoder scores; recomputing committed prefix once"
@@ -853,8 +767,6 @@ impl<M: Body> InferenceProvider for DecoderProvider<M> {
                 };
                 vec![token]
             } else {
-                // Forced syntax consumes the same recorded sampling positions
-                // on replay. It carries no model-selected semantic decision.
                 if let TokenPicker::Sampled(sampler) = &mut picker {
                     sampler.skip_draws(forced.len() as u64);
                 }
@@ -929,11 +841,6 @@ mod tests {
     use super::*;
     use burn::tensor::Device;
 
-    // backend chosen per call site via Device
-
-    /// A WordLevel tokenizer over the tiny vocab (`t0`..`t31`), built as
-    /// real tokenizer.json bytes so the provider exercises the same
-    /// parse path a HF checkpoint does.
     fn word_level_tokenizer() -> Tokenizer {
         let vocab: Vec<String> = (0..32).map(|i| format!("\"t{i}\": {i}")).collect();
         let json = format!(
@@ -958,8 +865,6 @@ mod tests {
         DecoderProvider::from_parts(model, word_level_tokenizer(), "test/tiny", "burn-ndarray")
     }
 
-    /// The provider's tokenizing, streaming and stop handling run over a
-    /// body that is not the llama one.
     #[test]
     fn the_provider_runs_another_body() {
         let body = super::super::body::tests::Counting {
@@ -1319,11 +1224,9 @@ mod tests {
             .unwrap();
         assert!(!full.is_empty());
         assert_eq!(fragments.concat(), full);
-        // WordLevel vocab: every emitted word is one of ours.
         for word in full.split_whitespace() {
             assert!(word.starts_with('t'), "unexpected token text {word:?}");
         }
-        // Deterministic (greedy).
         assert_eq!(p.generate(&request("t1 t5", 6)).unwrap(), full);
     }
 
@@ -1389,7 +1292,7 @@ mod tests {
 
     #[test]
     fn prompt_too_long_names_the_window() {
-        let p = provider(); // context_window = 16
+        let p = provider();
         let long: Vec<String> = (0..20).map(|i| format!("t{}", i % 32)).collect();
         let err = p.generate(&request(&long.join(" "), 4)).unwrap_err();
         assert!(matches!(

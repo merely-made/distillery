@@ -1,27 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! What drafting buys on this machine (inkling-body P5's done-condition):
-//! the published checkpoint on the discrete GPU with the settings
-//! `decision_inkling.rs` uses, greedy, on two chat prompts rendered by the
-//! shipped template, with the head off, on the CPU, or on the body's device.
-//! Exact match, so every drafted run must commit the tokens the run with the
-//! head off commits.
-//!
-//! One placement per process, since a run that does not fit in VRAM may not
-//! come back:
-//!
-//! `ESP_INKLING_DIR=/path/to/Inkling-2-Mini ESP_INKLING_DRAFT=off cargo test --release -p esp --features inkling,decoder-flex,decoder-wgpu,chat-template --test inkling_draft_measure -- --ignored --nocapture`
-//!
-//! `ESP_INKLING_DRAFT` is off (run first: it records the tokens the others
-//! are held to), cpu or body. `ESP_INKLING_MEASURE_TOKENS` is the new tokens
-//! asked for (96), `ESP_INKLING_EXPERT_CACHE_GB` the device expert budget
-//! (3), `ESP_INKLING_MEASURE_OUT` the directory the table and the off run's
-//! tokens go to (`Code/testing/distillery`).
-
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -37,7 +13,6 @@ use esp::infer::inkling::{
 };
 use tokenizers::Tokenizer;
 
-/// The scores fixture's chat question, and an ordinary task that runs long.
 const PROMPTS: [(&str, &str); 2] = [
     ("planet", "Name the largest planet in the solar system."),
     (
@@ -51,7 +26,6 @@ fn env_number(name: &str, default: usize) -> usize {
     std::env::var(name).map_or(default, |value| value.parse().expect("a whole number"))
 }
 
-/// The model, with each draft it makes kept beside the position it was made at.
 struct Logged {
     inner: InklingModel,
     drafts: Mutex<Vec<(usize, Vec<u32>)>>,
@@ -105,7 +79,6 @@ impl Body for Logged {
     }
 }
 
-/// Peak `memory.used` of GPU 0 by `nvidia-smi`, polled every second.
 struct VramPeak {
     peak: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
@@ -149,7 +122,6 @@ impl Drop for VramPeak {
     }
 }
 
-/// Leading drafts of each logged draft that the run committed, by count.
 fn accepted(drafts: &[(usize, Vec<u32>)], committed: &[u32]) -> (usize, usize, [usize; 8]) {
     let (mut proposed, mut kept, mut histogram) = (0, 0, [0usize; 8]);
     for (at, drafted) in drafts {

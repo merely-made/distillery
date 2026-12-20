@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The experts a forward pass asks for, read from the checkpoint on first use
-//! and kept up to a byte budget; the least recently used go first. A second
-//! tier keeps the built host bytes of as-stored experts under its own budget,
-//! so a device miss the host holds is only an upload. Held
-//! decoded as f32 an expert takes 31.9 MB (all of the published model's would
-//! be 98 GB); held as stored, 4.48 MB (NVFP4) or 8.21 MB (MXFP8).
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -21,20 +8,14 @@ use super::stored::{self, HostExpert, bytes_held};
 use super::Checkpoint;
 use crate::infer::InferError;
 
-/// How the routed experts are held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExpertHold {
-    /// Decoded to f32.
     Decoded,
-    /// Burn's packed NVFP4 or MXFP8 tensors built from the file's codes and
-    /// scales. A layer the file stores as plain floats is held decoded.
     AsStored,
 }
 
 pub(super) struct ExpertTensors {
-    /// `[hidden, 2 * intermediate]`: gate columns, then up columns.
     pub gate_up: Tensor<2>,
-    /// `[intermediate, hidden]`.
     pub down: Tensor<2>,
 }
 
@@ -64,7 +45,6 @@ struct HostTier {
 }
 
 impl HostTier {
-    /// Keep `expert` if it fits `budget`, evicting the least recently used.
     fn keep(&mut self, key: (usize, usize), expert: HostExpert, budget: usize) {
         let bytes = expert.bytes();
         if bytes > budget {
@@ -88,9 +68,7 @@ pub(super) struct Experts {
     checkpoint: Mutex<Checkpoint>,
     held: Mutex<Held>,
     host: Mutex<HostTier>,
-    /// Bytes of built experts kept in host memory; 0 keeps none.
     host_budget: usize,
-    /// Bytes of experts kept at once; at least one expert is always kept.
     budget: usize,
     hold: ExpertHold,
     hidden: usize,
@@ -125,8 +103,6 @@ impl Experts {
         }
     }
 
-    /// Run `read` on the checkpoint, which the experts share with the vision
-    /// encoder's loader.
     pub(super) fn with_checkpoint<T>(
         &self,
         read: impl FnOnce(&mut Checkpoint) -> Result<T, InferError>,
@@ -134,7 +110,6 @@ impl Experts {
         read(&mut *self.checkpoint.lock().map_err(poisoned)?)
     }
 
-    /// Whether `layer`'s experts are held as stored, and the bytes one takes.
     fn plan(&self, checkpoint: &Checkpoint, layer: usize) -> (bool, usize) {
         let values = 3 * self.hidden * self.intermediate;
         let stored = match self.hold {
@@ -144,8 +119,6 @@ impl Experts {
         stored.map_or((false, values * size_of::<f32>()), |bytes| (true, bytes))
     }
 
-    /// An as-stored expert for the device: from the host tier if it holds it,
-    /// else read and built from the file and offered to the tier.
     fn stored(&self, checkpoint: &mut Checkpoint, layer: usize, expert: usize) -> Result<ExpertTensors, InferError> {
         let key = (layer, expert);
         let mut host = self.host.lock().map_err(poisoned)?;
@@ -178,7 +151,6 @@ impl Experts {
         probe::used(layer, expert, false);
         let mut checkpoint = self.checkpoint.lock().map_err(poisoned)?;
         let (as_stored, bytes) = self.plan(&checkpoint, layer);
-        // Make room before building, so the device never holds both.
         while !held.experts.is_empty() && held.bytes + bytes > self.budget {
             let Some(oldest) = held.experts.iter().min_by_key(|(_, entry)| entry.used).map(|(key, _)| *key) else {
                 break;

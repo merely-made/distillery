@@ -1,21 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The Inkling body's rewind on the small model (inkling-body D42): a read of
-//! one checked block, cut back to each length, reads on and drafts as a state
-//! that never read the dropped tokens. Also the head's draft with a chooser.
-
 use std::path::PathBuf;
 
 use burn::tensor::{Device, Int, Tensor, TensorData};
 use esp::infer::decoder::Body;
 use esp::infer::inkling::{Checkpoint, DraftPlacement, InklingConfig, InklingModel, InklingSettings, InklingState};
 
-/// The dropped tokens are read in a block of 8, the kept ones of the state
-/// beside it in a block of `k`; the difference is that of the batch size.
 const TOLERANCE: f32 = 1e-5;
 const BLOCK: usize = 8;
 
@@ -27,7 +15,6 @@ fn model(draft: DraftPlacement, rewind_depth: Option<usize>) -> InklingModel {
     InklingModel::load(checkpoint, &settings, &Device::flex()).unwrap()
 }
 
-/// The reference prompt then its greedy continuation, 52 tokens.
 fn tokens() -> Vec<i64> {
     let json: serde_json::Value =
         serde_json::from_slice(include_bytes!("fixtures/inkling_tiny/reference.json")).unwrap();
@@ -53,13 +40,11 @@ fn apart(ours: &[Vec<f32>], theirs: &[Vec<f32>]) -> f32 {
         .fold(0.0, f32::max)
 }
 
-/// Read `tokens` in one call; the scores of each.
 fn read(model: &InklingModel, state: &mut InklingState, tokens: &[i64]) -> Vec<Vec<f32>> {
     let ids = Tensor::<1, Int>::from_data(TensorData::new(tokens.to_vec(), [tokens.len()]), &Device::flex());
     rows(model.scores(model.read_row(model.embed_row(ids), state).unwrap()))
 }
 
-/// Read `tokens` one call each.
 fn read_singly(model: &InklingModel, state: &mut InklingState, tokens: &[i64]) -> Vec<Vec<f32>> {
     tokens.iter().flat_map(|&token| read(model, state, &[token])).collect()
 }
@@ -71,8 +56,6 @@ struct Worst {
     drafts_equal: usize,
 }
 
-/// For each `n`: read `n`, then a block of 8, cut back to `n + k`, then read
-/// on singly; beside a state that read `n`, then `k`, then the same.
 fn check(placement: DraftPlacement, starts: &[usize]) -> Worst {
     let (model, all) = (model(placement, None), tokens());
     assert!(model.rewind_depth() >= BLOCK);
@@ -109,8 +92,6 @@ fn check(placement: DraftPlacement, starts: &[usize]) -> Worst {
     worst
 }
 
-/// Starts before, across and past the main window (16) and the head's local
-/// window (16), and past the end of the prompt (40).
 const STARTS: [usize; 8] = [1, 5, 10, 12, 17, 20, 33, 40];
 
 #[test]
@@ -127,9 +108,6 @@ fn a_cut_block_reads_on_and_drafts_as_if_never_read_with_drafting_on() {
     assert_eq!(worst.drafts_equal, STARTS.len() * BLOCK);
 }
 
-/// The cut itself adds no rounding: tokens read after the same history and
-/// then dropped (a block, and single tokens across reads) leave a state that
-/// reads on and drafts bit for bit as one that never read them.
 #[test]
 fn a_cut_is_bit_exact_against_the_same_history() {
     let (model, all) = (model(DraftPlacement::Cpu, None), tokens());
@@ -153,7 +131,6 @@ fn a_cut_is_bit_exact_against_the_same_history() {
     }
 }
 
-/// Dropping positions that came from an earlier read than the newest one.
 #[test]
 fn a_rewind_reaches_across_reads_within_its_depth() {
     let (model, all) = (model(DraftPlacement::Cpu, None), tokens());
@@ -172,8 +149,6 @@ fn a_rewind_reaches_across_reads_within_its_depth() {
     assert!(scores <= TOLERANCE && drafts <= TOLERANCE, "{scores} {drafts}");
 }
 
-/// Past the depth a rewind starts over and says so; reading on from there is
-/// a fresh read. A rewind to or past the end stays.
 #[test]
 fn a_rewind_past_its_depth_starts_over() {
     let all = tokens();
@@ -231,9 +206,6 @@ fn an_argmax_chooser_drafts_what_draft_does() {
     }
 }
 
-/// Scores at a step depend on the tokens chosen before it, and on nothing
-/// else: two chains that agree on their first three choices see the same
-/// first four rows, and the second row already differs from the greedy one.
 #[test]
 fn the_chain_follows_the_chosen_tokens() {
     let (model, all) = (model(DraftPlacement::Cpu, None), tokens());

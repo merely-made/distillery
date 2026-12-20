@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A fixed listen port keeps a listed peer address valid across a restart
-//! (D66/D72), and a port in use is a plain error naming it.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -46,7 +37,6 @@ blob_gc_secs = 3600
     HostSettings::load(&file).unwrap()
 }
 
-/// A port nothing holds right now: bind port 0, read it, drop the socket.
 fn free_port() -> u16 {
     std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
@@ -74,7 +64,6 @@ async fn a_fixed_port_survives_a_restart_and_a_listing_still_finds_the_host() {
     assert_eq!(v4_port(&a), port);
     let key_a = a.authority().host().me();
     let blob = a.storage().space().put(b"held across a restart").await.unwrap();
-    // A second host lists A's address, then A restarts under it.
     let listed = format!(r#"{{ key = "{}", addr = "127.0.0.1:{port}" }}"#, to_hex(&key_a));
     let b = app::start(&settings(dir_b.path(), 0xb2, None, &listed)).await.expect("host b");
     a.shutdown().await.expect("a closes");

@@ -1,29 +1,14 @@
-// Copyright 2026 The Watershed contributors; changes copyright 2026 Mark Alan Boykin
-// Ported from Watershed (https://github.com/edarbieto/watershed, 1046832), MIT OR
-// Apache-2.0, taken under MIT; NOTICE.md in this directory carries its notices.
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Running a whole song through a model of fixed length, as MSST's `demix` does: the
-//! song is cut in overlapping chunks and their outputs are added with fades.
-
 use super::StereoBuffer;
 use super::stft::pad_reflect;
 
 const CHANNELS: usize = 2;
 
-/// How a song is cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chunking {
-    /// Frames of a chunk.
     pub size: usize,
-    /// Chunks covering each frame: 2 moves half a chunk at a time.
     pub overlap: usize,
 }
 
-/// Fades in and out over `fade` frames.
 fn fades(size: usize, fade: usize) -> Vec<f32> {
     let mut window = vec![1.0; size];
     let steps = fade.saturating_sub(1).max(1) as f32;
@@ -35,14 +20,6 @@ fn fades(size: usize, fade: usize) -> Vec<f32> {
     window
 }
 
-/// Runs `process` over `input` and returns its `stems` outputs, each as long as `input`.
-///
-/// `process` takes one chunk of interleaved stereo and the fraction of the song done
-/// once this chunk is, and returns the same chunk for each stem.
-///
-/// # Errors
-///
-/// The first error `process` returns, which stops the song there.
 pub fn overlap_add<E>(
     input: &StereoBuffer,
     stems: usize,
@@ -56,8 +33,6 @@ pub fn overlap_add<E>(
     let frames = input.frames();
     let window = fades(size, fade);
 
-    // The song's first and last moments would be heard only once, faded and at the
-    // edge of a chunk, where the model does worst.
     let pad = if frames > 2 * border { border } else { 0 };
     let mix = pad_reflect(&input.samples, CHANNELS, pad, pad);
     let total = mix.len() / CHANNELS;
@@ -115,7 +90,6 @@ pub fn overlap_add<E>(
             {
                 for sample in frame {
                     let value = *sample / count;
-                    // A frame no chunk reached with any gain: 0 / 0.
                     *sample = if value.is_nan() { 0.0 } else { value };
                 }
             }
@@ -148,7 +122,6 @@ mod tests {
         assert_eq!(window, [0.0, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0]);
     }
 
-    /// A model that changes nothing gives back the song, whatever the cut.
     #[test]
     fn an_identity_model_restores_the_song() {
         for (frames, overlap) in [(5000, 2), (5000, 4), (1234, 3), (1000, 2), (2100, 2)] {

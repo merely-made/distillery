@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The nested `config.json`. A field this crate does not know is refused by
-//! name, as is a value that selects a computation it does not implement.
-
 use serde::{Deserialize, Serialize};
 
 use super::bad_config;
@@ -20,15 +11,10 @@ pub struct InklingConfig {
     pub architectures: Vec<String>,
     pub dtype: String,
     pub eos_token_id: u32,
-    /// The id whose positions take image rows. Optional in the file; the
-    /// reference library's default is [`DEFAULT_IMAGE_TOKEN_ID`]. A model whose
-    /// vocabulary is smaller (the tiny fixture) simply has no image prompts.
     #[serde(default = "default_image_token_id")]
     pub image_token_id: u32,
     pub text_config: TextConfig,
     pub vision_config: VisionConfig,
-    /// The prediction head's config; a checkpoint without one opens with
-    /// drafting off.
     #[serde(default)]
     pub mtp_config: Option<DraftConfig>,
     #[serde(default)]
@@ -104,14 +90,10 @@ pub struct VisionConfig {
     pub mlp_ratio: f64,
     pub posemb_grid_size: usize,
     pub layer_norm_eps: f64,
-    /// The reference's `rope_parameters`; the base is optional.
     #[serde(default)]
     pub rope_parameters: Option<RopeParameters>,
-    /// Optional; only exact GELU is implemented.
     #[serde(default = "default_hidden_act")]
     pub hidden_act: String,
-    /// The layer scales' start value in a fresh model. Optional; the weights
-    /// carry the trained scales, so it does not change a forward pass.
     #[serde(default = "default_layer_scale_init_value")]
     pub layer_scale_init_value: f64,
 }
@@ -125,7 +107,6 @@ pub struct RopeParameters {
     pub rope_type: String,
 }
 
-/// The reference library's defaults for what a config may leave out.
 pub const DEFAULT_IMAGE_TOKEN_ID: u32 = 200054;
 const DEFAULT_ROPE_THETA: f64 = 10000.0;
 
@@ -146,12 +127,10 @@ fn default_layer_scale_init_value() -> f64 {
 }
 
 impl VisionConfig {
-    /// Pixels on a side of the square one image token covers.
     pub fn block_size(&self) -> usize {
         self.native_patch_size * self.adapter_merge_size
     }
 
-    /// The base of the axial rotary frequencies.
     pub fn rope_theta(&self) -> f64 {
         self.rope_parameters.as_ref().map_or(DEFAULT_ROPE_THETA, |rope| rope.rope_theta)
     }
@@ -179,8 +158,6 @@ impl InklingConfig {
         require(self.model_type == "inkling2_loop", "model_type", &self.model_type)?;
         require(t.model_type == "inkling2_loop_text", "text model_type", &t.model_type)?;
         require(v.model_type == "inkling2_vision", "vision model_type", &v.model_type)?;
-        // Each of these selects a path the reference does not have or this
-        // crate has not read.
         require(!t.q_bias && !t.o_bias, "q_bias/o_bias", "projection biases")?;
         require(t.use_value_norm_no_gamma, "use_value_norm_no_gamma", "false")?;
         require(t.attn_res_normalize_values, "attn_res_normalize_values", "false")?;
@@ -232,7 +209,6 @@ impl InklingConfig {
         if positive.contains(&0) {
             return Err(bad_config("a size is zero"));
         }
-        // The rotary angles need a head width that is a multiple of four.
         if v.hidden_size % v.num_attention_heads != 0 || (v.hidden_size / v.num_attention_heads) % 4 != 0 {
             return Err(bad_config("vision head width must be a multiple of four"));
         }
@@ -267,17 +243,14 @@ impl InklingConfig {
 }
 
 impl TextConfig {
-    /// A sliding-window layer; the others attend over the whole context.
     pub fn is_sliding(&self, layer: usize) -> bool {
         self.local_layer_ids.contains(&layer)
     }
 
-    /// One of the layers run `num_passes` times.
     pub fn is_loop(&self, layer: usize) -> bool {
         (self.loop_config.core_start..self.loop_config.core_end).contains(&layer)
     }
 
-    /// A layer whose input joins the block states instead of being added back.
     pub fn is_block_boundary(&self, layer: usize) -> bool {
         layer % self.n_layers_per_attn_res_block == 0
     }
@@ -286,12 +259,10 @@ impl TextConfig {
         self.loop_config.core_end - self.loop_config.core_start
     }
 
-    /// Layer applications per token, and so cache slots per session.
     pub fn layer_applications(&self) -> usize {
         self.num_hidden_layers + (self.loop_config.num_passes - 1) * self.loop_layers()
     }
 
-    /// (query heads, key-value heads, head width, position-bias extent).
     pub fn attention_shape(&self, layer: usize) -> (usize, usize, usize, usize) {
         if self.is_sliding(layer) {
             (

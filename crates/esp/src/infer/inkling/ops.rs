@@ -1,44 +1,26 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The small operations the layers are made of, on one row of tokens
-//! (`[tokens, width]`, no batch dimension).
-
 use burn::tensor::{Tensor, activation::softmax};
 
-/// The epsilon of the norms that read saved layer inputs, which the
-/// reference fixes rather than taking from the config.
 pub(super) const STATE_NORM_EPSILON: f64 = 1e-6;
 
-/// Divide by the root mean square over the last dimension.
 pub(super) fn rms<const D: usize>(x: Tensor<D>, epsilon: f64) -> Tensor<D> {
     let scale = x.clone().square().mean_dim(D - 1).add_scalar(epsilon).sqrt().recip();
     x * scale
 }
 
-/// [`rms`], then a learned scale per channel.
 pub(super) fn norm(x: Tensor<2>, weight: &Tensor<1>, epsilon: f64) -> Tensor<2> {
     rms(x, epsilon) * weight.clone().unsqueeze::<2>()
 }
 
-/// Shorten a vector over the last dimension to `threshold` when it is longer.
 pub(super) fn l2_clip<const D: usize>(x: Tensor<D>, threshold: f64) -> Tensor<D> {
     let length = x.clone().square().sum_dim(D - 1).sqrt();
     let scale = length.add_scalar(1e-6).recip().mul_scalar(threshold).clamp_max(1.0);
     x * scale
 }
 
-/// `cap * tanh(x / cap)`.
 pub(super) fn softcap<const D: usize>(x: Tensor<D>, cap: f64) -> Tensor<D> {
     x.div_scalar(cap).tanh().mul_scalar(cap)
 }
 
-/// Each query's mixture of `states` (`[tokens, width]` each): the states are
-/// normalized, scored against the query, and summed by the softmax of the
-/// scores. Returns `[tokens, queries, width]`.
 pub(super) fn mix(states: &[Tensor<2>], queries: &Tensor<2>) -> Tensor<3> {
     let [tokens, width] = states[0].dims();
     let count = states.len();
@@ -57,15 +39,11 @@ pub(super) fn mix(states: &[Tensor<2>], queries: &Tensor<2>) -> Tensor<3> {
     softmax(scores, 1).swap_dims(1, 2).matmul(stacked)
 }
 
-/// Query `index` of [`mix`]'s result, as `[tokens, width]`.
 pub(super) fn pick(mixed: &Tensor<3>, index: usize) -> Tensor<2> {
     let [tokens, _, width] = mixed.dims();
     mixed.clone().slice([0..tokens, index..index + 1, 0..width]).reshape([tokens, width])
 }
 
-/// The `taps - 1` inputs before `x` and `x` itself. `tail` keeps the newest
-/// `taps - 1 + spare` inputs (zeros before the first), the spare ones for a
-/// rewind.
 fn context(x: &Tensor<2>, taps: usize, tail: &mut Option<Tensor<2>>, spare: usize) -> Tensor<2> {
     let [tokens, channels] = x.dims();
     let before = tail.take().unwrap_or_else(|| Tensor::zeros([taps - 1, channels], &x.device()));
@@ -75,9 +53,6 @@ fn context(x: &Tensor<2>, taps: usize, tail: &mut Option<Tensor<2>>, spare: usiz
     all.slice([held - (taps - 1 + tokens)..held, 0..channels])
 }
 
-/// The causal convolution over each channel's own past, plus the input, over
-/// `sqrt(taps + 1)`. `taps` is `[taps, channels]`, the last row weighting the
-/// current token. `tail` holds the inputs before `x`, as [`context`] keeps them.
 pub(super) fn conv(x: Tensor<2>, taps: &Tensor<2>, tail: &mut Option<Tensor<2>>, spare: usize) -> Tensor<2> {
     let [tokens, channels] = x.dims();
     let [count, _] = taps.dims();
@@ -91,10 +66,6 @@ pub(super) fn conv(x: Tensor<2>, taps: &Tensor<2>, tail: &mut Option<Tensor<2>>,
     out.div_scalar(((count + 1) as f64).sqrt())
 }
 
-/// [`conv`] with taps that also depend on the token: `fixed` is
-/// `[taps, channels]` and `varying` `[tokens, heads, taps]`, one value for
-/// every channel of a head, both indexed by how far back the tap reaches (row
-/// 0 is the current token). The sum is over `sqrt(2 * taps + 1)`.
 pub(super) fn varying_conv(
     x: Tensor<2>,
     fixed: &Tensor<2>,
@@ -119,8 +90,6 @@ pub(super) fn varying_conv(
     out.div_scalar(((2 * count + 1) as f64).sqrt())
 }
 
-/// `x` without its last `drop` rows along `axis`; `None` when nothing is left.
-/// `Err` when it holds fewer than `drop`.
 pub(super) fn cut<const D: usize>(x: &mut Option<Tensor<D>>, axis: usize, drop: usize) -> Result<(), ()> {
     let Some(held) = x.take() else {
         return if drop == 0 { Ok(()) } else { Err(()) };
@@ -154,10 +123,8 @@ mod tests {
     #[test]
     fn a_conv_fed_in_pieces_equals_one_fed_whole() {
         let x = tensor(&[1.0, -2.0, 0.5, 3.0, 2.0, 1.0, -1.0, 4.0, 0.25, 8.0], 5);
-        // Row 2 weights the current token.
         let taps = tensor(&[0.5, 1.0, -1.0, 2.0, 3.0, 0.1], 3);
         let whole = values(conv(x.clone(), &taps, &mut None, 0));
-        // Token 2, channel 0: 2*3 (now) + 0.5*-1 (one back) + 1*0.5 (two back) + 2 (itself).
         assert!((whole[4] - (6.0 - 0.5 + 0.5 + 2.0) / 2.0).abs() < 1e-6);
         let mut tail = None;
         let mut pieces = values(conv(x.clone().slice([0..1, 0..2]), &taps, &mut tail, 2));

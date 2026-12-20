@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Resident-owned placement: known keyed peers, live offers and real leases.
-//!
-//! Stages are posted to and leased by authors, and dialled at each author's
-//! carrier key ([`carrier_of`]). The planner plans nothing until the board
-//! gives its own author this transport's key as carrier.
-
 use super::*;
 use esp::infer::decoder::stage::{StageCapacity, assign_ranges};
 use esp::infer::library::ResolvedInferenceRow;
@@ -68,8 +56,6 @@ impl Drop for Reservations {
     }
 }
 
-/// Kept by the authority and inference actor. The snapshot is read-only; only
-/// `drive_posts` authors operations, from the authority's serialized tick.
 pub struct StagePlanner {
     transport: Arc<IrohTransport>,
     mesh: [u8; 32],
@@ -121,9 +107,6 @@ impl StagePlanner {
         }))
     }
 
-    /// Whether this planner and the device at carrier `peer` may share
-    /// stages: the board gives this planner's author its transport key, and
-    /// both authors' personas are current readers.
     fn permits(&self, peer: PeerID) -> bool {
         let board = self.board.read().unwrap();
         let devices = board.devices();
@@ -141,15 +124,11 @@ impl StagePlanner {
         })
     }
 
-    /// The carrier `author` is dialled at, when the planner may share
-    /// stages with it.
     fn permitted_carrier(&self, author: &[u8; 32]) -> Option<PeerID> {
         let peer = carrier_of(self.board.read().unwrap().devices(), author)?;
         self.permits(peer).then_some(peer)
     }
 
-    /// Why the planner plans nothing yet, if the board does not give its
-    /// author this transport's key as carrier.
     fn uncarried(&self) -> Option<String> {
         let board = self.board.read().unwrap();
         let me = self.signer.public_key();
@@ -158,14 +137,10 @@ impl StagePlanner {
         })
     }
 
-    /// Owner-only planning diagnostic. Planning receives public model metadata,
-    /// never a question, prompt, tensor frame or credential to include here.
     pub fn last_unavailable(&self) -> Option<String> {
         self.last_unavailable.lock().unwrap().clone()
     }
 
-    /// Called before a supervisor tick, never from the actor. Queue cancellation
-    /// and deadlines prevent abandoned actor requests from posting new work.
     pub(crate) async fn drive_posts<B: muniment::Backend + Clone + Send + Sync + 'static>(
         &self,
         host: &crate::mesh_host::MeshHost<B>,
@@ -205,8 +180,6 @@ impl StagePlanner {
         let _ = command.reply.send(result.map(|_| jobs));
     }
 
-    /// Factory invoked by an ordinary actor generation/resume. No question or
-    /// prompt enters discovery, reservation, the mesh job or its receipt.
     pub fn factory(
         self: &Arc<Self>,
         row: eidetic::ManifestId,

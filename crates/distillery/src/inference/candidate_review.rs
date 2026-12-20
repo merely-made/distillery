@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Constrain a claim to its model-authored, complete candidate review. This
-//! enforces relationships between decisions, not their semantic correctness.
 use super::recall::RecallEvidence;
 use eidetic::models::requested::RequestedFactSet;
 use esp::infer::OutputGrammar as G;
@@ -214,8 +209,6 @@ pub(super) fn grammar(
     }
     items.push(lit("]}"));
     let grammar = seq(items);
-    // Match the decoder's resource envelope before admitting a retained task.
-    // The explicit review tree is exponential but bounded; never truncate it.
     fn size(g: &G, depth: usize, nodes: &mut usize, bytes: &mut usize) -> Result<(), String> {
         if depth > 24 || *nodes > 100_000 || *bytes > 262_144 {
             return Err("candidate review exceeds the constrained grammar resource bound".into());

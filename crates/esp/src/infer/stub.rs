@@ -1,22 +1,7 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Deterministic stub provider: the seam's dependency-light floor.
-//!
-//! Exact-match prompts return their stub response; anything else echoes
-//! the prompt (`echo: <prompt>`). Output streams word by word (with leading
-//! spaces on continuation fragments), honouring `max_tokens` and `stop`, so
-//! callers exercise real streaming/truncation logic without a model, a GPU,
-//! or nondeterminism.
-
 use std::collections::HashMap;
 
 use crate::infer::provider::{GenerationRequest, InferError, InferenceProvider, ModelCapability};
 
-/// Deterministic stub/echo inference provider for tests and dev harnesses.
 #[derive(Debug, Clone)]
 pub struct StubInferenceProvider {
     capability: ModelCapability,
@@ -24,7 +9,6 @@ pub struct StubInferenceProvider {
 }
 
 impl StubInferenceProvider {
-    /// A provider that echoes every prompt.
     pub fn new() -> Self {
         Self {
             capability: ModelCapability {
@@ -38,20 +22,16 @@ impl StubInferenceProvider {
         }
     }
 
-    /// Add an exact-match stub response.
     pub fn with_response(mut self, prompt: impl Into<String>, response: impl Into<String>) -> Self {
         self.responses.insert(prompt.into(), response.into());
         self
     }
 
-    /// Override the advertised context window (tests exercising
-    /// `PromptTooLong` paths shrink it).
     pub fn with_context_window(mut self, tokens: usize) -> Self {
         self.capability.context_window = tokens;
         self
     }
 
-    /// Whitespace-token count, the stub's stand-in for real tokenization.
     fn token_len(text: &str) -> usize {
         text.split_whitespace().count()
     }
@@ -112,8 +92,6 @@ impl InferenceProvider for StubInferenceProvider {
             };
             let candidate = format!("{out}{fragment}");
             if request.stop.iter().any(|s| candidate.contains(s.as_str())) {
-                // Stop before emitting the fragment that completes the
-                // stop sequence, matching real-runtime stop semantics.
                 break;
             }
             let flow = on_token(&fragment);

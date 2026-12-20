@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use crate::{Result, carrier, hex, identity, peer, require};
 use ::identity::{IdentityProvider, InMemoryProvider};
 use mesh::{
@@ -251,8 +245,6 @@ async fn receive(
     }
 }
 
-// This same receiver-owned callback handles direct model handoff and QUIC bytes.
-// A verified transport peer is never substituted for the signed operation author.
 pub(super) async fn admit_received(store: &MeshStore<RedbBackend>, bytes: &[u8]) -> Result<Value> {
     let before = snapshot(store).await?;
     let mut operation_id = None;

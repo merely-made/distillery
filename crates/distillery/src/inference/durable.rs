@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Signed, encrypted private ask logs over the resident's existing
-//! overlay endpoint. Each token appends only new IDs and text; immutable prompt
-//! bytes appear once. Concurrent continuations remain a visible fork.
 use super::*;
 use chacha20poly1305::{
     Key, XChaCha20Poly1305, XNonce,
@@ -38,53 +29,34 @@ use admission::{Policy, UNLISTED};
 use lane::directory_changed;
 use semantics::Markers;
 
-/// Signed address of one device's per-ask log; prompt text stays encrypted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunExt {
     pub space: [u8; 32],
     pub device: [u8; 32],
     pub run: [u8; 32],
-    /// Public domain-specific proof of the writer's stable root. Omitted on
-    /// existing persona-only operations so their signed bytes remain valid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authority: Vec<u8>,
-    /// The master key of the writer's persona (persona document D53).
-    /// Omitted when absent, so an operation naming none keeps its bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<[u8; 32]>,
 }
-/// The composing host supplies its existing group's protection and admission.
-/// This seam cannot create a group, change its members, or export its keys.
 pub trait RunGroupProtection: Send + Sync {
-    /// This device currently holds a writing seat and the current group epoch.
     fn can_write(&self) -> bool;
-    /// Changes when the host installs keys or changes admission.
     fn revision(&self) -> u64;
-    /// Authenticate the signed address inside the group envelope.
     fn seal(&self, address: &RunExt, clear: &[u8]) -> Result<Vec<u8>, String>;
-    /// Check live admission and return authenticated plaintext for domain
-    /// validation before insertion. Historical reads use `open` instead.
     fn admit(&self, writer: [u8; 32], address: &RunExt, sealed: &[u8]) -> Result<Vec<u8>, String>;
-    /// Open an already admitted operation without reapplying live membership.
     fn open(&self, writer: [u8; 32], address: &RunExt, sealed: &[u8]) -> Result<Vec<u8>, String>;
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Delta {
-    /// Older checkpoint readers deny unknown fields. Keep these authenticated
-    /// markers on every entry that needs them so they refuse rather than lose
-    /// queued context, passage evidence, images or the acceptance rule.
     #[serde(default, skip_serializing_if = "Markers::is_empty")]
     required_semantics: Markers,
     parent: Option<String>,
-    /// Full state at creation and state/device transitions only.
     record: Option<RunRecord>,
     tokens: Vec<u32>,
     text: String,
     draws: u64,
-    /// The checkpoint's rejection step start (inkling-body D49), carried by
-    /// token entries too; older readers refuse an entry with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     step_start: Option<usize>,
     complete: bool,
@@ -189,14 +161,10 @@ struct Sealed {
     bytes: Vec<u8>,
 }
 
-/// Durable encrypted log and its joined replication session. The host clears
-/// the data key after pausing asks, and re-derives it at unlock.
 pub struct PersonaRunJournal<B: Backend + Clone + Send + Sync + 'static> {
     store: MunimentStore<B, RunExt>,
     policy: Policy,
     author: MeshAuthor,
-    /// An operation was refused as unlisted; fetch again when the
-    /// directory changes.
     unlisted: AtomicBool,
     device: String,
     device_hash: [u8; 32],
@@ -208,15 +176,11 @@ pub struct PersonaRunJournal<B: Backend + Clone + Send + Sync + 'static> {
     sync_stop: AtomicBool,
     sync_retry: AtomicBool,
     prior_sync: Mutex<murm_sync::SyncStatus>,
-    /// Serializes local append and explicit refresh, including log frontier reads.
     writer: Mutex<()>,
     authority: Vec<u8>,
     import: Mutex<Option<Arc<Self>>>,
 }
 impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
-    /// Bind a local store to this device's mesh author (D69), its persona's
-    /// master key, the writers the mesh board resolves (D68), a stable
-    /// device ID and the data key.
     pub fn new(
         backend: B,
         space: [u8; 32],
@@ -282,9 +246,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
             import: Mutex::new(None),
         }
     }
-    /// Bind separately rooted devices through a host-owned encryption group.
-    /// The local key seals Eidetic materializations only; it never leaves this
-    /// device. Existing local-only history is imported when the group is keyed.
     pub fn for_group(
         backend: B,
         space: [u8; 32],
@@ -355,10 +316,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         Ok(())
     }
 
-    /// Join the ask lane on the resident-owned endpoint and gossip overlay,
-    /// behind `gate`, always (D57, D64): the mesh's own gate, so one
-    /// directory and one rule serve both lanes. Have the mesh tell
-    /// [`follower`](Self::follower) when it judges its sessions again.
     pub async fn join<P>(
         self: &Arc<Self>,
         host: &murm_sync::SpaceHost,
@@ -385,7 +342,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
                     _ = wake.notified() => {},
                     _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {},
                     () = directory_changed(&mut changes) => {
-                        // Fetch again what an unlisted writer had refused.
                         if let Some(journal) = weak.upgrade()
                             && journal.unlisted.swap(false, Ordering::AcqRel)
                         {
@@ -410,9 +366,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
                 }
                 revision = current;
                 journal.sync_retry.store(false, Ordering::Release);
-                // Space sync has no force-reconcile hook. Reopening the
-                // space advertises the retained frontier, so refused locked
-                // or causally early operations can be fetched again.
                 let previous = journal.joined.lock().unwrap().take();
                 if let Some(previous) = previous {
                     let status = previous.sync_status();
@@ -466,7 +419,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         Ok(())
     }
 
-    /// End replication and await release of captured store handles.
     pub async fn shutdown(&self) -> Result<(), String> {
         self.sync_stop.store(true, Ordering::Release);
         self.sync_wake.notify_one();
@@ -483,7 +435,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         }
         Ok(())
     }
-    /// Clear decrypted heads and the retained data key.
     pub fn lock(&self) {
         let pending = self.import.lock().unwrap();
         let _writer = self.writer.lock().unwrap();
@@ -493,7 +444,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
             source.lock();
         }
     }
-    /// Install the freshly re-derived persona data key.
     pub fn unlock(&self, key: [u8; 32]) {
         let pending = self.import.lock().unwrap();
         let _writer = self.writer.lock().unwrap();
@@ -504,7 +454,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         self.sync_retry.store(true, Ordering::Release);
         self.sync_wake.notify_one();
     }
-    /// Read actual LogSync activity for this lane.
     pub fn sync_status(&self) -> Option<murm_sync::SyncStatus> {
         let mut status = self.prior_sync.lock().unwrap().clone();
         if let Some(joined) = self.joined.lock().unwrap().as_ref() {
@@ -516,11 +465,9 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         }
         Some(status)
     }
-    /// Read the underlying signed-operation store.
     pub fn store(&self) -> &MunimentStore<B, RunExt> {
         &self.store
     }
-    /// Verify persona authority and commit a received signed operation.
     pub async fn accept(&self, op: &Operation<RunExt>) -> Result<bool, String> {
         if self.key.lock().unwrap().is_none() {
             return Err("inference data is locked".into());
@@ -533,7 +480,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
             && reject.code == UNLISTED
         {
             self.unlisted.store(true, Ordering::Release);
-            // A change that landed while this was judged retries now.
             if let (Some(before), Some(now)) = (directory, self.policy.directory_now())
                 && !Arc::ptr_eq(&before, &now)
             {
@@ -553,7 +499,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         }
         result
     }
-    /// Read all retained operations under this persona topic.
     pub async fn operations(&self) -> Result<Vec<Operation<RunExt>>, String> {
         let logs: BTreeMap<VerifyingKey, Vec<([u8; 32], [u8; 32])>> = self
             .store
@@ -575,7 +520,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         }
         Ok(ops)
     }
-    /// Project a retained run through Eidetic's inference evidence schema.
     pub fn retained_record(&self, run: &str) -> Result<InferenceRunRecord, String> {
         let _writer = self.writer.lock().unwrap();
         let heads = self.fold()?;
@@ -657,7 +601,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         }
         Ok(stored)
     }
-    /// Resolve an exact reference through its sealed Eidetic blob manifest.
     pub fn resolve_evidence_blob(
         &self,
         reference: eidetic::ManifestId,
@@ -678,7 +621,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         .map(|blob| blob.map(|blob| blob.0))
         .map_err(|error| error.to_string())
     }
-    /// Open the immutable native passage artifact named by a retained run.
     pub fn resolve_passage(
         &self,
         id: eidetic::ManifestId,
@@ -764,8 +706,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         {
             return Err("embedding projection requires private custody".into());
         }
-        // Publish the cache pointer after the immutable private artifact commits.
-        // A failed pointer write leaves only an unreferenced derived artifact.
         pollster::block_on(backend.put(
             &format!("inference/embedding-projection/v1/{envelope}"),
             &serde_json::to_vec(&id).map_err(|e| e.to_string())?,
@@ -834,8 +774,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         }
         self.save_evidence(&Self::evidence(record)?)
     }
-    /// Attach a real uninterrupted comparison. Absence of a comparison hash
-    /// means unmeasured; a hash with no differing position means equal IDs.
     pub fn record_comparison(
         &self,
         run: &str,
@@ -937,8 +875,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
             })
             .collect::<Result<_, _>>()?;
         let mut states: BTreeMap<String, RunRecord> = BTreeMap::new();
-        // Keep each parent only until all its children have been replayed.
-        // A long linear ask must not retain every full token prefix in memory.
         let mut children = BTreeMap::<String, usize>::new();
         for (_, delta) in pending.values() {
             if let Some(parent) = &delta.parent {
@@ -1023,8 +959,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         }
         Ok(heads)
     }
-    /// Evidence projection is typed by Eidetic, independent of the decoder's
-    /// checkpoint wire. Content addresses refer to the exact bytes in this log.
     pub fn evidence(record: &RunRecord) -> Result<InferenceRunRecord, String> {
         let cp = record.checkpoint.as_ref();
         Ok(InferenceRunRecord {
@@ -1077,8 +1011,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> PersonaRunJournal<B> {
         })
     }
 }
-// The all-zero device address is reserved for Eidetic blob sealing. It
-// separates content-hash AAD from every installed device's log address.
 impl<B: Backend + Clone + Send + Sync + 'static> eidetic::PayloadSealer for PersonaRunJournal<B> {
     fn seal(
         &self,
@@ -1293,8 +1225,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> RunJournal for PersonaRunJourna
             .seq_num(sequence)
             .backlink(latest.map(|op| op.hash));
         let header = signing::sign(&self.author, builder, address)?;
-        // A locally built header must also survive the wire/storage codec.
-        // Reject unsupported extension sizes before committing a poisoned log.
         let header =
             Header::<RunExt>::decode(&header.encode()).map_err(|error| error.to_string())?;
         let op = Operation {
@@ -1307,8 +1237,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> RunJournal for PersonaRunJourna
             record.view.run.clone(),
             (op.hash.to_string(), record.clone()),
         );
-        // A disconnected live lane cannot undo a durable commit. LogSync
-        // catches up from this same store after reconnection.
         if let Some(joined) = self.joined.lock().unwrap().as_ref() {
             let _ = joined.publish(op);
         }
@@ -1567,7 +1495,6 @@ mod tests {
         );
         delta.required_semantics = Markers::of(&["images/v1"]);
         delta.check_semantics().unwrap();
-        // The entry is the record, not the 230 KB of pixels.
         let encoded = serde_json::to_vec(&delta).unwrap();
         assert!(
             encoded.len() < 4096,
@@ -1578,7 +1505,6 @@ mod tests {
         let kept = &back.record.as_ref().unwrap().request.images;
         assert_eq!(kept, &vec![image]);
         assert!(!kept[0].has_pixels());
-        // A checkpoint whose images differ from the request's is refused.
         let mut cut = record.clone();
         let mut checkpoint = GenerationCheckpoint {
             placements: Vec::new(),
@@ -1599,7 +1525,6 @@ mod tests {
                 .unwrap_err()
                 .contains("images differ")
         );
-        // The journal carries it and reads it back.
         let journal = journal("a");
         journal.append(&record).unwrap();
         let loaded = journal.load().unwrap();
@@ -1673,7 +1598,6 @@ mod tests {
         assert!(b.load().err().unwrap().contains("authentication"));
         b.unlock([9; 32]);
         assert_eq!(b.load().unwrap()[0].view.question, "secret question");
-        // The board lists a's author under another persona.
         let foreign = PersonaRunJournal::new(
             MemoryBackend::new(),
             [7; 32],

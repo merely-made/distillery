@@ -1,9 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-
 param(
     [int]$Port = 8734,
     [string]$TargetDir = 'C:\t\cargo-targets\esp',
@@ -14,8 +8,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $reproRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $distilleryRoot = (Resolve-Path (Join-Path $reproRoot '..\..\..\..\..')).Path
-# The repository's pinned toolchain (rust-toolchain.toml; burn plan 13.45),
-# not whatever rustup picks in the neutral directory below.
 . (Join-Path $distilleryRoot 'scripts\repo-toolchain.ps1')
 Use-RepoToolchain -RepoRoot $distilleryRoot
 $env:CARGO_TARGET_DIR = $TargetDir
@@ -28,8 +20,6 @@ if ($bindgenVersion -ne 'wasm-bindgen 0.2.129') {
 }
 Push-Location $TargetDir
 try {
-    # The committed wasm cfg (.cargo/config.toml, ruling 558); this neutral
-    # directory would not find it.
     cargo build --manifest-path (Join-Path $reproRoot 'Cargo.toml') --config (Join-Path $reproRoot '.cargo\config.toml') --config "build.build-dir='$TargetDir'" --release --target wasm32-unknown-unknown
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {

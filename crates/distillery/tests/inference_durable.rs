@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 #![cfg(feature = "inference-model")]
 use distillery::inference::durable::PersonaRunJournal;
 use distillery::inference::*;
@@ -85,8 +79,6 @@ impl InferenceProvider for Slow {
             &mut |cp| {
                 commit(cp)?;
                 if cp.token_ids.len() == 3 && std::env::var_os("DISTILLERY_CRASH_CHILD").is_some() {
-                    // Parent owns this process and kills it after the durable
-                    // third token. No timing assumption can finish the ask.
                     loop {
                         std::thread::park();
                     }
@@ -135,7 +127,6 @@ fn open<B: muniment::Backend + Clone + Send + Sync + 'static>(
 fn author() -> Ed25519Keypair {
     Ed25519Keypair::from_seed([0x29; 32])
 }
-/// The persona these journals write for; an author in process names none.
 const PERSONA: [u8; 32] = [0x2a; 32];
 #[test]
 fn restart_resumes_committed_seeded_tokens_and_retains_eidetic_evidence() {
@@ -339,7 +330,6 @@ async fn checkpoint_log_syncs_on_existing_transport_and_continues_on_device_b() 
     let b_id = transport::PeerID::from_public_key(
         pb.derived_keypair(MESH_AUTHOR_SALT).unwrap().public_key(),
     );
-    // Each end's gate accepts both masters; each presents its attestation.
     let accepted = Accepted::new([
         pa.master_public_key().to_bytes(),
         pb.master_public_key().to_bytes(),
@@ -375,8 +365,6 @@ async fn checkpoint_log_syncs_on_existing_transport_and_continues_on_device_b() 
     wait(&lane, |run| run.tokens >= 3);
     lane.pause("one", "user").unwrap();
     let paused = wait(&lane, |run| run.state == RunStateV1::Paused);
-    // B joins after A paused: this proves offline log reconciliation as well
-    // as live continuation, without inventing a second work transport.
     let (ep, gossip) = b.space_parts().unwrap();
     jb.join(&ep, &gossip, gate(&pb)).await.unwrap();
     let end = Instant::now() + Duration::from_secs(25);

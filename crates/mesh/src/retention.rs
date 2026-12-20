@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Mesh-owned retention policy, checkpoint, and compact board snapshot.
-//!
-//! Replication validates and stores operations. This module decides who may
-//! checkpoint a mesh, which policy revision applies, what the snapshot means,
-//! and whether a new frontier advances the accepted one.
-
 use std::collections::{BTreeMap, HashSet};
 
 use p2panda_core::cbor::encode_cbor;
@@ -21,7 +9,6 @@ use crate::board::{JobBoard, JobId, JobState};
 use crate::projection::{LeasePhase, LeasePolicy};
 use crate::wire::MeshLogId;
 
-/// A configured duration or logical retention boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeepBound {
     Forever,
@@ -29,31 +16,26 @@ pub enum KeepBound {
     UntilCheckpoint,
 }
 
-/// Availability is a hosting promise, distinct from permission to erase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AvailabilityPolicy {
     pub promised_floor: KeepBound,
 }
 
-/// How terminal job payloads are treated in a checkpoint snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PayloadRule {
     Keep,
     EraseTerminalAtCheckpoint,
 }
 
-/// Privacy-driven erasure settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErasurePolicy {
     pub privacy_ceiling: KeepBound,
     pub terminal_job_payload: PayloadRule,
 }
 
-/// Identity of the governed settings used to authorize a checkpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PolicyRevision(pub [u8; 32]);
 
-/// Highest operation represented for one author/log pair.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogFrontier {
     pub author: [u8; 32],
@@ -62,13 +44,9 @@ pub struct LogFrontier {
     pub operation: [u8; 32],
 }
 
-/// Replayable board state at a retained frontier.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobBoardSnapshot {
     pub jobs: Vec<crate::board::Job>,
-    /// Who is behind each author at the frontier, so a device presented
-    /// before the checkpoint still resolves (persona document D103). A
-    /// version 1 checkpoint has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub devices: Option<crate::directory::DeviceDirectory>,
 }
@@ -77,7 +55,6 @@ impl JobBoardSnapshot {
     pub fn from_board(board: &JobBoard) -> Self {
         Self {
             jobs: board.jobs().cloned().collect(),
-            // An empty directory has nothing to carry: version 1 bytes.
             devices: (*board.devices() != crate::directory::DeviceDirectory::default())
                 .then(|| board.devices().clone()),
         }
@@ -87,17 +64,6 @@ impl JobBoardSnapshot {
         encode_cbor(self).expect("a JobBoardSnapshot always CBOR-encodes")
     }
 
-    /// Jobs whose lease is live at `at_ms`.
-    ///
-    /// A checkpoint prunes the operations beneath its frontier, and a later
-    /// lease epoch has to prove its grant came from the deterministic claim
-    /// winner — which needs the *claim* operations. Prune them and the chain
-    /// stalls: no grant can ever validate again. Checkpointing over a live
-    /// lease is therefore refused, not repaired.
-    ///
-    /// Self-contained on purpose: a peer validating somebody else's checkpoint
-    /// has the snapshot and the checkpoint's own `at_ms`, and needs no board of
-    /// its own to see the problem.
     pub fn live_leases(&self, at_ms: u64, policy: &LeasePolicy) -> Vec<JobId> {
         self.jobs
             .iter()
@@ -106,8 +72,6 @@ impl JobBoardSnapshot {
             .collect()
     }
 
-    /// Remove terminal M1 inputs while retaining job identity and compact
-    /// result. A V2 job holds no inline input, so it is untouched here.
     pub fn erase_terminal_payloads(&mut self) -> u64 {
         let mut erased = 0;
         for job in &mut self.jobs {
@@ -119,7 +83,6 @@ impl JobBoardSnapshot {
     }
 }
 
-/// Mesh-specific retention checkpoint carried in a signed event body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetentionCheckpoint {
     pub version: u16,
@@ -147,7 +110,6 @@ impl RetentionCheckpoint {
         let snapshot_commitment =
             Commitment::direct(CommitmentDomain::StorageCheckpoints, &snapshot_bytes);
         Self {
-            // Version 2 carries the device directory (D103).
             version: if snapshot.devices.is_some() { 2 } else { 1 },
             mesh_id,
             policy_revision,
@@ -161,24 +123,17 @@ impl RetentionCheckpoint {
     }
 }
 
-/// Injected mesh governance for retention checkpoints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeshRetentionPolicy {
     pub revision: PolicyRevision,
     pub checkpoint_authority: [u8; 32],
-    /// Authorities this mesh has retired (persona document D102): each still
-    /// validates a checkpoint already stored, never a new one.
     pub retired_authorities: Vec<[u8; 32]>,
     pub availability: AvailabilityPolicy,
     pub erasure: ErasurePolicy,
-    /// How this mesh reads lease time when deciding whether a checkpoint would
-    /// strand one. Retention governance, because it decides how long a lease's
-    /// claim history has to be kept.
     pub lease: LeasePolicy,
 }
 
 impl MeshRetentionPolicy {
-    /// Validate a new checkpoint: by the current authority alone.
     pub fn validate_checkpoint(
         &self,
         expected_mesh: [u8; 32],
@@ -189,8 +144,6 @@ impl MeshRetentionPolicy {
         self.validate(expected_mesh, author, current, candidate, false)
     }
 
-    /// Validate a checkpoint replayed from the store, which a retired
-    /// authority may have made (D102).
     pub fn validate_stored_checkpoint(
         &self,
         expected_mesh: [u8; 32],
@@ -222,11 +175,6 @@ impl MeshRetentionPolicy {
         if candidate.policy_revision != self.revision {
             return Err(CheckpointError::StalePolicy);
         }
-        // Fail closed: a checkpoint that would strand a live lease's claim
-        // history is refused outright. A busy mesh waits for the lease to end
-        // (they are bounded by their own signed window) rather than pruning
-        // around it. Advancing the frontier selectively is an optimisation for
-        // later, and only with a receipt.
         if let Some(job) = candidate
             .snapshot
             .live_leases(candidate.at_ms, &self.lease)
@@ -259,7 +207,6 @@ impl CheckpointAuthority for MeshRetentionPolicy {
 }
 
 impl MeshRetentionPolicy {
-    /// The current authority, or for a stored checkpoint a retired one (D102).
     fn permits(&self, author: [u8; 32], named_revision: &Digest, stored: bool) -> bool {
         self.permits_checkpoint(author, named_revision)
             || (stored
@@ -301,7 +248,6 @@ fn validate_frontier(
     Ok(())
 }
 
-/// Why a checkpoint was refused before store mutation.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CheckpointError {
     #[error("unsupported checkpoint version {0}")]
@@ -324,8 +270,6 @@ pub enum CheckpointError {
     LiveLease(JobId),
 }
 
-/// Every blob a job is holding on this device: its named inputs, and its
-/// committed output.
 pub fn job_blobs(job: &crate::board::Job) -> Vec<BlobRef> {
     let inputs = job
         .spec
@@ -338,25 +282,6 @@ pub fn job_blobs(job: &crate::board::Job) -> Vec<BlobRef> {
     inputs.chain(output).collect()
 }
 
-/// Blobs this device may stop holding, given the mesh's accepted checkpoint.
-///
-/// The rule is retention **through completion and convergence**, and the second
-/// half is the load-bearing one. A local board saying `Committed` is this
-/// device's own opinion, formed the moment it folded its own result; an
-/// accepted checkpoint is the mesh's, authored by the checkpoint authority over
-/// a frontier every peer replays from. Dropping bytes on the strength of the
-/// first would let a device throw away a job's inputs before the poster had
-/// ever seen the answer.
-///
-/// Returns nothing at all until a checkpoint exists — there is no such thing as
-/// "converged" on a mesh that has never agreed anything.
-///
-/// The current board matters as much as the checkpoint. A hash may be shared by
-/// several jobs, and a job posted after the accepted checkpoint may reuse a
-/// blob that an older terminal job also named. Such a blob stays protected
-/// until *every* current reference belongs to a terminal job settled by the
-/// checkpoint. Content addressing deduplicates bytes; retention therefore has
-/// to reason about references rather than jobs in isolation.
 pub fn collectable_blobs(
     checkpoint: Option<&RetentionCheckpoint>,
     current: &JobBoard,
@@ -389,7 +314,6 @@ pub fn collectable_blobs(
         .collect()
 }
 
-/// User-facing retention effect categories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RetentionEffect {
     LiveWithdrawal,

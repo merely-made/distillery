@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 #![cfg(feature = "inference-model")]
 
 use esp_test_support::decoder as fixture;
@@ -288,8 +282,6 @@ fn exercise_layer_owner(half: bool, moe: bool) {
     .unwrap();
     let run = wait("complete");
     assert_eq!(run.state, RunStateV1::Finished);
-    // This non-journaled composition reports text; durable token counters are
-    // exercised by inference_durable and the provider's checkpoint fixtures.
     assert!(!run.text.is_empty());
     assert!(run.session.is_some());
     assert_eq!(
@@ -300,8 +292,6 @@ fn exercise_layer_owner(half: bool, moe: bool) {
             .as_deref(),
         Some(if half { "bf16" } else { "f32" })
     );
-    // Damage the second core layer, or all separately addressed routed experts
-    // in that layer. A subsequent ask must fail before publishing a token.
     for key in &damaged_keys {
         pollster::block_on(store.blocking_lock().put(key, b"corrupt")).unwrap();
     }

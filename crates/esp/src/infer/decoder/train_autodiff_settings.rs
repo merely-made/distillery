@@ -1,74 +1,25 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The v1 autodiff trainer's vocabulary: its two version strings and its
-//! hyperparameters.
-//!
-//! This module sits under `decoder-lora`, not `decoder-autodiff`, and that
-//! split is the point. Running the trainer needs burn's autodiff and
-//! optimizer; *naming* what it produced needs a serde struct and two strings.
-//! A composition layer has to read a v1 request, check a v1 manifest, and
-//! refuse a v1/v0 FLoRA mix on builds that will never train anything — and a
-//! public type that appears and disappears with a feature is a trap for those
-//! consumers, because their own request enum then changes shape underneath
-//! them. So the vocabulary is always here and only the trainer is optional.
-//!
-//! [`super::train_autodiff`] is the trainer these settings drive.
-
 use serde::{Deserialize, Serialize};
 
 use super::lora::supported_target_module;
 use crate::infer::provider::InferError;
 
-/// PEFT version stamped into every `adapter_config.json` the v1 trainer
-/// emits.
-///
-/// Deliberately distinct from v0's: `flora.rs` refuses to stack contributions
-/// whose trainer version differs from the round's first, so a round is
-/// homogeneous by construction and a v1 adapter can never be silently mixed
-/// with a v0 one.
 pub const TRAINED_PEFT_VERSION_AUTODIFF: &str = "esp-trainer-v1";
-/// The manifest `adapter_format_version` matching
-/// [`TRAINED_PEFT_VERSION_AUTODIFF`], in the form the adapter loader checks.
 pub const TRAINED_ADAPTER_FORMAT_VERSION_AUTODIFF: &str = "peft-esp-trainer-v1";
 
-/// Explicit hyperparameters for the v1 autodiff LoRA trainer.
-///
-/// There is deliberately no `Default`, v0's rule: every value is part of the
-/// trainer's identity and belongs in the published `training_method`. A
-/// hyperparameter nobody wrote down is a receipt nobody can reproduce.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AutodiffLoraSettings {
-    /// Low-rank dimension of the trained factors.
     pub rank: u16,
-    /// LoRA alpha; the applied scale is `alpha / rank`.
     pub alpha: f32,
-    /// The llama attention projections carrying the adapter, in the order
-    /// they are serialized. Any of `q_proj` / `k_proj` / `v_proj` / `o_proj`.
     pub target_modules: Vec<String>,
-    /// Full-batch Adam steps.
     pub steps: u32,
-    /// Adam learning rate.
     pub learning_rate: f64,
-    /// Adam's first-moment decay.
     pub beta1: f32,
-    /// Adam's second-moment decay.
     pub beta2: f32,
-    /// Adam's numerical-stability term.
     pub epsilon: f32,
-    /// L2 penalty folded into the gradient; `0.0` disables it entirely.
     pub weight_decay: f32,
 }
 
 impl AutodiffLoraSettings {
-    /// Reject every hyperparameter that would make the run ambiguous, by
-    /// name, before a single byte of the model is touched.
-    ///
-    /// Available wherever the settings are, so a build with no trainer can
-    /// still refuse a malformed request rather than passing it on.
     pub fn validate(&self) -> Result<(), InferError> {
         if self.rank == 0 {
             return Err(InferError::InvalidConfig("trainer rank must be > 0".into()));
@@ -126,7 +77,6 @@ impl AutodiffLoraSettings {
         Ok(())
     }
 
-    /// The scale the loader will apply, `alpha / rank`.
     pub(crate) fn scale(&self) -> f32 {
         self.alpha / f32::from(self.rank)
     }
@@ -210,9 +160,6 @@ mod tests {
             .expect("the baseline settings are valid");
     }
 
-    /// The version strings are a contract, not an implementation detail: the
-    /// loader derives one from the other, so a typo here is a refusal at
-    /// session load.
     #[test]
     fn the_manifest_version_is_the_peft_version_with_the_loader_prefix() {
         assert_eq!(

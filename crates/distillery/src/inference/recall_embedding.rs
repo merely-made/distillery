@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Bounded, provider-bound projections over the source owner's exact revisions.
-//! The resident lends its existing sealed journal as a cache, never source truth.
 use super::recall::*;
 use eidetic::models::embedding::EmbeddingCorpusV1;
 use esp::embed::{
@@ -129,8 +124,6 @@ impl RecallEmbedding {
     }
 }
 
-// Cache references hold only content ids. Bodies and their complete envelopes
-// use the resident's existing private evidence seal and never acquire sources.
 impl<B: muniment::Backend + Clone + Send + Sync + 'static> RecallEmbeddingCache
     for super::durable::PersonaRunJournal<B>
 {
@@ -152,8 +145,6 @@ impl<B: muniment::Backend + Clone + Send + Sync + 'static> RecallEmbeddingCache
     }
 }
 
-/// Called on the resident's owned blocking startup task. Resolve only already
-/// admitted local model components, release the library lock before tensor work.
 pub fn open_embedding_recall<B: eidetic::Store + Send + 'static>(
     settings: EmbeddingRecallSettings,
     library: Arc<tokio::sync::Mutex<B>>,
@@ -337,8 +328,6 @@ mod tests {
                                 "distillery.quoted-review/v7",
                             )
                             .unwrap();
-                            // Provenance still follows its actual source; only equal-score
-                            // presentation must ignore arbitrary owner and source identities.
                             for p in &evidence.passages {
                                 let slot = texts
                                     .iter()

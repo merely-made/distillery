@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Inkling stages over the stage service (inkling-body P6, D52 to D54): the
-//! coordinator's chain, and factories that serve a stage read from a
-//! checkpoint directory or from the layer library's pieces (D60).
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -26,7 +16,6 @@ use super::chain::peer_label;
 use super::{StageChain, StageFactory, StageOperation, StageRequest, StageRuntime};
 use crate::gpu::GpuAccess;
 
-/// A [`StageChain`] whose peers serve Inkling stages, cut where D52 allows.
 #[derive(Debug)]
 pub struct InklingChain {
     chain: Arc<StageChain>,
@@ -34,7 +23,6 @@ pub struct InklingChain {
 }
 
 impl InklingChain {
-    /// `chain`'s hidden width must be `config`'s and each range a D52 cut.
     pub fn new(chain: Arc<StageChain>, config: InklingConfig) -> Result<Self, String> {
         if chain.width != config.text_config.hidden_size {
             return Err("inkling chain width differs from the config".into());
@@ -45,7 +33,6 @@ impl InklingChain {
         Ok(Self { chain, config })
     }
 
-    /// The chain, for its traffic, readiness and finish.
     pub fn chain(&self) -> &Arc<StageChain> {
         &self.chain
     }
@@ -82,8 +69,6 @@ impl InklingStages for InklingChain {
         Ok(pass)
     }
 
-    /// A failure here makes the model restart the run from the first token
-    /// (D70), so it is recorded in the chain's traffic.
     fn rewind(&self, call: WireCall, to: usize) -> Result<(), InferError> {
         for peer in &self.chain.peers {
             let error = match self
@@ -106,9 +91,6 @@ impl InklingStages for InklingChain {
     }
 }
 
-/// Serve the granted range of the Inkling checkpoint in `directory`. The job's
-/// loader and session must be the ones named here. A GPU stage holds the mesh
-/// background guard as the library factory's does.
 pub fn inkling_directory_stage_factory(
     directory: PathBuf,
     settings: InklingSettings,
@@ -124,9 +106,6 @@ pub fn inkling_directory_stage_factory(
     })
 }
 
-/// Serve the granted range from the Inkling pieces in `library` (D60). The
-/// request's row must be the library's piece list, and the library must hold
-/// every piece the range needs; only those are read.
 pub fn inkling_library_stage_factory<B: eidetic::Store + Send + 'static>(
     library: Arc<tokio::sync::Mutex<B>>,
     settings: InklingSettings,

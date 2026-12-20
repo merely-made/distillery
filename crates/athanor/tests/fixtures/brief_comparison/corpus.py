@@ -1,13 +1,9 @@
-# Copyright 2026 Mark Alan Boykin
-# SPDX-License-Identifier: MPL-2.0
-"""Write separate public workshop inputs and scoring keys for the P3 trial."""
-
 import argparse
 import json
 from pathlib import Path
 
-# Each case supplies its question, passages, and rubric. A precedence edge
-# matters only when both passages appear. Tied passages may appear either way.
+CLI_DESCRIPTION = """Write separate public workshop inputs and scoring keys for the P3 trial."""
+
 BRIEFS = {
     "closure": (
         "Which observations establish that the footbridge closed on Monday? Cite the direct observation before independent corroboration.",
@@ -75,7 +71,6 @@ def materialize():
         assert len(set(sources)) == len(sources) and 2 <= len(sources) <= 4
         assert set(required) <= set(sources) and len(required) >= 2
         assert all(a in required and b in required and a != b for a, b in precedence)
-        # Counterbalance the ends, including where the strongest evidence appears.
         for label, rows in (("a", passages), ("b", list(reversed(passages)))):
             name = f"{brief}-{label}"
             cases.append({"id": name, "ask": ask, "passages": [
@@ -88,7 +83,7 @@ def materialize():
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=CLI_DESCRIPTION)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)

@@ -1,40 +1,22 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Prompt-free discovery and short-lived admission for automatic stage posts.
-
 use super::*;
 
-/// Library-owned callback: verify a row/session/backend and return the owner's
-/// layer/KV budget. Shared/head/temporary memory has already been reserved.
 pub type StageCatalog = dyn Fn(&StageRequest) -> Result<u64, String> + Send + Sync;
 
-/// An authenticated live response, never durable resource or key authority.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StageOffer {
-    /// Exact public row/session/backend/range the peer queried.
     pub request: StageRequest,
-    /// Runtime layer weights and declared context-KV payload budget.
     pub layer_bytes: u64,
-    /// This worker's complete tensor-frame limit.
     pub max_hidden_bytes: usize,
-    /// Actual worker capability floor, still enforced by its supervisor.
     pub requires: mesh::ResourceRequirements,
 }
 
 pub(super) struct StageReservation {
-    /// The author behind the reserving peer's carrier.
     poster: [u8; 32],
     input: mesh::BlobRef,
     until: std::time::Instant,
 }
 
-/// Discovery consults the existing verified library without loading tensors or
-/// granting access to private prompts. Runtime loading verifies it again.
 pub fn library_stage_catalog<B: eidetic::Store + Send + 'static>(
     library: Arc<tokio::sync::Mutex<B>>,
     loader: String,
@@ -75,8 +57,6 @@ pub fn library_stage_catalog<B: eidetic::Store + Send + 'static>(
 }
 
 impl StageService {
-    /// The author behind `peer`, a carrier key, when both it and this worker
-    /// may discover and reserve.
     pub(super) fn discovery_permitted(&self, peer: [u8; 32]) -> Result<[u8; 32], String> {
         if self.stopped.load(Ordering::SeqCst)
             || self.private_locked.load(Ordering::SeqCst)
@@ -100,7 +80,6 @@ impl StageService {
         Ok(poster)
     }
 
-    /// The author whose carrier the session's peer is.
     fn poster_at(&self, board: &JobBoard, peer: [u8; 32]) -> Result<[u8; 32], String> {
         PeerID::from_bytes(&peer)
             .ok()

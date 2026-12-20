@@ -1,64 +1,13 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Validated resource and implementation identifiers.
-//!
-//! A [`ResourceId`] such as `esp.embed.lexical/v1` names *what* a job asks for;
-//! an [`ImplementationId`] such as `mesh.lexical.fnv1a/v1` names *which build*
-//! answered it. Both are extensible strings, not closed enums: registering a
-//! resource must not require a wire or board edit.
-//!
-//! # The contract between them
-//!
-//! **A [`ResourceId`] is an interoperable algorithm; an [`ImplementationId`] is
-//! provenance.** The consequence is load-bearing:
-//!
-//! - Two adapters registered under the same `ResourceId` and declaring
-//!   [`VerificationClass::ExactBytes`](crate::spec::VerificationClass) **must**
-//!   produce byte-identical canonical output for the same inputs. The resource
-//!   id *is* that promise. A different `ImplementationId` records who ran it,
-//!   never a licence to answer differently.
-//! - So a byte divergence between two exact implementations of one resource is
-//!   a **conformance failure in one of them**, not a mismatch to be tolerated.
-//!   [`Verdict::Diverged`](crate::registry::Verdict) therefore names the
-//!   implementation that re-ran, so the failure is attributable.
-//! - Changing an algorithm means a new `ResourceId` (`/v2`, or a new path), not
-//!   a new implementation of the old one.
-//!
-//! The alternative — implementation-scoped results, where verification demands
-//! the *matching* build and reports "implementation unavailable" rather than
-//! divergence — was considered and rejected: it makes every exact result
-//! checkable on exactly one build, which is not verification. The one honest
-//! use of "unavailable" survives as
-//! [`Verdict::Unavailable`](crate::registry::Verdict), for a device that has no
-//! adapter for the resource at all.
-//!
-//! Weaker classes carry no cross-implementation promise, which is exactly why
-//! a re-run under them returns
-//! [`Verdict::NotCheckable`](crate::registry::Verdict).
-//!
-//! The grammar is `path '/' 'v' digits`, where `path` is dot-separated segments
-//! of lowercase alphanumerics, `-`, and `_`. Validation happens before any
-//! store mutation, so an unparseable id never reaches the board.
-
 use serde::{Deserialize, Serialize};
 
-/// Longest accepted identifier, in bytes. Generous for real names, small
-/// enough that a hostile post cannot inflate the signed body.
 pub const MAX_IDENT_LEN: usize = 128;
 
-/// What a job asks for: an extensible, validated resource name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ResourceId(String);
 
-/// Which build of a resource produced an output.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ImplementationId(String);
 
-/// Why an identifier was refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum IdentError {
     #[error("identifier is empty")]
@@ -76,19 +25,15 @@ pub enum IdentError {
 macro_rules! validated_ident {
     ($name:ident) => {
         impl $name {
-            /// Parse and validate.
             pub fn parse(raw: &str) -> Result<Self, IdentError> {
                 validate(raw)?;
                 Ok(Self(raw.to_string()))
             }
 
-            /// The identifier text.
             pub fn as_str(&self) -> &str {
                 &self.0
             }
 
-            /// Re-check a decoded identifier. Wire bytes are attacker-supplied,
-            /// so the constructor's guarantee is re-established on decode.
             pub fn validate(&self) -> Result<(), IdentError> {
                 validate(&self.0)
             }
@@ -140,7 +85,6 @@ fn validate(raw: &str) -> Result<(), IdentError> {
     Ok(())
 }
 
-/// A segment starts and ends alphanumeric; `-` and `_` may appear inside.
 fn valid_segment(segment: &str) -> bool {
     let bytes = segment.as_bytes();
     let (Some(first), Some(last)) = (bytes.first(), bytes.last()) else {
@@ -195,7 +139,6 @@ mod tests {
 
     #[test]
     fn a_decoded_id_is_revalidated() {
-        // Wire bytes bypass `parse`, so `validate` is the decode-side guard.
         let forged: ResourceId = p2panda_core::cbor::decode_cbor(
             p2panda_core::cbor::encode_cbor(&"NOT AN ID")
                 .unwrap()

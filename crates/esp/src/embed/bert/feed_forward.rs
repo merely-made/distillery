@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! BERT feed-forward block: intermediate (Linear + GELU) + output
-//! (Linear + residual + LayerNorm).
-//!
-//! Mirrors HuggingFace's `BertIntermediate` + `BertOutput` shape so
-//! safetensors keys map directly: `intermediate.dense`, `output.dense`,
-//! `output.LayerNorm`.
-
 use burn::module::Module;
 use burn::nn::{LayerNorm, LayerNormConfig, Linear, LinearConfig};
 use burn::tensor::activation::gelu;
@@ -18,7 +5,6 @@ use burn::tensor::{Device, Tensor};
 
 use super::config::BertConfig;
 
-/// Expansion projection: hidden_size → intermediate_size, GELU.
 #[derive(Module, Debug)]
 pub struct BertIntermediate {
     dense: Linear,
@@ -41,14 +27,11 @@ impl BertIntermediate {
         }
     }
 
-    /// `gelu(dense(x))`. Input `[B, S, hidden]`, output `[B, S, intermediate]`.
     pub fn forward(&self, hidden: Tensor<3>) -> Tensor<3> {
         gelu(self.dense.forward(hidden))
     }
 }
 
-/// Contraction projection + residual + LayerNorm:
-/// intermediate_size → hidden_size, then add+norm.
 #[derive(Module, Debug)]
 pub struct BertOutput {
     dense: Linear,
@@ -85,8 +68,6 @@ impl BertOutput {
         }
     }
 
-    /// `LayerNorm(dense(intermediate) + residual)`.
-    /// `intermediate`: `[B, S, intermediate]`, `residual`: `[B, S, hidden]`.
     pub fn forward(&self, intermediate: Tensor<3>, residual: Tensor<3>) -> Tensor<3> {
         let projected = self.dense.forward(intermediate);
         self.layer_norm.forward(projected + residual)
@@ -97,8 +78,6 @@ impl BertOutput {
 mod tests {
     use super::*;
     use crate::embed::bert::config::MINILM_L6_V2;
-
-    // backend chosen per call site via Device
 
     fn config() -> BertConfig {
         let mut c = MINILM_L6_V2.clone();

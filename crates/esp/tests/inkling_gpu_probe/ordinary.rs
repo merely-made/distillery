@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Half-float ordinary weights: one real projection three ways, and the
-//! largest tensor (the output embedding) as F16.
-
 use std::time::Instant;
 
 use burn::tensor::{DType, Device, Tensor, TensorData};
@@ -23,7 +14,6 @@ fn f16_bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| half::f16::from_f32(*v).to_le_bytes()).collect()
 }
 
-/// `[out, in]` on the device as `[in, out]`, held as f32 or F16.
 fn on_device(host: &[f32], out: usize, inn: usize, dtype: DType, device: &Device) -> Tensor<2> {
     let data = match dtype {
         DType::F16 => TensorData::try_from_bytes_vec(f16_bytes(host), [out, inn], DType::F16).unwrap(),
@@ -34,12 +24,10 @@ fn on_device(host: &[f32], out: usize, inn: usize, dtype: DType, device: &Device
     t
 }
 
-/// `x [rows, in]` times `W^T` on the CPU, `W` being `[out, in]`.
 fn cpu_product(x: &[f32], w: &[f32], rows: usize, out: usize, inn: usize) -> Vec<f32> {
     (0..rows).flat_map(|r| (0..out).map(move |o| (r, o))).map(|(r, o)| dot(&x[r * inn..(r + 1) * inn], &w[o * inn..(o + 1) * inn])).collect()
 }
 
-/// Mean seconds of `run` after warm-up, each run read back.
 fn timed(run: impl Fn() -> Vec<f32>) -> f64 {
     for _ in 0..WARMUP {
         assert!(run().iter().all(|v| v.is_finite()));
@@ -94,7 +82,6 @@ pub fn run(checkpoint: &mut Checkpoint, device: &Device, hidden: usize) {
     unembed(checkpoint, device, hidden);
 }
 
-/// The output embedding's unpadded rows as one F16 tensor, then one 1-row product.
 fn unembed(checkpoint: &mut Checkpoint, device: &Device, hidden: usize) {
     let rows = 200_058usize;
     let shape = checkpoint.shape(UNEMBED).unwrap();

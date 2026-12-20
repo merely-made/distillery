@@ -1,7 +1,8 @@
 # Licenses in this repository
 
-**This repository: MPL-2.0.** Every file Mark wrote carries Exhibit A and the
-SPDX tag `MPL-2.0`, per the
+[Source notices by file](SOURCE-NOTICES.md)
+
+**This repository: MPL-2.0.** For the licensing policy, see the
 [license posture brief](../mere/design_docs/2026-08-22_license_posture_brief.md)
 of 2026-08-22 (mere `design_docs/2026-08-22_license_posture_brief.md`). The
 full text is in [`LICENSE`](LICENSE).
@@ -42,14 +43,12 @@ None recorded.
 
 ## Derivatives carrying MPL-2.0 with an upstream notice retained
 
-These are **not** skipped. Each file receives Exhibit A and Mark's copyright
-line, and every upstream copyright line above it is kept verbatim. Apply with
-`--retain-notice`, which preserves foreign copyright lines while replacing
-Mark's own.
+These are **not** skipped. Keep upstream copyright notices verbatim alongside
+the applicable MPL notice in [Source notices](SOURCE-NOTICES.md).
 
 The basis is the brief's substantial-derivative rule. Watershed was taken on
 2026-11-23 (audio plan A1). For demucs-rs, Mark ruled on 2026-12-08 "MPL header
-plus NOTICE": a file ported from it carries an MPL-2.0 header that names
+plus NOTICE": the file’s entry in [Source notices](SOURCE-NOTICES.md) names
 demucs-rs, its URL, its commit and Apache-2.0 and says the file was changed, and
 the module's `NOTICE.md` carries the Apache-2.0 text, Meta's MIT Demucs notice
 and the demucs.cpp credit.
@@ -62,8 +61,7 @@ and the demucs.cpp credit.
 
 **This section is deliberately not the skip list.** The tool reads only the
 `## Retained licenses` and `## Frozen evidence` tables above. Adding a path
-here documents a disposition; it does not exempt the path from receiving a
-header.
+here documents a disposition; it does not exempt the path from the notice audit.
 
 The last two rows are written ahead of the ports. Each port confirms its row
 is true when it lands, and edits only its own row. A file a port takes from

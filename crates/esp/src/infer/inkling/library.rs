@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The Inkling checkpoint as layer-library pieces (inkling-body D60): the
-//! import, which streams each piece from the checkpoint file into one buffer
-//! and saves it, then saves the piece list in the library (D72); a presence
-//! check that reads no piece; a checkpoint that reads from the pieces; and a
-//! byte-for-byte comparison of the two.
-//!
-//! The store reads and writes a blob whole, and saving copies it once more,
-//! so the largest piece (the embedding or the head) is held twice while it
-//! is saved and once while it is read.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -33,12 +17,9 @@ use crate::infer::layer_library::LayerArtifact;
 
 const SCHEMA: &[u8] = br#"{"format":"mere-native","schema_id":"esp.inkling-pieces/v1","body":{"version":1,"description":"The config and every piece of one imported Inkling checkpoint.","additional_properties":false}}"#;
 
-/// Every piece of one imported checkpoint, and its config. The import saves
-/// it in the library beside the pieces.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InklingPieces {
-    /// The checkpoint's config, as [`InklingConfig`] reads it.
     pub config: serde_json::Value,
     pub embedding: LayerArtifact,
     pub head: LayerArtifact,
@@ -46,9 +27,7 @@ pub struct InklingPieces {
     pub vision: LayerArtifact,
     pub draft: Option<LayerArtifact>,
     pub layers: Vec<LayerArtifact>,
-    /// `[layer][expert]`.
     pub experts: Vec<Vec<LayerArtifact>>,
-    /// The stored type of each layer's `w13_weight`, which names its format.
     pub expert_types: Vec<Dtype>,
 }
 
@@ -59,8 +38,6 @@ impl TypedPayload for InklingPieces {
 }
 
 impl InklingPieces {
-    /// # Errors
-    /// When the stored config is not one [`InklingConfig`] accepts.
     pub fn parse_config(&self) -> Result<InklingConfig, InferError> {
         InklingConfig::from_json_bytes(&serde_json::to_vec(&self.config).map_err(bad_weights)?)
     }
@@ -77,7 +54,6 @@ impl InklingPieces {
         }
     }
 
-    /// Every piece, in order.
     pub fn all(&self) -> Vec<(Piece, &LayerArtifact)> {
         let mut all = vec![(Piece::Embedding, &self.embedding), (Piece::Head, &self.head)];
         all.push((Piece::Loop, &self.loop_queries));
@@ -104,17 +80,12 @@ fn head_file(checkpoint: &mut Checkpoint) -> Result<Option<draft_file::DraftFile
     }
 }
 
-/// Each piece's size, worked out from the checkpoint's and the head file's
-/// headers alone.
 pub fn piece_sizes(checkpoint: &mut Checkpoint) -> Result<BTreeMap<Piece, u64>, InferError> {
     let draft = head_file(checkpoint)?;
     let plan = layouts(checkpoint.config(), checkpoint.table(), draft.as_ref().map(|file| file.tensors()))?;
     plan.into_iter().map(|(piece, layout)| Ok((piece, layout.bytes()?))).collect()
 }
 
-/// Import the checkpoint in `directory` into `store` as pieces, one piece in
-/// memory at a time, then save the piece list (see [`stored_pieces`]).
-/// `progress` hears of each piece once saved.
 pub async fn import_pieces(
     store: &mut dyn eidetic::Store,
     directory: &Path,
@@ -177,11 +148,6 @@ pub async fn import_pieces(
     Ok(pieces)
 }
 
-/// The piece list [`import_pieces`] saved in `store`, and its id. A library
-/// holds one Inkling checkpoint.
-///
-/// # Errors
-/// When the store cannot be read, or holds no piece list or several.
 pub async fn stored_pieces(store: &mut dyn eidetic::Store) -> Result<(ManifestId, InklingPieces), InferError> {
     let found = eidetic::manifest::list_manifests(store, Some(InklingPieces::schema_ref())).await.map_err(bad_weights)?;
     let [manifest] = found.as_slice() else {
@@ -194,8 +160,6 @@ pub async fn stored_pieces(store: &mut dyn eidetic::Store) -> Result<(ManifestId
     Ok((manifest.id, pieces))
 }
 
-/// One piece's bytes: its header, then each tensor read from the file
-/// straight into place.
 fn build(
     checkpoint: &mut Checkpoint,
     mut draft: Option<&mut draft_file::DraftFile>,
@@ -217,8 +181,6 @@ fn build(
     Ok(bytes)
 }
 
-/// The pieces in `pieces` that `store` does not hold, found from manifests
-/// and blob keys without reading any piece.
 pub async fn missing_pieces(store: &mut dyn eidetic::Store, pieces: &[(Piece, LayerArtifact)]) -> Result<Vec<Piece>, InferError> {
     let mut missing = Vec::new();
     for (piece, artifact) in pieces {
@@ -243,7 +205,6 @@ pub async fn missing_pieces(store: &mut dyn eidetic::Store, pieces: &[(Piece, La
     Ok(missing)
 }
 
-/// A table with the given names, types and shapes, laid end to end.
 fn table(entries: impl IntoIterator<Item = (String, Dtype, Vec<usize>)>) -> Tensors {
     let mut at = 0;
     entries
@@ -257,8 +218,6 @@ fn table(entries: impl IntoIterator<Item = (String, Dtype, Vec<usize>)>) -> Tens
         .collect()
 }
 
-/// A checkpoint whose bytes come from library pieces through `fetch`. Only
-/// the pieces a caller reads are fetched.
 pub fn library_checkpoint(config: &InklingConfig, pieces: &InklingPieces, fetch: PieceFetch) -> Result<Checkpoint, InferError> {
     let text = &config.text_config;
     if pieces.layers.len() != text.num_hidden_layers
@@ -283,7 +242,6 @@ pub fn library_checkpoint(config: &InklingConfig, pieces: &InklingPieces, fetch:
     Checkpoint::from_source(Box::new(source), tensors, config)
 }
 
-/// What a comparison of two checkpoints covered.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Compared {
     pub tensors: usize,
@@ -291,9 +249,6 @@ pub struct Compared {
     pub bytes: u64,
 }
 
-/// Compare every stored byte of `ours` with `theirs`, the head file's too,
-/// one tensor (or one expert's slice) at a time. Errors name the first
-/// tensor that differs.
 pub fn compare_checkpoints(ours: &mut Checkpoint, theirs: &mut Checkpoint) -> Result<Compared, InferError> {
     let mut compared = Compared::default();
     let experts = ours.config().text_config.n_routed_experts;
@@ -315,7 +270,6 @@ pub fn compare_checkpoints(ours: &mut Checkpoint, theirs: &mut Checkpoint) -> Re
         compared.tensors += 1;
         compared.bytes += size as u64;
     }
-    // The head file, when `ours` has one; `theirs` must then have it too.
     if let Ok(mut a) = ours.draft_file() {
         let mut b = theirs.draft_file()?;
         let names: Vec<(String, usize)> =

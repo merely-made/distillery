@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A layer's routed experts, and the gate a loop pass's message enters by.
-
 use std::collections::BTreeMap;
 
 use burn::tensor::activation::sigmoid;
@@ -20,7 +12,6 @@ use super::stack::Stack;
 use crate::infer::InferError;
 
 impl Stack {
-    /// The routed experts' answer for each token of `x`.
     pub(super) fn experts_of(&self, bank: &Experts, layer: usize, x: Tensor<2>) -> Result<Tensor<2>, InferError> {
         let text = &self.config.text_config;
         let w = self.weights.layer(layer);
@@ -30,7 +21,6 @@ impl Stack {
         let scores = sigmoid(x.clone().matmul(w.router.get())).into_data().try_to_vec::<f32>().map_err(backend)?;
         drop(router);
         let topk = probe::span(Cat::TopK);
-        // Per expert: the tokens routed to it and each one's weight.
         let mut routed: BTreeMap<usize, (Vec<i64>, Vec<f32>)> = BTreeMap::new();
         for token in 0..tokens {
             let row = &scores[token * experts..(token + 1) * experts];
@@ -61,7 +51,6 @@ impl Stack {
     }
 }
 
-/// `(1 - forget) * x + gain * message`, both gates read from the pair.
 pub(super) fn admit(gate: &MessageGate, x: Tensor<2>, message: Tensor<2>, epsilon: f64) -> Tensor<2> {
     let pair = Tensor::cat(vec![rms(x.clone(), epsilon), rms(message.clone(), epsilon)], 1);
     let inner = pair.matmul(gate.down.get());

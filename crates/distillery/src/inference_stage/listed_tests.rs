@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Stage admission for devices listed in their persona's documents, whose
-//! author key and carrier key differ (persona document D45, D53).
-
 use mesh::persona_fixtures::{CREATED, ListedDevice, Seeds, key, persona};
 use mesh::spec::DeterminismClass;
 use mesh::{BlobRef, JobSpec, LeaseTerms, MeshAuthor, MeshEvent, to_operation};
@@ -16,7 +7,6 @@ use crate::mesh_host::ManualClock;
 
 pub(crate) const MESH: [u8; 32] = [0x73; 32];
 pub(crate) const EXACT: LeasePolicy = LeasePolicy { max_skew_ms: 0 };
-/// Seed of a key no document lists.
 pub(crate) const STRANGER: u8 = 99;
 
 struct Log<'a> {
@@ -34,8 +24,6 @@ impl Log<'_> {
     }
 }
 
-/// Two listed devices of one persona: the client posted a stage job for the
-/// server, and the server holds its lease at epoch 0.
 pub(crate) struct Ring {
     pub(crate) client: ListedDevice,
     pub(crate) server: ListedDevice,
@@ -113,7 +101,6 @@ impl Ring {
         }
     }
 
-    /// The client's claim on the server's lease, naming `server_peer`.
     pub(crate) fn claim(&self, server_peer: [u8; 32]) -> RemoteSessionClaim {
         RemoteSessionClaim::signed(
             &self.client.author,
@@ -127,8 +114,6 @@ impl Ring {
         .unwrap()
     }
 
-    /// A stage service for the server's author whose transport binds the
-    /// key made from `seed`.
     async fn mount(&self, seed: u8) -> (Arc<StageService>, Arc<IrohTransport>) {
         let network = Arc::new(IrohTransport::builder(&key(seed)).bind().await.unwrap());
         let service = StageService::mount(
@@ -167,17 +152,14 @@ async fn a_listed_clients_claim_is_admitted_on_its_carrier_and_refused_on_its_au
     assert_eq!(service.author(), ring.server.author_key());
     let claim = ring.claim(ring.server.carrier);
 
-    // Positive control: the client's carrier opens the session.
     assert_eq!(authorize(&service, &claim, ring.client.carrier), Ok(()));
     assert_eq!(
         service.discovery_permitted(ring.client.carrier),
         Ok(ring.client.author_key())
     );
 
-    // Its author key is no address.
     assert!(authorize(&service, &claim, ring.client.author_key()).is_err());
     assert!(service.discovery_permitted(ring.client.author_key()).is_err());
-    // Nor is the server's: a claim must name the server's carrier.
     let at_author = ring.claim(ring.server.author_key());
     assert!(authorize(&service, &at_author, ring.client.carrier).is_err());
 
@@ -190,8 +172,6 @@ async fn a_service_whose_transport_is_not_its_authors_carrier_admits_nothing() {
     let ring = Ring::new();
     let job = ring.board.job(ring.job).unwrap();
 
-    // Positive control: on its listed carrier the server takes the job and
-    // admits the claim.
     let (listed, listed_network) = ring.mount(ring.server_carrier_seed).await;
     assert!(listed.resource().available_for(job));
     assert_eq!(
@@ -199,8 +179,6 @@ async fn a_service_whose_transport_is_not_its_authors_carrier_admits_nothing() {
         Ok(())
     );
 
-    // On a key its documents do not list, the same author mounts but takes
-    // nothing, admits nothing, and says why.
     let (unlisted, unlisted_network) = ring.mount(STRANGER).await;
     assert_eq!(unlisted.author(), ring.server.author_key());
     assert_ne!(unlisted.server_peer(), ring.server.carrier);

@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! How the expert weights of Inkling 2 Mini hold up in esp's existing GPU
-//! layouts (F16, Q8Block32, Q4Block32), with F32 as the cost baseline. It
-//! measures error against the f32 decoding and the cost of the expert path on
-//! the discrete GPU. It is the expert path alone, not whole-model tokens per
-//! second.
-//!
-//! `ESP_INKLING_DIR=/path/to/Inkling-2-Mini cargo test --release -p esp --features inkling,decoder-flex,decoder-wgpu --test inkling_expert_layouts -- --ignored --nocapture`
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -50,7 +36,6 @@ impl Rng {
     }
 }
 
-/// `rows` of width `width`, each scaled to unit root mean square.
 fn unit_rows(rng: &mut Rng, rows: usize, width: usize) -> Vec<f32> {
     let mut out: Vec<f32> = (0..rows * width).map(|_| rng.gaussian()).collect();
     for row in out.chunks_mut(width) {
@@ -74,7 +59,6 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// The expert on the CPU in f32 (`experts_of` in the model, one expert).
 fn cpu_expert(x: &[f32], e: &Expert, hidden: usize, inter: usize, caps: (f32, f32)) -> Vec<f32> {
     let rows = x.len() / hidden;
     let mut out = vec![0.0; rows * hidden];
@@ -92,7 +76,6 @@ fn cpu_expert(x: &[f32], e: &Expert, hidden: usize, inter: usize, caps: (f32, f3
     out
 }
 
-/// One matrix through esp's own conversion: the bytes of the converted artifact.
 fn convert(data: &[f32], rows: usize, cols: usize, format: WeightFormat) -> Vec<u8> {
     let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_le_bytes()).collect();
     let view = TensorView::new(Dtype::F32, vec![rows, cols], &bytes).unwrap();
@@ -100,7 +83,6 @@ fn convert(data: &[f32], rows: usize, cols: usize, format: WeightFormat) -> Vec<
     convert_artifact(&source, format).unwrap()
 }
 
-/// What the layout stores for the matrix, as f32 in `[rows, cols]` order.
 fn decode(artifact: &[u8], rows: usize, cols: usize, format: WeightFormat) -> Vec<f32> {
     let tensors = SafeTensors::deserialize(artifact).unwrap();
     let view = tensors.tensor("projection.weight").unwrap();
@@ -122,7 +104,6 @@ fn decode(artifact: &[u8], rows: usize, cols: usize, format: WeightFormat) -> Ve
     }
 }
 
-/// The matrix on the device, `[cols, rows]` ready to multiply from the left; with its stored byte count.
 fn upload(artifact: &[u8], rows: usize, cols: usize, format: WeightFormat, device: &Device) -> (Tensor<2>, usize) {
     let tensors = SafeTensors::deserialize(artifact).unwrap();
     let view = tensors.tensor("projection.weight").unwrap();
@@ -140,10 +121,6 @@ fn shapes(hidden: usize, inter: usize) -> [(usize, usize); 2] {
     [(2 * inter, hidden), (hidden, inter)]
 }
 
-/// How Burn is asked to hold a matrix. `Direct` quantizes the `[in, out]`
-/// matrix (blocks run along `out`, as the probe did); `Esp` quantizes the
-/// `[out, in]` matrix (blocks run along `in`) and transposes on the device,
-/// as esp's own loader does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Orient {
     Direct,
@@ -168,7 +145,6 @@ impl Layout {
             Kind::Burn { .. } => DType::F32,
         }
     }
-    /// The stored format whose experts this layout is measured on, if limited.
     fn only(&self) -> Option<&'static str> {
         match self.kind {
             Kind::Esp(_) => None,
@@ -199,8 +175,6 @@ fn transposed(data: &[f32], rows: usize, cols: usize) -> Vec<f32> {
     out
 }
 
-/// Burn quantizes `data` (`[rows, cols]` = `[out, in]`) on the CPU. Returns
-/// the quantized tensor in the order its orientation asks for.
 fn burn_quantize(data: &[f32], rows: usize, cols: usize, scheme: &QuantScheme, orient: Orient) -> Tensor<2> {
     let cpu = Device::flex();
     let (host, shape) = match orient {
@@ -210,7 +184,6 @@ fn burn_quantize(data: &[f32], rows: usize, cols: usize, scheme: &QuantScheme, o
     Tensor::<2>::from_data(TensorData::new(host, shape), &cpu).quantize_dynamic(scheme)
 }
 
-/// What Burn stored, read back as f32 in `[rows, cols]` order.
 fn burn_decode(q: Tensor<2>, rows: usize, cols: usize, orient: Orient) -> Vec<f32> {
     let values = q.dequantize().into_data().convert::<f32>().try_to_vec::<f32>().unwrap();
     match orient {
@@ -219,7 +192,6 @@ fn burn_decode(q: Tensor<2>, rows: usize, cols: usize, orient: Orient) -> Vec<f3
     }
 }
 
-/// The matrix on the device, `[in, out]`, with its stored byte count and the host seconds.
 fn burn_matrix(data: &[f32], rows: usize, cols: usize, scheme: &QuantScheme, orient: Orient, device: &Device) -> (Tensor<2>, usize, f64) {
     let started = Instant::now();
     let q = burn_quantize(data, rows, cols, scheme, orient);
@@ -230,7 +202,6 @@ fn burn_matrix(data: &[f32], rows: usize, cols: usize, scheme: &QuantScheme, ori
     (on, bytes, converted)
 }
 
-/// Weight error of the layout over both matrices (the worse one).
 fn weight_error(layout: &Layout, e: &Expert, hidden: usize, inter: usize) -> f64 {
     let mut worst = 0.0f64;
     for (data, (rows, cols)) in [(&e.gate_up, shapes(hidden, inter)[0]), (&e.down, shapes(hidden, inter)[1])] {
@@ -245,8 +216,6 @@ fn weight_error(layout: &Layout, e: &Expert, hidden: usize, inter: usize) -> f64
     worst
 }
 
-/// Make the expert in the layout on the device; returns host convert seconds
-/// and total seconds (convert, upload, finish).
 fn make(layout: &Layout, e: &Expert, hidden: usize, inter: usize, device: &Device) -> (Held, f64, f64) {
     let [(gr, gc), (dr, dc)] = shapes(hidden, inter);
     let started = Instant::now();
@@ -269,8 +238,6 @@ fn make(layout: &Layout, e: &Expert, hidden: usize, inter: usize, device: &Devic
     (Held { gate_up, down, bytes }, converted, started.elapsed().as_secs_f64())
 }
 
-/// The expert on the device. The matrix products run in the layout's own
-/// activation type; the gating arithmetic between them runs in f32.
 fn gpu_expert(x: &Tensor<2>, held: &Held, inter: usize, caps: (f64, f64), act: DType) -> Tensor<2> {
     let rows = x.dims()[0];
     let both = x.clone().matmul(held.gate_up.clone()).cast(DType::F32);
@@ -289,7 +256,6 @@ fn read(t: Tensor<2>) -> Vec<f32> {
     t.into_data().try_to_vec::<f32>().unwrap()
 }
 
-/// Run `f`; a panic comes back as its message.
 fn attempt<T>(f: impl FnOnce() -> T) -> Result<T, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|p| {
         let m = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()));
@@ -297,8 +263,6 @@ fn attempt<T>(f: impl FnOnce() -> T) -> Result<T, String> {
     })
 }
 
-/// Try every Burn scheme and storage on a small matrix against f32 on the
-/// GPU; the combinations that multiply correctly come back as layouts.
 fn burn_layouts(device: &Device) -> Vec<Layout> {
     let mut rng = Rng(0x1234_5678_9ABC_DEF1);
     let (out, inn) = (256usize, 128usize);
@@ -375,7 +339,6 @@ fn expert_layouts_compared() {
     layouts.extend(burn_layouts(&device));
     println!();
 
-    // Accuracy and move cost over the sample, one expert decoded at a time.
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let x = unit_rows(&mut rng, BATCH, hidden);
     let mut weight_err: BTreeMap<(String, usize), Vec<f64>> = BTreeMap::new();
@@ -405,7 +368,6 @@ fn expert_layouts_compared() {
         }
     }
 
-    // Time for one layer application: 8 experts held, 1 row and 32 rows.
     let mut speed: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
     for (li, layout) in layouts.iter().enumerate() {
         let layer = if layout.only() == Some("Mxfp8") { 20 } else { 0 };

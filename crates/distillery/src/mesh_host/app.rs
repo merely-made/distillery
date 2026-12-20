@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! What `distillery-host` does with its settings (P6, D61): open the
-//! identity, bind a resident with the courier and discovery the settings
-//! name, and say where it can be reached.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,15 +26,12 @@ mod seed;
 #[cfg(feature = "seed-identity")]
 pub use seed::read_identity;
 
-/// Why the host could not start.
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
     #[error(transparent)]
     Settings(#[from] SettingsError),
-    /// A person has to supply the identity; the message says what.
     #[error("identity: {0}")]
     Identity(String),
-    /// The custodian is locked or not running: it may answer later (D62).
     #[error("custody: {0}")]
     CustodyWaiting(String),
     #[error(transparent)]
@@ -64,7 +51,6 @@ impl From<InstalledError> for AppError {
     }
 }
 
-/// The settings projected into the discovery plan.
 pub fn discovery_plan(settings: &HostSettings) -> Result<DiscoveryPlan, AppError> {
     let mut peers = Vec::new();
     for listed in &settings.discovery.peers {
@@ -79,7 +65,6 @@ pub fn discovery_plan(settings: &HostSettings) -> Result<DiscoveryPlan, AppError
     })
 }
 
-/// The resident cadences the settings name.
 pub fn resident_settings(settings: &HostSettings) -> ResidentSettings {
     let r = &settings.resident;
     ResidentSettings {
@@ -98,9 +83,6 @@ pub fn resident_settings(settings: &HostSettings) -> ResidentSettings {
     }
 }
 
-/// What `--check` prints: the effective settings, the carrier key other
-/// hosts list and this host's persona, or why there are none (custody
-/// locked or unreachable), and the personas it accepts.
 pub fn describe(settings: &HostSettings) -> String {
     let mut out = format!("{settings:#?}\nidentity source: {}\n", settings.identity.source);
     let persona = match keys(settings) {
@@ -121,7 +103,6 @@ pub fn describe(settings: &HostSettings) -> String {
     out
 }
 
-/// The personas a host accepts, as did:keys: its own, then the settings'.
 fn accepting(settings: &HostSettings, own: Option<[u8; 32]>) -> String {
     let listed = match settings.accepted_personas() {
         Ok(listed) => listed,
@@ -138,7 +119,6 @@ fn accepting(settings: &HostSettings, own: Option<[u8; 32]>) -> String {
     out
 }
 
-/// This host's carrier key and its persona's master key.
 fn keys(settings: &HostSettings) -> Result<([u8; 32], [u8; 32]), AppError> {
     match settings.identity.is_custodian() {
         true => custodian::keys(settings),
@@ -146,20 +126,12 @@ fn keys(settings: &HostSettings) -> Result<([u8; 32], [u8; 32]), AppError> {
     }
 }
 
-/// A started host and the persona it speaks for.
 pub struct Hosting {
-    /// The bound resident.
     pub resident: ResidentAuthority<RedbBackend>,
-    /// The persona's master key.
     pub persona: [u8; 32],
 }
 
 impl Hosting {
-    /// The line a started host prints: where it can be reached, and as whom.
-    ///
-    /// # Errors
-    ///
-    /// The transport gave no ticket.
     pub async fn listening_line(&self) -> Result<String, AppError> {
         let resident = &self.resident;
         let key = to_hex(&resident.transport().carrier().local_peer_id().to_bytes());
@@ -177,7 +149,6 @@ impl Hosting {
     }
 }
 
-/// Open the installed authority over the identity the settings name.
 async fn open(settings: &HostSettings) -> Result<InstalledAuthority, AppError> {
     match settings.identity.is_custodian() {
         true => custodian::open(settings).await,
@@ -185,7 +156,6 @@ async fn open(settings: &HostSettings) -> Result<InstalledAuthority, AppError> {
     }
 }
 
-/// Builds without the custodian client refuse that source.
 #[cfg(not(feature = "custodian"))]
 mod custodian {
     use super::{AppError, HostSettings, InstalledAuthority};
@@ -206,7 +176,6 @@ mod custodian {
     }
 }
 
-/// Builds without `seed-identity` read no master seed.
 #[cfg(not(feature = "seed-identity"))]
 mod seed {
     use super::{AppError, HostSettings, InstalledAuthority};
@@ -227,10 +196,6 @@ mod seed {
     }
 }
 
-/// [`start`], and if the custodian is locked or not running and the settings
-/// say to wait (`identity.wait_for_custody`, D62), again every
-/// `identity.retry_secs` until it answers. `waiting` hears each such
-/// refusal. Nothing is bound while waiting.
 pub async fn start_when_custody_answers(
     settings: &HostSettings,
     waiting: impl FnMut(&AppError),
@@ -242,8 +207,6 @@ pub async fn start_when_custody_answers(
     retrying(retry, waiting, || host(settings)).await
 }
 
-/// Run `attempt` until it gives anything but [`AppError::CustodyWaiting`],
-/// pausing `retry` between attempts; with no `retry`, once.
 async fn retrying<T, F>(
     retry: Option<Duration>,
     mut waiting: impl FnMut(&AppError),
@@ -263,12 +226,10 @@ where
     }
 }
 
-/// Bind a resident host from settings: one attempt.
 pub async fn start(settings: &HostSettings) -> Result<ResidentAuthority<RedbBackend>, AppError> {
     Ok(host(settings).await?.resident)
 }
 
-/// [`start`], keeping the persona the host speaks for.
 pub async fn host(settings: &HostSettings) -> Result<Hosting, AppError> {
     settings.validate()?;
     std::fs::create_dir_all(&settings.data_root)
@@ -304,7 +265,6 @@ pub async fn host(settings: &HostSettings) -> Result<Hosting, AppError> {
     };
     let store = MeshStore::at_path_with_retention(paths.mesh_store_path(), policy)
         .map_err(|e| AppError::Other(format!("mesh store: {e}")))?;
-    // An attested host announces; a host in custody presents at bind.
     let attestation = match settings.identity.is_custodian() {
         true => None,
         false => Some(authority.mesh_author_attestation()?),

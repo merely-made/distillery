@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A job's input is fetched from a poster listed in its persona's documents,
-//! at the poster's carrier key (persona document D45, D53).
-//!
-//! As `mesh_host_blob_delivery`, which runs the same job between attested
-//! devices, except that each device here signs with its author key and binds
-//! its transport from a separate carrier key. Bob can only aim the fetch once
-//! Alice's documents reach his board, and he aims it at her carrier.
-
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -198,7 +184,6 @@ async fn a_blob_is_fetched_from_a_listed_poster_at_its_carrier_key() {
         Some(INPUT.to_vec())
     );
 
-    // The result converges back to the poster, attributed to bob's author.
     let mut converged = false;
     for _ in 0..250 {
         tick(&mut alice, &mut bob).await;

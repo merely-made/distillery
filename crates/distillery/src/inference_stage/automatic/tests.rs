@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use mesh::persona_fixtures::key;
 
 use super::*;
@@ -48,8 +42,6 @@ async fn a_planner_dials_a_listed_peer_at_its_carrier_only_once_its_own_is_liste
     let client_carrier = PeerID::from_bytes(&ring.client.carrier).unwrap();
     let client_author = PeerID::from_bytes(&ring.client.author_key()).unwrap();
 
-    // Positive control: on its listed carrier the planner plans with the
-    // client, at the client's carrier key.
     let (listed, listed_network) = planner(&ring, ring.server_carrier_seed).await;
     assert_eq!(listed.uncarried(), None);
     assert!(listed.permits(client_carrier));
@@ -59,7 +51,6 @@ async fn a_planner_dials_a_listed_peer_at_its_carrier_only_once_its_own_is_liste
     );
     assert!(!listed.permits(client_author));
 
-    // On a key its documents do not list, it plans with nobody and says why.
     let (unlisted, unlisted_network) = planner(&ring, STRANGER).await;
     let reason = unlisted.uncarried().unwrap();
     assert!(reason.contains("carrier"), "{reason}");

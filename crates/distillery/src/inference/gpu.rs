@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Deferred GPU loading. Host buffers survive between asks; device tensors
-//! live only inside an exclusive foreground guard and are dropped before it.
-
 use super::InferenceLane;
 use crate::gpu::GpuAccess;
 use esp::infer::decoder::{
@@ -18,27 +9,17 @@ use esp::infer::{GenerationRequest, InferError, InferenceProvider, ModelCapabili
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-/// Which adapter classes inference may bind. The probe must confirm the class
-/// in every case: an unclassified adapter standing in for the requested one is
-/// always refused, whatever this allows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GpuClasses {
-    /// A confirmed discrete GPU only.
     DiscreteOnly,
-    /// A confirmed discrete GPU if there is one, otherwise a confirmed
-    /// integrated GPU (Apple silicon, most laptops without a separate card).
     #[default]
     DiscreteOrIntegrated,
 }
 
-/// Probe the first discrete adapter, else the first integrated one, before
-/// constructing the lazy device.
 pub fn best_gpu_inference_device() -> Result<(DecoderDevice, GpuAdapterFacts), String> {
     gpu_inference_device(GpuClasses::DiscreteOrIntegrated)
 }
 
-/// Probe for the first adapter of an allowed class, discrete first, before
-/// constructing the lazy device. The error names every class that was tried.
 pub fn gpu_inference_device(
     classes: GpuClasses,
 ) -> Result<(DecoderDevice, GpuAdapterFacts), String> {
@@ -67,8 +48,6 @@ fn confirmed(
     Ok((DecoderDevice::wgpu(kind), facts))
 }
 
-/// Probe and compose on the actor thread. Resolution creates host buffers;
-/// every ask reclaims the trainer before constructing any GPU model tensors.
 pub fn open_gpu_library_lane<B: eidetic::Store + Send + 'static>(
     library: Arc<tokio::sync::Mutex<B>>,
     row: eidetic::ManifestId,
@@ -89,8 +68,6 @@ pub fn open_gpu_library_lane_with_journal<B: eidetic::Store + Send + 'static>(
     open_gpu_library_lane_with_journal_and_cache(library, row, max_tokens, access, journal, 0, 0)
 }
 
-/// Explicit owner budgets. Host buffer capacity and additional dense device
-/// layer payload are separate; shared weights/KV/workspace need their own room.
 pub fn open_gpu_library_lane_with_journal_and_cache<B: eidetic::Store + Send + 'static>(
     library: Arc<tokio::sync::Mutex<B>>,
     row: eidetic::ManifestId,
@@ -119,9 +96,7 @@ pub fn open_gpu_library_lane_with_journal_and_cache<B: eidetic::Store + Send + '
                 session_id: session.id()?.to_string(),
                 prompt_template_hash: session.prompt_template_hash.to_string(),
             };
-            // Facts come from the same explicit adapter selection as the device.
             eprintln!("resident inference GPU: {facts}");
-            // Only verified immutable host bytes outlive a generation guard.
             let layer_source = super::library_layer_source(library, &resolved).map(|source| {
                 esp::infer::decoder::streaming::cache_verified_layers(source, host_cache_bytes)
             });
@@ -162,12 +137,8 @@ impl InferenceProvider for GpuLibraryProvider {
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<esp::infer::provider::GenerationCheckpoint, InferError> {
         request.refuse_images("the GPU library provider")?;
-        // A paused ask releases its device tensors and exclusive guard. The
-        // exact session's host buffers remain ready for the next prefill.
         let reservation = self.access.request();
         let Some(_guard) = reservation.acquire(stop) else {
-            // A fresh ask still needs its initial durable checkpoint; load
-            // and prefill have not begun, so the actor reports a boundary pause.
             return resume.cloned().ok_or(InferError::Interrupted);
         };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -253,6 +224,5 @@ impl InferenceProvider for GpuLibraryProvider {
             self.device.memory_cleanup();
         }
         result
-        // `provider` drops before `_guard`, including on failure or unwind.
     }
 }

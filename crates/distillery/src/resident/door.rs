@@ -1,19 +1,8 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! What a maintenance pass reports after its checkpoint: this device
-//! presenting changed documents, and what the mesh's door did since the
-//! last pass, so an operator sees refusals and closed sessions.
-
 use mesh::SyncStatus;
 use muniment::Backend;
 
 use super::{ResidentAuthority, ResidentReceipt};
 
-/// The door counts the last maintenance pass saw.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct DoorSeen {
     refused_at_door: u64,
@@ -21,7 +10,6 @@ pub(super) struct DoorSeen {
 }
 
 impl DoorSeen {
-    /// A receipt if either count rose since the last call.
     pub(super) fn risen(&mut self, status: &SyncStatus) -> Option<ResidentReceipt> {
         let refused = status.refused_at_door.saturating_sub(self.refused_at_door);
         let closed = status
@@ -37,7 +25,6 @@ impl DoorSeen {
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> ResidentAuthority<B> {
-    /// The receipts after a maintenance checkpoint: presenting, then the door.
     pub(super) async fn after_maintenance(&mut self) -> Vec<ResidentReceipt> {
         let mut receipts = Vec::new();
         match self.present_if_changed().await {

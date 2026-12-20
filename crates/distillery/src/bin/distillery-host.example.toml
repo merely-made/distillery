@@ -1,94 +1,39 @@
-# Settings for distillery-host. Every key shown is optional unless marked
-# required. Unknown keys are refused. Check a file with:
-#   distillery-host --settings host.toml --check
-
-# required. Where this host keeps its private state (mesh store, blob store).
 data_root = "D:/distillery-host"
 
-# The mesh to join: 64 hex characters, identical on every device. Absent:
-# the personal mesh of the persona this host speaks for, the same on every
-# device of that persona. The "listening" line prints the id in use.
-# mesh_id = "0000000000000000000000000000000000000000000000000000000000000000"
-
-# "wildcard" binds every interface (a real run); "loopback" stays on this machine.
 bind = "wildcard"
 
-# The UDP port to listen on. Fix it so the address other hosts list for this
-# one survives a restart. Absent or 0: the system chooses a port each run.
-# A port already in use stops the host with an error naming it.
-# port = 41234
-
-# The personas whose devices this host lets into its mesh, each named by the
-# did:key another host prints as `persona=` on its "listening" line and in
-# --check. This host's own persona is always let in. A device of any other
-# persona is refused at the door, before anything syncs. Hex keys are refused:
-# write the did:key.
-# accept_personas = ["did:key:z6Mk..."]
 
 [identity]
-# required. The Personae profile name this installation speaks as.
 profile = "inkling-host"
-# required. "custodian": this device's keys and documents come from the
-# installed custodian, which must speak as `profile`. ("seed-file", a master
-# seed on disk, is for tests and fixtures and is refused by ordinary builds.)
 source = "custodian"
-# The custodian's endpoint. Absent: the one this machine is configured with.
-# endpoint = "..."
-# A name for this machine, used only if custody has no device identity for
-# it yet.
-# device_name = "workshop-desktop"
-# How long connecting to the custodian, and each call after it, may take.
-# timeout_secs = 30
-# A host started while the custodian is locked or not running stays up, off
-# the network, and asks again every retry_secs. false: it exits instead.
-# wait_for_custody = true
-# retry_secs = 5
 
 [discovery]
-# Look for peers on the local network.
 mdns = true
-# Known peers: the carrier key their --check prints, and an address from their
-# "listening" line. The port changes on every restart unless that host sets `port`.
 peers = [
-  # { key = "64 hex characters", addr = "192.168.1.20:41234" },
 ]
-# When another host's door turns this host away, it waits twice as long after
-# each refusal before it dials again, up to this many seconds. The default is 600.
-# redial_ceiling_secs = 600
 
 [courier]
-# One attempt against one peer may run this long. Bytes already verified stay
-# in the store, so the next attempt asks only for what is missing.
 timeout_secs = 600
-# Extra attempts per peer after the first.
 retries = 3
 retry_wait_ms = 2000
-# How often a running fetch looks for an owner reclaim.
 cancel_poll_ms = 250
 
 [lease]
-# Clock disagreement tolerated between devices.
 max_skew_ms = 5000
 
 [device]
-# The budget this host offers to jobs.
 memory_mib = 8192
 gpu = false
 max_concurrent_jobs = 1
 min_idle_ms = 0
 min_battery_pct = 0
 max_thermal_c = 0
-# "offline", "metered", "wifi" or "wired".
 min_network = "offline"
 reclaim_grace_ms = 0
-# Resource ids this host will run; empty means every registered one.
 allowed_resources = []
 
 [resident]
 tick_ms = 250
-# Checkpoint cadence in seconds; 0 leaves maintenance manual.
 maintenance_secs = 60
 blob_gc_secs = 60
-# Release delivered blobs after a checkpoint settles them. Leave off while
-# model pieces must stay on disk.
 collect_after_checkpoint = false

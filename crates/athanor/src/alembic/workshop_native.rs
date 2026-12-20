@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Native mounting only. The embedding app owns the window/event loop, source
-//! admission, current authority, driver pump, target transaction and close.
-
 use crate::alembic::workshop_surface::{STYLESHEET, Surface, SurfaceState, surface};
 use cambium::{TITLE_BAR_CSS, el};
 use cambium_genet_winit_host::{
@@ -34,8 +25,6 @@ pub fn native_init(
     }
 }
 
-/// App service hooks drain `SurfaceState::take_actions`, invoke their owning
-/// adapter, and publish acknowledged `WorkshopView` updates through the runner.
 pub fn native_hooks() -> HostHooks<SurfaceState, NativeLogic, Surface> {
     inert_hooks()
 }
@@ -89,7 +78,6 @@ mod tests {
         let mut host =
             Harness::with_hooks(native_init(state, &WindowCommands::new()), native_hooks());
         host.layout_at(980., 900.);
-        // Native event dispatch must not turn an unavailable row into input.
         let _ = host.click_on(&Selector::role("checkbox").with_attr("data-source", "private"));
         assert!(host.state().selected().is_empty());
         let mut actions = Vec::new();

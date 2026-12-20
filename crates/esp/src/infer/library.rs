@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Local-only resolution of an inference row from the owner's model library.
-
 use super::decoder::WeightFormat;
 use super::decoder::streaming::LayerSource;
 use super::decoder::{DecoderDevice, DecoderProvider};
@@ -20,8 +12,6 @@ use serde::{Deserialize, Serialize};
 
 const INFERENCE_MODEL_SCHEMA_PAYLOAD: &[u8] = br#"{"format":"mere-native","schema_id":"esp.inference-model/v1","body":{"version":1,"description":"An exact model manifest paired with its prompt-template artifact.","required":["model","template"],"fields":{"model":{"type":"string"},"template":{"type":"string"}},"additional_properties":false}}"#;
 
-/// One selectable row binds a model manifest to its declared prompt artifact.
-/// Changing either reference changes the row and the resulting session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InferenceModelRow {
@@ -39,8 +29,6 @@ fn failure(error: impl std::fmt::Display) -> InferError {
     InferError::InvalidConfig(format!("model library: {error}"))
 }
 
-/// Resolve without a network fetcher. Call on the inference actor's thread;
-/// release the store lock after this returns, before any generation starts.
 pub async fn load_library_session(
     store: &mut dyn Store,
     row: ManifestId,
@@ -53,8 +41,6 @@ pub async fn load_library_session(
         .load(device, loader, max_tokens)
 }
 
-/// Byte buffers resolved while borrowing the library. Device construction
-/// happens after this value leaves the store's lock.
 pub struct ResolvedInferenceRow {
     model_ref: ManifestId,
     model: eidetic::models::ResolvedModel,
@@ -64,7 +50,6 @@ pub struct ResolvedInferenceRow {
     experts: Option<ExpertWeightIndex>,
 }
 
-/// Resolve and validate the row and template without constructing a device.
 pub async fn resolve_library_session(
     store: &mut dyn Store,
     row: ManifestId,
@@ -72,8 +57,6 @@ pub async fn resolve_library_session(
     resolve_library_row(store, row, false).await
 }
 
-/// Diagnostic owner path for measuring an imported candidate. Resident
-/// selection must use `resolve_library_session`, which requires qualification.
 pub async fn resolve_library_candidate(
     store: &mut dyn Store,
     row: ManifestId,
@@ -246,13 +229,10 @@ enum LocalWeightPlacement {
 }
 
 impl ResolvedInferenceRow {
-    /// Validated geometry for host placement and transport bounds.
     pub fn decoder_config(&self) -> Result<super::decoder::DecoderConfig, InferError> {
         super::decoder::DecoderConfig::from_json_bytes(&self.model.components.config_bytes)
     }
 
-    /// Full runtime weights and declared context KV. Hosts separately reserve
-    /// backend, activations, RoPE, allocator and artifact transfer memory.
     pub fn resident_payload_bytes(&self) -> Result<u64, InferError> {
         let c = self.decoder_config()?;
         let format = self.weight_format().unwrap_or_default();
@@ -276,8 +256,6 @@ impl ResolvedInferenceRow {
         u64::try_from(layers.saturating_add(shared))
             .map_err(|_| failure("resident payload size overflow"))
     }
-    /// Resident layer payload including KV at the declared context limit.
-    /// Hosts reserve remaining shared/backend memory before assigning ranges.
     pub fn stage_layer_costs(&self) -> Result<Vec<u64>, InferError> {
         let config =
             super::decoder::DecoderConfig::from_json_bytes(&self.model.components.config_bytes)?;
@@ -291,13 +269,10 @@ impl ResolvedInferenceRow {
         self.formatted.as_ref().map(|index| index.format)
     }
 
-    /// A host retains the model-library owner while this source is in use.
     pub fn layer_artifacts(&self) -> Option<Vec<LayerArtifact>> {
         self.layered.as_ref().map(|index| index.layers.clone())
     }
 
-    /// The owner supplies the store borrow, while this row supplies exact
-    /// artifact identities and bounds. No store lock spans tensor execution.
     pub fn artifact_source<R>(&self, reader: R) -> Option<std::sync::Arc<dyn LayerSource>>
     where
         R: Fn(&LayerArtifact, usize) -> Result<Vec<u8>, InferError> + Send + Sync + 'static,
@@ -340,7 +315,6 @@ impl ResolvedInferenceRow {
             loader.into()
         }
     }
-    /// Exact identity before a deferred device load, including execution format.
     pub fn session(&self, loader: &str) -> ModelSession {
         ModelSession {
             base_model_ref: self.model_ref,
@@ -372,8 +346,6 @@ impl ResolvedInferenceRow {
         Ok(())
     }
 
-    /// Declared capability for a deferred loader. Tensor shape validation still
-    /// occurs at device load; the host must surface that call's failures.
     pub fn capability(&self, loader: &str) -> Result<super::ModelCapability, InferError> {
         self.validate_qualification(loader)?;
         let config =
@@ -391,7 +363,6 @@ impl ResolvedInferenceRow {
         })
     }
 
-    /// Load on the caller-selected device, with the library borrow released.
     pub fn load(
         &self,
         device: &DecoderDevice,
@@ -418,7 +389,6 @@ impl ResolvedInferenceRow {
         )
     }
 
-    /// Same indexed session with an owner-admitted partial dense layer cache.
     pub fn load_with_layer_cache(
         &self,
         device: &DecoderDevice,
@@ -437,7 +407,6 @@ impl ResolvedInferenceRow {
         )
     }
 
-    /// First rung of the same indexed session: all layers stay on this device.
     pub fn load_resident_with_layer_source(
         &self,
         device: &DecoderDevice,
@@ -455,8 +424,6 @@ impl ResolvedInferenceRow {
         )
     }
 
-    /// The stage chain is a placement of this exact layer-indexed session.
-    /// It does not change the format, backend class or checkpoint identity.
     pub fn load_with_stages(
         &self,
         device: &DecoderDevice,
@@ -481,8 +448,6 @@ impl ResolvedInferenceRow {
         )
     }
 
-    /// Load only this range from the library owner's verified source. The
-    /// caller keeps its mesh lease and hardware guard through drain and drop.
     pub fn load_stage(
         &self,
         device: &DecoderDevice,

@@ -1,25 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The trainer resource receipt: one real mesh job runs a LoRA trainer end to
-//! end, once per arm.
-//!
-//! The poster stages a `TrainRequest` in the transport blob space and posts
-//! an `esp.train.peft-lora/v1` job; Distillery drives the host to completion;
-//! the committed output is the compact `TrainReceipt`; and the adapter
-//! blobs, adapter manifest, and evaluation report land in the composed
-//! Eidetic store under exactly the refs the receipt names, with the adapter
-//! strictly beating the unchanged baseline on the corpus's held-out cases.
-//!
-//! Both arms of [`TrainerSettings`] run the same harness, because that is the
-//! claim: one resource, one implementation, one request shape, and the trainer
-//! named in the payload. What differs between the two receipts is the version
-//! the adapter is stamped with and the method the manifest records — which is
-//! exactly what a FLoRA round later refuses to mix.
-
 #![cfg(feature = "trainer")]
 
 use std::sync::Arc;
@@ -49,9 +27,6 @@ use safetensors::tensor::{Dtype, TensorView};
 use tokio::sync::Mutex;
 use transport::{BlobStore, IrohTransport};
 
-/// One mesh id and identity seed per arm. The two receipts run in the same
-/// test binary and therefore at the same time; sharing a topic would let each
-/// see the other's job board.
 const MESH_FINITE_DIFFERENCE: [u8; 32] = [0xd7; 32];
 const MESH_AUTODIFF: [u8; 32] = [0xd8; 32];
 
@@ -74,8 +49,6 @@ const EVAL_PREFIXES: [&str; 6] = [
     "t17 t20 t2",
     "t31 t10 t23",
 ];
-
-// ── Tiny synthetic base model (the trainer forcing fixture's shape) ─────────
 
 const CONFIG_JSON: &str = r#"{
     "vocab_size": 32, "hidden_size": 8, "intermediate_size": 16,
@@ -194,10 +167,6 @@ async fn save_cases(store: &mut MemoryBackend, prefixes: &[&str]) -> Vec<Manifes
     ids
 }
 
-// ── The harness both arms run ───────────────────────────────────────────────
-
-/// What one completed trainer job left behind, read back out of the composed
-/// store under the refs its receipt names.
 struct TrainerRun {
     receipt: TrainReceipt,
     manifest: ModelAdapterManifest,
@@ -205,15 +174,11 @@ struct TrainerRun {
     corpus_ref: ManifestId,
 }
 
-/// Post one trainer job on its own mesh, drive it to completion, and read the
-/// published artifacts back.
 async fn run_trainer_job(
     mesh: [u8; 32],
     adapter_name: &str,
     settings: TrainerSettings,
 ) -> TrainerRun {
-    // 1. The artifact store the trainer resource is composed over, holding
-    //    the base model triple and the canonical corpus.
     let artifacts = Arc::new(Mutex::new(MemoryBackend::default()));
     let (base_model_ref, tokenizer_ref, corpus_ref) = {
         let mut store = artifacts.lock().await;
@@ -256,7 +221,6 @@ async fn run_trainer_job(
         (base_model_ref, manifest.tokenizer_blob, corpus_ref)
     };
 
-    // 2. A real one-host mesh whose registry carries the trainer resource.
     let provider = InMemoryProvider::from_seed(mesh);
     let author = provider.derive_keypair(MESH_AUTHOR_SALT).unwrap();
     let authority = author.public_key().to_bytes();
@@ -296,9 +260,6 @@ async fn run_trainer_job(
     let host = MeshHost::new(synced, mesh::MeshAuthor::in_process(&author), config);
     let mut distillery = Distillery::new(host, space.clone(), RetentionSettings::default());
 
-    // 3. Post the trainer job: one staged request, explicit refs and
-    //    hyperparameters, an Observed determinism ask for a ProducerOnly
-    //    resource.
     let request = TrainRequest {
         base_model_ref,
         tokenizer_ref,
@@ -334,8 +295,6 @@ async fn run_trainer_job(
         .await
         .expect("post trainer job");
 
-    // 4. Drive the host until the training job commits. Debug-profile
-    //    training takes tens of seconds; the loop bounds it, not the tick.
     let mut completed = false;
     for _ in 0..1_200 {
         let steps = distillery.tick().await.expect("supervisor tick");
@@ -350,7 +309,6 @@ async fn run_trainer_job(
     }
     assert!(completed, "the trainer job must run to completion");
 
-    // 5. The committed output is the compact receipt.
     let board = distillery
         .host()
         .synced()
@@ -371,7 +329,6 @@ async fn run_trainer_job(
         .expect("committed receipt bytes present");
     let receipt: TrainReceipt = serde_json::from_slice(&receipt_bytes).expect("receipt JSON");
 
-    // 6. The artifacts landed in the composed store under the receipt's refs.
     let mut store = artifacts.lock().await;
     let manifest = load_typed::<ModelAdapterManifest>(
         &mut *store,
@@ -405,9 +362,6 @@ async fn run_trainer_job(
     }
 }
 
-/// The claims that hold whichever arm ran: a strict held-out improvement, a
-/// manifest whose blob refs are the receipt's, and a report whose provenance
-/// links back to that manifest.
 fn assert_common_receipt(run: &TrainerRun) {
     let TrainerRun {
         receipt,
@@ -434,15 +388,6 @@ fn assert_common_receipt(run: &TrainerRun) {
         .expect("report provenance links match the adapter manifest");
 }
 
-// ── The receipts ────────────────────────────────────────────────────────────
-
-/// Both arms, in sequence, in one test.
-///
-/// Sequence is not tidiness: each receipt binds a real transport, joins a real
-/// mesh and drives a real supervisor, and two of those racing inside one
-/// process is not a thing either receipt claims — a shared machine will make
-/// the race visible sooner or later. Running them one after the other keeps
-/// each receipt about what it says it is about.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn each_trainer_arm_publishes_artifacts_and_a_strict_improvement_receipt() {
     finite_difference_receipt().await;
@@ -472,12 +417,6 @@ async fn finite_difference_receipt() {
         serde_json::json!(TRAINER_FINITE_DIFFERENCE)
     );
     assert_eq!(run.manifest.target_modules, vec!["v_proj".to_string()]);
-    // The v0 manifest is what it was before the arms existed: the settings
-    // sit under `training_method.settings` bare, not wrapped in their tag.
-    // Wrapping them would be invisible from the trainer's side and fatal to a
-    // receipt reader. (The `f32` fields widen to JSON doubles here exactly as
-    // they always did — `0.02f32` prints as `0.019999999552965164` — so the
-    // guard is the key set and the exact integers, not the whole literal.)
     let published = &run.manifest.training_method["settings"];
     assert!(
         published.get(TRAINER_FINITE_DIFFERENCE).is_none()
@@ -514,11 +453,6 @@ async fn finite_difference_receipt() {
     );
 }
 
-/// The same job, the same resource, the autodiff arm.
-///
-/// The manifest assertions are the point: the published adapter is stamped
-/// `peft-esp-trainer-v1`, which is what makes it loadable by the unchanged
-/// loader *and* unmixable with a v0 adapter in a FLoRA round.
 #[cfg(feature = "trainer-autodiff")]
 async fn autodiff_receipt() {
     use distillery::AutodiffLoraSettings;
@@ -563,9 +497,6 @@ async fn autodiff_receipt() {
     );
 }
 
-// ── The request shape, in every build ───────────────────────────────────────
-
-/// The settings object a v1 request carries, as bytes on the wire.
 fn autodiff_settings_json() -> serde_json::Value {
     serde_json::json!({
         "rank": 1,
@@ -593,14 +524,6 @@ fn autodiff_request_json() -> serde_json::Value {
     })
 }
 
-/// A request carrying the autodiff tag is read as an autodiff request in
-/// every build, and survives a serde round trip unchanged.
-///
-/// This is the whole reason the arm exists unconditionally. A build that
-/// dropped the arm would fail to parse the request and report it as malformed
-/// JSON, which reads as the poster's fault; a build that fell back to v0 would
-/// train the wrong thing and stamp it with the wrong version. Neither is
-/// acceptable, so every build reads the tag.
 #[test]
 fn an_autodiff_request_round_trips_through_serde() {
     let bytes = serde_json::to_vec(&autodiff_request_json()).unwrap();
@@ -610,14 +533,6 @@ fn an_autodiff_request_round_trips_through_serde() {
         request.settings.adapter_format_version(),
         "peft-esp-trainer-v1"
     );
-    // The settings the manifest publishes are compared field by field, not
-    // against the authored literal. A build with `trainer-autodiff` parses
-    // them into esp's `AutodiffLoraSettings`, whose betas and epsilon are
-    // `f32`, and re-emits them as JSON doubles: `0.9f32` comes back as
-    // `0.8999999761581421`. That is the trainer's real precision surfacing,
-    // and it is why a receipt's settings are compared as numbers rather than
-    // as bytes. The request itself still round-trips exactly, which is what
-    // the job depends on.
     let published = request.settings.settings_value();
     for (field, expected) in [
         ("rank", serde_json::json!(1)),
@@ -647,8 +562,6 @@ fn an_autodiff_request_round_trips_through_serde() {
         serde_json::from_slice(&serde_json::to_vec(&request).unwrap()).unwrap();
     assert_eq!(reserialized, request);
 
-    // The tag is the trainer name the receipt publishes, not a separate
-    // vocabulary a reader would have to map.
     let value = serde_json::to_value(&request).unwrap();
     assert!(
         value["settings"].get(TRAINER_AUTODIFF).is_some(),
@@ -657,7 +570,6 @@ fn an_autodiff_request_round_trips_through_serde() {
     );
 }
 
-/// A v0 request keeps its own tag, and a build reads the two apart.
 #[test]
 fn the_two_arms_are_told_apart_by_their_tags() {
     let v0 = TrainerSettings::FiniteDifference(LoraTrainerSettings {
@@ -684,8 +596,6 @@ fn the_two_arms_are_told_apart_by_their_tags() {
     assert!(value.get(TRAINER_AUTODIFF).is_none());
 }
 
-/// A build without `trainer-autodiff` reads the request correctly and then
-/// refuses it, naming the feature it would need.
 #[cfg(not(feature = "trainer-autodiff"))]
 #[test]
 fn an_autodiff_request_is_refused_by_name_without_the_feature() {
@@ -704,9 +614,6 @@ fn an_autodiff_request_is_refused_by_name_without_the_feature() {
         error.contains(TRAINER_AUTODIFF),
         "{error} must name the arm it refuses"
     );
-    // Refusing to *run* the arm is not refusing to understand it: the
-    // settings are fully typed here, so this build can still size, check and
-    // forward a v1 adapter it merely received.
     let shape = request.settings.adapter_shape();
     assert_eq!(shape.rank, 1);
     assert_eq!(shape.target_modules, vec!["v_proj".to_string()]);

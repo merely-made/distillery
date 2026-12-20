@@ -1,18 +1,7 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Versioned evidence-brief records and the shared workshop read model.
-//! These records carry identities and observations, never permission.
-
 use serde::{Deserialize, Serialize};
 
 pub type Digest = [u8; 32];
 
-/// Authored public material for the first host qualification. These bytes are
-/// intrinsically public example data; they do not classify users' saved sources.
 pub const PUBLIC_EXAMPLE: [(&str, &str, &str, &str); 3] = [
     ("A", "1", "Field notes", "A retained copy remains readable when its origin is offline."),
     ("B", "2", "Field notes", "The café note cites version 2 of its source."),
@@ -27,7 +16,6 @@ pub struct Owner {
     pub session: String,
 }
 
-/// An owner-routed immutable version, including the exact UTF-8 byte selector.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
@@ -40,8 +28,6 @@ pub struct Source {
     pub title: String,
 }
 
-/// Public retained bytes only in v1. A private-input adapter must supply its
-/// qualified custody contract before another classification can be admitted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Passage {
@@ -80,8 +66,6 @@ pub struct Destination {
     pub revision: String,
 }
 
-/// Fixed once per proposal, before any destination effect. A retry must use
-/// these same arguments, operation ID and accepting human.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Acceptance {
@@ -96,8 +80,6 @@ pub struct Acceptance {
     pub deadline_at_ms: u64,
 }
 
-/// Supplied only by the destination's durable operation ledger. A worker
-/// result, an in-memory edit or an untracked handoff cannot supply this.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
@@ -163,8 +145,6 @@ pub enum RunStatus {
     BudgetExhausted,
 }
 
-/// Product adapters render these same actions and invoke Athanor's matching
-/// operations. `accept` still goes through the human's destination gate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Control {
     Run,
@@ -177,10 +157,6 @@ pub enum Control {
     Reconcile,
 }
 
-/// One decision-driver turn at the proposing step, as journalled
-/// (decision-driver D12, D13). `reserved` was charged against the run's token
-/// limit at intent; `tokens` is what the driver reported. A failed or refused
-/// turn names no provider and carries its reason.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelTurn {
@@ -205,7 +181,6 @@ pub struct WorkshopView {
     pub proposal: Option<Proposal>,
     pub usage: Usage,
     pub limits: Option<Limits>,
-    /// The run's decision-driver turns, oldest first; empty without a driver.
     pub turns: Vec<ModelTurn>,
     pub controls: Vec<Control>,
 }

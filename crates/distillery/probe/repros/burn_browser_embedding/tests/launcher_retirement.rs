@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Numerical retirement controls for the three launchers considered for patch retirement.
-//!
-//! CubeBackend is explicitly unfused; public operation wrappers dispatch
-//! directly to the same numeric, float and integer launchers as the original
-//! in-crate regression tests. These tests also work with the registry crate.
 #![cfg(not(target_arch = "wasm32"))]
 
 use burn_backend::{
@@ -21,9 +10,6 @@ use burn_cubecl::cubecl::{
 };
 use burn_cubecl::{CubeBackend, CubeDevice, ops, tensor::CubeTensor};
 
-// This predicate verifies fixture construction only. It does not claim that
-// upstream performs the retired patch's six-field guard. All handles below
-// come from real GPU allocations; no synthetic handle is submitted.
 fn same_view(a: &Handle, b: &Handle) -> bool {
     a.memory.descriptor().id == b.memory.descriptor().id
         && a.offset_start == b.offset_start
@@ -87,8 +73,6 @@ fn float_case(case: Case, atan2: bool) {
         TensorData::new(others.to_vec(), [3]),
         &device,
     );
-    // Keep both uploaded tensors alive across the operation: the result must
-    // be fresh and neither retained allocation may be changed in place.
     let (lhs, rhs, shape) = views(&input, &other, case);
     let output = if atan2 {
         <CubeBackend as FloatTensorOps<CubeBackend>>::float_atan2(lhs, rhs)
@@ -139,8 +123,6 @@ fn integer_case(case: Case) {
         TensorData::new(others.to_vec(), [3]),
         &device,
     );
-    // Keep both uploaded tensors alive across the operation: the result must
-    // be fresh and neither retained allocation may be changed in place.
     let (lhs, rhs, shape) = views(&input, &other, case);
     let output = ops::numeric::bitwise_xor(lhs, rhs);
     assert_fresh(&output, &input, &other, &shape);

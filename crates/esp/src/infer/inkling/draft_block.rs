@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One layer of the head: its context keys and values from the main model's
-//! mixed states, and its pass over the block. As vLLM's `Inkling2DraftLayer`,
-//! `Inkling2DraftSelfAttention` and the `qk_norm_rope_` and `rope_` kernels
-//! compute them (vLLM `nvidia/dspark.py`, `nvidia/ops/dspark.py`, commit
-//! `eca2dfec`, Apache-2.0), in f32.
-//!
-//! Pre-norm: `x += attention(input_norm(x))`, then `x += mlp(post_norm(x))`.
-//! Queries and block keys are normed per head and rotated at their positions;
-//! context keys the same with their own norm; values raw. Every block row sees
-//! the context (the last `sliding_window_size` positions in a local layer)
-//! and the whole block, in both directions.
-
 use burn::tensor::activation::{silu, softmax};
 use burn::tensor::{Device, Tensor, TensorData};
 
@@ -25,15 +7,12 @@ use super::held::{OrdinaryHold, Weight};
 use super::ops::{norm, rms};
 use crate::infer::InferError;
 
-/// The neox rotation for a run of positions: cos and sin, `[tokens, 1, half]`.
 pub(super) struct Rotation {
     cos: Tensor<3>,
     sin: Tensor<3>,
 }
 
 impl Rotation {
-    /// Angles as vLLM's `get_rope` table holds them: `position * theta^(-2i / width)`
-    /// in f32, cos in the first half of a row and sin in the second.
     pub(super) fn new(first: usize, count: usize, width: usize, theta: f64, device: &Device) -> Self {
         let half = width / 2;
         let inverse: Vec<f32> =
@@ -53,7 +32,6 @@ impl Rotation {
         }
     }
 
-    /// Rotate `x`, `[tokens, heads, width]`, by halves.
     pub(super) fn apply(&self, x: Tensor<3>) -> Tensor<3> {
         let [tokens, heads, width] = x.dims();
         let half = width / 2;
@@ -88,7 +66,6 @@ pub(super) struct DraftLayer {
     down: Weight,
 }
 
-/// Sizes every layer shares.
 pub(super) struct Shape {
     pub heads: usize,
     pub kv_heads: usize,
@@ -107,7 +84,6 @@ impl Shape {
     }
 }
 
-/// RMS norm per head with a learned scale: `x` is `[tokens, heads, width]`.
 fn head_norm(x: Tensor<3>, weight: &Tensor<1>, epsilon: f64) -> Tensor<3> {
     rms(x, epsilon) * weight.clone().unsqueeze::<3>()
 }
@@ -147,14 +123,11 @@ impl DraftLayer {
         })
     }
 
-    /// Bytes the layer's matrices hold (the norms' few thousand floats aside).
     pub(super) fn bytes(&self) -> usize {
         let matrices = [&self.query, &self.key, &self.value, &self.context_key, &self.context_value, &self.output, &self.gate, &self.up, &self.down];
         matrices.iter().map(|weight| weight.bytes()).sum()
     }
 
-    /// Keys and values for context rows `mixed` (`[tokens, hidden]`, already
-    /// mixed and through `dflare_norm`), each `[kv heads, tokens, width]`.
     pub(super) fn context(&self, mixed: Tensor<2>, rotation: &Rotation, s: &Shape) -> (Tensor<3>, Tensor<3>) {
         let [tokens, _] = mixed.dims();
         let key = mixed.clone().matmul(self.context_key.get()).reshape([tokens, s.kv_heads, s.width]);
@@ -163,8 +136,6 @@ impl DraftLayer {
         (key.swap_dims(0, 1), value.swap_dims(0, 1))
     }
 
-    /// The layer over the block's residual stream `x`, `[block, hidden]`, with
-    /// the context's keys and values (`None` before any token is read).
     pub(super) fn forward(
         &self,
         x: Tensor<2>,
@@ -228,7 +199,6 @@ mod tests {
         let still = Rotation::new(0, 1, 4, 10_000.0, &device).apply(x.clone());
         assert_eq!(still.into_data().try_to_vec::<f32>().unwrap(), [1.0, 2.0, 3.0, 4.0]);
         let turned = Rotation::new(7, 1, 4, 10_000.0, &device).apply(x).into_data().try_to_vec::<f32>().unwrap();
-        // Pairs (0, 2) and (1, 3) turn by 7 and 7/100 radians.
         let (cos, sin) = (7f32.cos(), 7f32.sin());
         assert!((turned[0] - (cos - 3.0 * sin)).abs() < 1e-5);
         assert!((turned[2] - (3.0 * cos + sin)).abs() < 1e-5);

@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A run of layers, all of the body's or a stage's (inkling-body D52), and a
-//! read through it: what crosses a cut is the running state, the saved block
-//! inputs and the states the draft head reads (F30).
-
 use burn::tensor::activation::{sigmoid, softmax};
 use burn::tensor::{Device, Tensor, TensorData};
 
@@ -22,24 +12,17 @@ use super::super::{InklingConfig, TextConfig};
 use super::route::admit;
 use crate::infer::InferError;
 
-/// What one application of a layer keeps between reads.
 #[derive(Clone, Default)]
 pub(crate) struct Slot {
-    /// `[kv heads, positions, width]`; a sliding layer keeps `window - 1 + spare`.
     pub keys: Option<Tensor<3>>,
     pub values: Option<Tensor<3>>,
-    /// Key, value, post-attention and post-MLP convolution inputs, the newest
-    /// `taps - 1 + spare`.
     pub tails: [Option<Tensor<2>>; 4],
 }
 
-/// What every layer shares during one read.
 pub(crate) struct Step {
     position: usize,
     tokens: usize,
-    /// `[tokens, 1, 1]`: the scale full-attention layers put on queries.
     log_scale: Tensor<3>,
-    /// For full and for sliding layers.
     reach: [Option<Reach>; 2],
     spare: usize,
 }
@@ -62,8 +45,6 @@ impl Step {
     }
 }
 
-/// Layer visits, loop passes counted, before layer `layer` (which is outside
-/// the loop or opens it).
 pub(crate) fn visits_before(text: &TextConfig, layer: usize) -> usize {
     let (start, end) = (text.loop_config.core_start, text.loop_config.core_end);
     match layer <= start {
@@ -76,7 +57,6 @@ pub(crate) struct Stack {
     pub config: InklingConfig,
     pub device: Device,
     pub weights: Span,
-    /// Newest positions a rewind can drop exactly.
     pub spare: usize,
 }
 
@@ -85,7 +65,6 @@ impl Stack {
         self.weights.range.contains(&self.config.text_config.loop_config.core_start)
     }
 
-    /// Slots a state of this run of layers holds.
     pub(crate) fn slots(&self) -> usize {
         let text = &self.config.text_config;
         let passes = if self.looped() { (text.loop_config.num_passes - 1) * text.loop_layers() } else { 0 };
@@ -100,9 +79,6 @@ impl Stack {
         }
     }
 
-    /// Read `pass` through these layers into `slots`. Each state before a
-    /// visit `wanted` names is added to its captured list. The last run of
-    /// layers answers with the final-norm output, `finished`.
     pub(crate) fn run(
         &self,
         experts: &Experts,
@@ -145,8 +121,6 @@ impl Stack {
                 run(layer, 0, None, &mut x, &mut saved)?;
             }
             for pass in 1..text.loop_config.num_passes {
-                // What the pass before left: the inputs it saved after its
-                // first, then its last hidden state.
                 let mut before: Vec<Tensor<2>> = saved[entry_saved.len() + 1..].to_vec();
                 before.push(x);
                 x = entry.clone();
@@ -184,7 +158,6 @@ impl Stack {
         let with = |last: &Tensor<2>| -> Vec<Tensor<2>> {
             saved.iter().cloned().chain([last.clone()]).collect()
         };
-        // A message is admitted through its gate; without one the input passes.
         let admit = |gate: usize, x: Tensor<2>| -> Tensor<2> {
             match (&messages, &w.gates) {
                 (Some(messages), Some(gates)) => admit(&gates[gate], x, pick(messages, gate), epsilon),
@@ -218,8 +191,6 @@ impl Stack {
             self.attention(&w.attention, inputs, slot, step)
         };
         let attended = ops::conv(attended, &w.attention_conv, &mut slot.tails[2], step.spare);
-        // A layer that opens a block drops its input from the stream and
-        // leaves it among the saved inputs instead.
         let (stream, states) = if w.boundary {
             let mut states = with(&x);
             states.push(attended.clone());
@@ -267,7 +238,6 @@ impl Stack {
         let (held_keys, held_values) = (after(slot.keys.take(), key), after(slot.values.take(), value));
         let [_, held, _] = held_keys.dims();
         let window = a.sliding.then_some(text.sliding_window_size);
-        // The spare rows behind the window are kept for a rewind, not read.
         let seen = window.map_or(held, |window| held.min(window - 1 + tokens));
         let newest = |x: &Tensor<3>, count: usize| x.clone().slice([0..kv_heads, held - count..held, 0..width]);
         let (keys, values) = (newest(&held_keys, seen), newest(&held_values, seen));
@@ -289,7 +259,6 @@ impl Stack {
         let scores = query
             .matmul(per_query_head(keys.clone()).swap_dims(1, 2))
             .mul_scalar((width as f64).powf(-0.5));
-        // Each token mixes the trained bias-by-distance profiles per head.
         let relative = query_input.clone().matmul(a.relative.get()).reshape([tokens, heads, text.d_rel]);
         let relative = positioned(l2_clip(relative * a.relative_scale.clone(), text.rel_l2_clip_threshold));
         let bias = relative
@@ -300,7 +269,6 @@ impl Stack {
             .gather(2, reach.distance.clone().expand(shape))
             .mask_fill(reach.unbiased.clone().expand(shape), 0.0);
         let scores = (scores + bias).mask_fill(reach.hidden.clone().expand(shape), f32::NEG_INFINITY);
-        // The sink is one more place to look, holding nothing.
         let sink = query_input.clone().matmul(a.sink.get()).swap_dims(0, 1).reshape([heads, tokens, 1]);
         let weights = softmax(Tensor::cat(vec![scores, sink], 2), 2).slice([0..heads, 0..tokens, 0..seen]);
         let mixed = weights

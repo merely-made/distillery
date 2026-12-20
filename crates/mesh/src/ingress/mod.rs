@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One opt-in admitted service: exact inventory and original signed-record
-//! submission share two active slots and one four-session carrier queue.
-//! Notochord settles session authority; MeshStore remains operation admission.
-
 mod budget;
 mod client;
 mod lifecycle;
@@ -29,29 +19,17 @@ use tokio::sync::Semaphore;
 pub use client::{read_exact_inventory, submit_original};
 pub use lifecycle::IngressHandle;
 
-/// Dedicated admitted protocol, distinct from the older object-first example.
 pub const INGRESS_ALPN: &str = "mere/mesh-retained-admitted/v1";
-/// Domain owning the two service actions.
 pub const INGRESS_DOMAIN: &str = "mere.mesh";
-/// Namespace is additionally bound by Notochord's network identity.
 pub const INGRESS_PATH: &str = "/services/retained-records";
-/// Action that permits record submission, without granting inventory visibility.
 pub const SUBMIT_ACTION: &str = "submit";
-/// Separate action permitting the retained availability window to be read.
 pub const INVENTORY_ACTION: &str = "inventory";
-/// Global active-call ceiling, including handshake and all reply I/O.
 pub const ACTIVE_CALLS: usize = 2;
-/// Pending plus queued transport sessions, before service dequeue.
 pub const QUEUED_CALLS: usize = 4;
-/// Whole opaque record ceiling.
 pub const OBJECT_BYTES: u32 = 16 * 1024;
-/// Reply payload ceiling.
 pub const RESULT_BYTES: u32 = 2 * 1024;
-/// Exact inventory request/response payload ceiling.
 pub const CONTROL_BYTES: u32 = 1024;
 
-/// Owner-supplied policy, revocations, clock and finite call/retention lifetimes.
-/// Policy changes require stopping and remounting this service.
 pub struct IngressConfig {
     pub policy: LocalNetworkPolicy,
     pub revocations: RevocationLedger,
@@ -99,7 +77,6 @@ struct Counters {
     reply_bytes: AtomicUsize,
 }
 
-/// Service observations; active includes pre-admission stalled handshakes.
 #[derive(Clone, Debug, Serialize)]
 pub struct IngressStats {
     pub active: usize,
@@ -115,8 +92,6 @@ pub struct IngressStats {
     pub reply_frame_bytes: usize,
 }
 
-/// An advisory owner result. Missing receipt cannot establish whether a record
-/// committed; retrying identical original bytes uses existing duplicate behavior.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SubmitResult {
     pub schema: String,
@@ -126,7 +101,6 @@ pub struct SubmitResult {
     pub reason: Option<String>,
 }
 
-/// Mesh-specific admitted service, retaining at most four accepted originals.
 pub struct RecordIngress<B: Backend + Clone + Send + Sync + 'static> {
     store: MeshStore<B>,
     mesh: [u8; 32],
@@ -154,7 +128,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> RecordIngress<B> {
         {
             return Err(IngressError::Config("lifetime"));
         }
-        // Narrow the shared handshake codec's bounds for this small-object service.
         config.policy.limits.max_hello_bytes = config.policy.limits.max_hello_bytes.min(4096);
         config.policy.limits.max_reply_bytes =
             config.policy.limits.max_reply_bytes.min(RESULT_BYTES);
@@ -186,7 +159,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> RecordIngress<B> {
         }
     }
 
-    /// Local owner observation; not a network authorization bypass.
     pub fn retained_snapshot(&self) -> Result<Snapshot, IngressError> {
         self.records
             .lock()
@@ -194,7 +166,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> RecordIngress<B> {
             .snapshot((self.config.now_ms)())
     }
 
-    /// Local owner retrieval for byte-preservation checks or an owning sender.
     pub fn retained_original(
         &self,
         digest: &ObjectDigest,
@@ -206,7 +177,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> RecordIngress<B> {
     }
 }
 
-/// Build one explicit action triple for clients and owner policy.
 pub fn requested_action(action: &str) -> RequestedAction {
     RequestedAction {
         domain: INGRESS_DOMAIN.into(),
@@ -215,7 +185,6 @@ pub fn requested_action(action: &str) -> RequestedAction {
     }
 }
 
-/// Version-one exact inventory request, under the separate inventory action.
 pub fn inventory_request(mesh: [u8; 32]) -> Vec<u8> {
     let mut bytes = b"MIR1".to_vec();
     bytes.extend_from_slice(&mesh);

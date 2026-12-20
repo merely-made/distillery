@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 
 fn seed(url: &str, title: Option<&str>) -> ImportedPageSeed {
@@ -130,7 +124,6 @@ fn ingest_index_search_round_trips_through_real_stores() {
             1
         );
 
-        // Mint the index from the corpus and recall by title word.
         let index_dir = dir.path().join("recall.index");
         let index = mint_index(&memory, index_dir.to_str().unwrap()).unwrap();
         assert_eq!(index.doc_count().unwrap(), 2);

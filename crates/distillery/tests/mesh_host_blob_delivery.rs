@@ -1,23 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Gate H1's receipt: a job runs on a device that never had its inputs.
-//!
-//! Two supervised hosts with **disjoint** blob stores. Alice posts a job naming
-//! bytes only she holds; Bob claims it, takes the lease, works out who to ask,
-//! pulls the blob over the transport, and finishes. Nothing is staged on Bob in
-//! advance — the assertion that he did not hold it is made before he starts.
-//!
-//! A mesh operation is signed by a key derived under `mesh-author`, and since
-//! the vault lock plan's ruling 92 that author key is also the device's
-//! transport address, so Bob dials the poster by the key that signed the job.
-//! `DeviceAttested` still publishes the master-signed statement binding each
-//! authoring key to its persona, and the board lists the attested devices a
-//! blob may come from.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -75,7 +55,6 @@ impl Device {
         }
     }
 
-    /// The transport address: the mesh author key (ruling 92).
     fn peer_id(&self) -> transport::PeerID {
         transport::PeerID::from_public_key(self.keypair.public_key())
     }
@@ -90,8 +69,6 @@ impl Device {
             .await
             .expect("join");
 
-        // One store: the same iroh-blobs store the transport's router serves is
-        // the space the restricted namespace reads from.
         let space = Arc::new(TransportBlobSpace::for_mesh(self.blobs.clone(), MESH));
         let mut config = HostConfig::supervised(space.clone());
         config.registry = registry();
@@ -134,8 +111,6 @@ fn leased_spec(input: BlobRef) -> JobSpec {
     .leased(LeaseTerms::new(600_000, 60_000))
 }
 
-/// A device that will not take this job, so the poster does not race the worker
-/// it is trying to hand the job to.
 fn abstaining() -> DevicePolicy {
     DevicePolicy {
         allowed_resources: BTreeSet::from([ResourceId::parse("mesh.echo/v1").unwrap()]),
@@ -167,7 +142,6 @@ async fn a_worker_runs_a_job_whose_inputs_it_never_held() {
     let alice_device = Device::bind(80).await;
     let bob_device = Device::bind(81).await;
 
-    // Cross-register so each transport can dial the other.
     let (alice_peer, bob_peer) = (alice_device.peer_id(), bob_device.peer_id());
     let overlay = murm_sync::sync_overlay_topic(MESH);
     alice_device
@@ -196,14 +170,12 @@ async fn a_worker_runs_a_job_whose_inputs_it_never_held() {
     let alice_me = alice_kp.public_key().to_bytes();
     let bob_me = bob_device.keypair.public_key().to_bytes();
 
-    // The overlays outlive the hosts: gossip finds each lane's peers.
     let _overlays = [alice_device.transport.clone(), bob_device.transport.clone()];
     let (mut alice, alice_blobs) = alice_device.into_host(clock.clone(), abstaining()).await;
     let (mut bob, bob_blobs) = bob_device
         .into_host(clock.clone(), DevicePolicy::permissive())
         .await;
 
-    // Only Alice holds the input. This is the whole premise, so assert it.
     let input = alice_blobs
         .put(INPUT)
         .await
@@ -229,7 +201,6 @@ async fn a_worker_runs_a_job_whose_inputs_it_never_held() {
         .expect("alice posts");
     let id = JobId(*posted.hash.as_bytes());
 
-    // The directory has to resolve before a fetch can be aimed anywhere.
     let mut resolved = None;
     for _ in 0..250 {
         alice.tick().await.expect("alice ticks");
@@ -268,7 +239,6 @@ async fn a_worker_runs_a_job_whose_inputs_it_never_held() {
         "bob took the lease before fetching: {b:#?}"
     );
 
-    // He has the bytes now, and they are the right bytes.
     assert!(
         bob_blobs.has(&input).await,
         "the input arrived over the transport"
@@ -278,7 +248,6 @@ async fn a_worker_runs_a_job_whose_inputs_it_never_held() {
         Some(INPUT.to_vec())
     );
 
-    // And the result converges back to the poster.
     let mut converged = false;
     for _ in 0..250 {
         alice.tick().await.expect("alice ticks");

@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 #![cfg(all(
     feature = "decoder",
     feature = "model-session",
@@ -34,7 +28,6 @@ fn real_cpu_layer_streaming_matches_reference() {
 #[test]
 #[ignore = "requires pinned ESP_SMOLLM2_DIR, ESP_STREAMING_WORK_DIR and a discrete GPU"]
 fn real_gpu_layer_streaming_matches_reference() {
-    // The best GPU, its class confirmed: discrete, else integrated.
     let (kind, facts) = esp::infer::decoder::best_gpu().unwrap();
     eprintln!("streamed inference adapter: {facts}");
     run(DecoderDevice::wgpu(kind), "burn-wgpu");
@@ -170,7 +163,6 @@ fn run(device: DecoderDevice, loader: &str) {
         reference["rows"][0]["token_ids"]
     );
 
-    // Long prefill is a separate row when the model's declared window fits it.
     let config =
         DecoderConfig::from_json_bytes(&std::fs::read(directory.join("config.json")).unwrap())
             .unwrap();

@@ -193,31 +193,21 @@ decoder-autodiff = [
 persistence = [
     "dep:eidetic",
 ]
-# Inkling 2 Mini as a second decoder body (inkling-body D17). So far its
-# config and checkpoint reader.
 inkling = [
     "decoder",
 ]
-# A GGUF file read and its tensors decoded to f32: an import format, no model
-# runtime (inkling-body D9, P1g).
 gguf = [
     "dep:half",
     "dep:serde_json",
 ]
-# JSON Schema compiled into `OutputGrammar` (decision-driver D7). No model
-# runtime: the compiler and its validator only.
 output-schema = [
     "dep:serde_json",
 ]
-# A model's own Jinja chat template, rendered by minijinja (decision-driver D8).
-# Opt-in per model; no model runtime.
 chat-template = [
     "dep:minijinja",
     "dep:minijinja-contrib",
     "dep:serde_json",
 ]
-# The `GoalEmbedder` adapter over an ESP provider (D2 of Mere's cycle breaks plan):
-# `eidetic-search` keeps only the trait, ESP implements it.
 goal-model = [
     "persistence",
     "dep:eidetic-search",
@@ -254,9 +244,6 @@ bert-wgpu = [
 bert-validation = [
     "bert",
 ]
-# What the audio models share: the weight reader (`audio::weights`),
-# `audio::Cancelled` and `audio::ModelFile`. A host names a model's feature
-# below, which turns this on.
 audio-core = [
     "dep:burn",
     "dep:safetensors",
@@ -275,7 +262,6 @@ audio-separation-wgpu = [
     "audio-separation",
     "burn/wgpu",
 ]
-# HTDemucs, a child of `audio::separation` (audio plan A3).
 audio-htdemucs = [
     "audio-separation",
 ]
@@ -283,8 +269,6 @@ audio-htdemucs-wgpu = [
     "audio-htdemucs",
     "burn/wgpu",
 ]
-# Parakeet TDT timed words (audio plan A2). `realfft` is for its mel front
-# end; `gguf` is the reader for NVIDIA's q8_0 file and adds no dependency.
 audio-transcription = [
     "audio-core",
     "dep:realfft",

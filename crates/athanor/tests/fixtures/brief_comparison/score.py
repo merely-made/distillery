@@ -1,16 +1,15 @@
-# Copyright 2026 Mark Alan Boykin
-# SPDX-License-Identifier: MPL-2.0
-"""Score confirmed public workshop proposals against the predeclared P3 rubric.
-
-blind CORPUS OUT.json RECEIPT... writes a producer-blind review packet.
-score CORPUS RUBRIC OUT.json RECEIPT... reports blind marks, availability,
-and paired comparisons. Give each placement a distinctly named receipt file.
-"""
 import argparse
 from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+
+CLI_DESCRIPTION = """Score confirmed public workshop proposals against the predeclared P3 rubric.
+
+blind CORPUS OUT.json RECEIPT... writes a producer-blind review packet.
+score CORPUS RUBRIC OUT.json RECEIPT... reports blind marks, availability,
+and paired comparisons. Give each placement a distinctly named receipt file.
+"""
 
 
 def read_json(path):
@@ -52,7 +51,6 @@ def masked(rows, inputs):
             if len(set(ordered)) != len(ordered) or not 2 <= len(ordered) <= len(sources):
                 raise ValueError(f"bad selection for {case}")
             text = row["brief"]
-            # The actual reviewable document must quote each selected passage in order.
             positions = [text.index("> " + sources[i]["text"] + "\n") for i in ordered]
             if positions != sorted(positions) or text.count("[Open retained source ") != len(ordered):
                 raise ValueError(f"brief and citations disagree for {case}")
@@ -95,7 +93,7 @@ def scores(packet, choices, keys):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=CLI_DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
     for mode in ("blind", "score"):
         command = commands.add_parser(mode)

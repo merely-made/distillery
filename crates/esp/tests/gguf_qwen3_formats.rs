@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A published Qwen3 GGUF and the original checkpoint, each imported into one
-//! of esp's executed layouts and run on the same device (inkling-body P1g).
-//!
-//! `ESP_QWEN3_DIR=/path/to/Qwen3-0.6B ESP_QWEN3_GGUF="a.gguf;b.gguf" cargo test --release -p esp --features decoder-flex,decoder-wgpu,model-session,gguf --test gguf_qwen3_formats -- --ignored --nocapture`
-//!
-//! `ESP_WEIGHT_FORMAT` (default `q4-block32`) and `ESP_WEIGHT_LOADER`
-//! (default `burn-wgpu`, or `burn-flex`) choose the layout and the device.
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -30,7 +16,6 @@ const QUESTIONS: &[&str] = &[
     "Write one short sentence about the sea.",
 ];
 
-/// What one model said: per question the next-token scores and the text.
 struct Run {
     name: String,
     scores: Vec<Vec<f32>>,
@@ -61,7 +46,6 @@ fn device(loader: &str) -> DecoderDevice {
     DecoderDevice::wgpu(kind)
 }
 
-/// Import `directory` in `format` to a library of its own and run it.
 fn formatted(directory: &Path, name: &str, format: WeightFormat, loader: &str) -> Run {
     let work = tempfile::tempdir().unwrap();
     let store = Arc::new(Mutex::new(
@@ -111,7 +95,6 @@ fn formatted(directory: &Path, name: &str, format: WeightFormat, loader: &str) -
     run
 }
 
-/// The original at full precision on the CPU: what every layout departs from.
 fn full_precision(directory: &Path) -> Run {
     let read = |name: &str| std::fs::read(directory.join(name)).unwrap();
     let provider = DecoderProvider::from_bytes(
@@ -145,7 +128,6 @@ fn top(row: &[f32]) -> usize {
     (0..row.len()).max_by(|&i, &j| row[i].total_cmp(&row[j])).unwrap()
 }
 
-/// Same first token on how many questions, and the score distance.
 fn compare(a: &Run, b: &Run) -> usize {
     let (mut same, mut worst, mut squares, mut count) = (0, 0f32, 0f64, 0usize);
     for (x, y) in a.scores.iter().zip(&b.scores) {

@@ -1,24 +1,10 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A decision driver's turn inside the run loop (decision-driver P2, D12,
-//! D13). The worker body picks the driver for the proposing step and
-//! `evaluate` for the rest; the journal keeps what each turn reserved, which
-//! driver answered with how many tokens, and why a turn failed.
-
 use super::*;
 use crate::alembic::workshop::ModelTurn;
 use crate::decision::{Decision, DecisionDriver, DecisionSession};
 
-/// Bounds on what a journal entry keeps of a driver's own words.
 pub(super) const MAX_PROVIDER: usize = 1024;
 pub(super) const MAX_REASON: usize = 512;
 
-/// A decision driver for the proposing step and the token cap each of its
-/// turns is given and reserves (decision-driver D12).
 #[derive(Clone)]
 pub struct Decider {
     pub driver: Arc<dyn DecisionDriver>,
@@ -29,7 +15,6 @@ impl Decider {
     pub fn new(driver: Arc<dyn DecisionDriver>, max_tokens: usize) -> Self {
         Self { driver, max_tokens }
     }
-    /// What the proposing step's intent reserves.
     pub fn reservation(&self) -> u64 {
         u64::try_from(self.max_tokens).unwrap_or(u64::MAX)
     }
@@ -43,7 +28,6 @@ impl std::fmt::Debug for Decider {
     }
 }
 
-/// The driver behind a recorded proposing result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ModelUse {
@@ -61,8 +45,6 @@ impl ModelUse {
             session: decision.session.clone(),
         }
     }
-    /// Only the proposing step has a driver, and it may not use more than
-    /// its intent reserved.
     pub(super) fn fits(&self, step: u64, reserved: u64) -> bool {
         let valid_identity = |value: &str| !value.is_empty() && value.len() <= MAX_PROVIDER;
         step == 1
@@ -74,11 +56,9 @@ impl ModelUse {
     }
 }
 
-/// What a driver contributed to an observation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Outcome {
     Decided(ModelUse),
-    /// The turn failed, or its decision was refused; the reason is bounded.
     Failed(String),
 }
 
@@ -101,12 +81,6 @@ impl Observation {
     }
 }
 
-/// The worker body. A driver's failure or a decision outside the offered
-/// choice is an observation to journal (D13); a dispatch the proposing path
-/// refuses, such as a private one, is an error and the owner pauses the run.
-///
-/// # Errors
-/// As `evaluate`, and when the proposing path refuses the dispatch itself.
 #[cfg(all(feature = "workshop-worker", not(target_arch = "wasm32")))]
 pub(super) fn work(
     dispatch: Dispatch,
@@ -131,11 +105,6 @@ pub(super) fn work(
     }
 }
 
-/// The per-turn token cap a run's limits were made from: `None` for the
-/// model-free [`LIMITS`], the cap for [`model_limits`] (D15).
-///
-/// # Errors
-/// When the limits are neither profile.
 pub(super) fn cap(limits: &Limits) -> Result<Option<u64>, Error> {
     if *limits == LIMITS {
         return Ok(None);
@@ -148,15 +117,10 @@ pub(super) fn cap(limits: &Limits) -> Result<Option<u64>, Error> {
     }
 }
 
-/// What an intent at `step` reserves: the cap at a model run's proposing
-/// step, nothing anywhere else.
 pub(super) fn reservation(cap: Option<u64>, step: u64) -> u64 {
     if step == 1 { cap.unwrap_or(0) } else { 0 }
 }
 
-/// A journalled failed turn as the reducer reads it (D13). One fewer retry
-/// than the failure limit: with the limit at two, the first failure retries
-/// and the second fails the run.
 pub(super) fn failed_event(
     reducer: &RunReducer,
     limits: &Limits,
@@ -188,7 +152,6 @@ pub(super) fn failed_event(
     })
 }
 
-/// The run's driver turns as the view shows them.
 pub(super) fn turns(run: &Run) -> Vec<ModelTurn> {
     let mut reserved = 0;
     let mut turns = vec![];

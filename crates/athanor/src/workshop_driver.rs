@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Native worker pump shared by application owners. The owner serializes its
-//! live source, authority and custody policy with dispatch and observation.
-
 use crate::workshop::{
     Decider, Error, LIMITS, Workshop, WorkshopBackend, model_limits, worker::Worker,
 };
@@ -26,10 +17,6 @@ pub struct Driver<B> {
     decider: Option<Decider>,
 }
 
-// This runs before the workshop/backend fields are dropped, including while
-// unwinding. It cannot persist a lifecycle transition; normal owners must use
-// `shutdown` for that. Drop requests cancellation and observes worker join so
-// a backend lease cannot be released while its worker is still executing.
 impl<B> Drop for Driver<B> {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
@@ -71,9 +58,6 @@ impl<B: WorkshopBackend> Driver<B> {
         }
     }
 
-    /// Put a decision driver at the proposing step of every run this driver
-    /// starts or resumes (decision-driver P2). Each of its turns reserves
-    /// `decider.max_tokens` against the run's token limit at intent.
     #[must_use]
     pub fn with_decider(mut self, decider: Decider) -> Self {
         self.decider = Some(decider);
@@ -104,8 +88,6 @@ impl<B: WorkshopBackend> Driver<B> {
         self.workshop.view(None).await
     }
 
-    /// Recover with exclusive ownership after the old worker exits. An expired
-    /// run becomes budget exhausted. An interrupted run with time left pauses.
     pub async fn recover(
         &mut self,
         authority: &impl AuthorityProvider,
@@ -124,8 +106,6 @@ impl<B: WorkshopBackend> Driver<B> {
         self.refresh().await
     }
 
-    /// On an error after run admission, persist a paused/interrupted state before
-    /// cancellation. A persistence failure is returned, not described as a pause.
     async fn quiesce(
         &mut self,
         authority: &impl AuthorityProvider,
@@ -151,8 +131,6 @@ impl<B: WorkshopBackend> Driver<B> {
         joined
     }
 
-    /// Recheck public source admission after each persistence await and before
-    /// sending captured bytes. The original run deadline is never extended.
     pub async fn begin(
         &mut self,
         inputs: Vec<Passage>,
@@ -185,8 +163,6 @@ impl<B: WorkshopBackend> Driver<B> {
             },
         };
         if let Err(error) = begun {
-            // A storage error may have followed a durable admission. Reopen the
-            // exact ID before deciding whether there is anything to pause.
             if matches!(error, Error::Store(_)) {
                 match self.refresh().await {
                     Ok(view) if view.run == Some(id) => self.quiesce(authority, clock).await?,
@@ -277,8 +253,6 @@ impl<B: WorkshopBackend> Driver<B> {
             worker.wake_on_exit();
         }
         self.record_expiry(now).await?;
-        // The owner sees the terminal journal immediately. Its worker lease
-        // remains busy through the stop boundary and the subsequent join.
         self.draining = true;
         if self.worker.as_ref().is_some_and(Worker::exited) {
             self.stop()?;
@@ -362,8 +336,6 @@ impl<B: WorkshopBackend> Driver<B> {
             return Err(Error::Invalid("driver lifecycle control"));
         }
         if control == Control::Resume {
-            // A decider drives only a model run with its own cap, and a model
-            // run is never resumed without one (D15). Nothing is resumed.
             let view = self.refresh().await?;
             let expected = match &self.decider {
                 Some(decider) => model_limits(decider.reservation()),
@@ -374,7 +346,6 @@ impl<B: WorkshopBackend> Driver<B> {
             }
         }
         if let Err(error) = self.workshop.lifecycle(control, authority, clock()).await {
-            // The transition may already have committed despite a lost ack.
             self.quiesce(authority, clock).await?;
             return Err(error);
         }
@@ -399,9 +370,6 @@ impl<B: WorkshopBackend> Driver<B> {
         self.refresh().await
     }
 
-    /// Persist a pause for an active or orphaned run, then request cancellation
-    /// and observe worker completion. The host calls this while it still owns
-    /// the policy and persistence gates.
     pub async fn shutdown(
         &mut self,
         authority: &impl AuthorityProvider,
@@ -410,8 +378,6 @@ impl<B: WorkshopBackend> Driver<B> {
         self.quiesce(authority, clock).await
     }
 
-    /// Request cancellation and observe join. This low-level operation does not
-    /// itself record a pause; use `shutdown` when abandoning an active run.
     pub fn stop(&mut self) -> Result<(), Error> {
         self.active = None;
         self.deadline_ms = None;

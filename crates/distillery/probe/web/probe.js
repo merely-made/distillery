@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 const controls = document.getElementById("probe-controls");
 const status = document.getElementById("status");
 const stateLog = document.getElementById("state-log");
@@ -80,10 +74,6 @@ function formatBytes(bytes) {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
-// A row naming a manifest takes its pin from that file, the one copy of it:
-// ESP's pinned Meaning model (dynamics grammar plan, F89), served from the
-// Mere root as run-probe.ps1 serves it. The row keeps its own fetch path and
-// reference.
 async function resolveRow(row) {
   if (!row.manifest) return row;
   const response = await fetch(`/${row.manifest}`, { cache: "no-store" });
@@ -435,8 +425,6 @@ function decoderStreamsMatch(workerRun) {
   });
 }
 
-// Receipt gate (Mark, "Gate every receipt"): every uncaught page error or
-// unhandled rejection is recorded, and any entry fails the receipt.
 const receiptGateFailures = [];
 window.addEventListener("error", (event) => {
   receiptGateFailures.push(`uncaught: ${event.message}`);
@@ -444,8 +432,6 @@ window.addEventListener("error", (event) => {
 window.addEventListener("unhandledrejection", (event) => {
   receiptGateFailures.push(`unhandled rejection: ${event.reason}`);
 });
-// The gate's positive control: `?plant_page_error=throw|reject` plants one
-// page error while a run is live.
 function plantPageErrorForControl() {
   const planted = new URLSearchParams(location.search).get("plant_page_error");
   if (!planted) return;

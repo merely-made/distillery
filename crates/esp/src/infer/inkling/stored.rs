@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! An expert as the checkpoint stores it, laid straight into Burn's packed
-//! NVFP4 or MXFP8 byte layout (what `QuantizedBytes::new` writes) from the
-//! file's own codes and scales, with no one-byte-per-value detour. The
-//! gate-and-up rows, stored alternating, are regrouped to every gate row, then
-//! every up row. `tests/inkling_direct_bytes.rs` holds the layout to Burn's.
-//!
-//! The layout, for a `[rows, cols]` matrix packed along its rows: the codes
-//! (NVFP4 two to a byte, low nibble first, as the file has them; MXFP8 a byte
-//! each), zero padding to 4 bytes, the block scales one byte each in row-major
-//! order, padding to 4 bytes, then NVFP4's tensor factor as an f32.
-
 use burn::tensor::quantization::{QuantScheme, QuantStore, QuantValue, ScaleDtype};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 
@@ -26,8 +9,6 @@ use super::quant::{MXFP8_BLOCK, NVFP4_BLOCK};
 use super::{Checkpoint, bad_weights};
 use crate::infer::InferError;
 
-/// Bytes Burn holds for `values` weights of a stored format (codes, scales
-/// and the tensor scale), or `None` for a format that is not held as stored.
 pub(super) fn bytes_held(format: Option<ExpertFormat>, values: usize) -> Option<usize> {
     match format? {
         ExpertFormat::Nvfp4 => Some(values / 2 + values / NVFP4_BLOCK + 8),
@@ -51,9 +32,6 @@ fn mxfp8() -> QuantScheme {
         .per_block([MXFP8_BLOCK as u8], ScaleDtype::UE8M0)
 }
 
-/// Append `rows` rows of `row_bytes` from `src`; regrouped, every even row
-/// goes in the first half and every odd row in the second (gate rows, then up
-/// rows, of rows stored alternating).
 fn append(out: &mut Vec<u8>, src: &[u8], row_bytes: usize, regrouped: bool) {
     if !regrouped {
         out.extend_from_slice(src);
@@ -72,8 +50,6 @@ fn pad(out: &mut Vec<u8>) {
     out.resize(out.len().next_multiple_of(align_of::<f32>()), 0);
 }
 
-/// The matrix as Burn's tensor data, `[rows, cols]`, built directly from the
-/// stored codes and scales; `regrouped` regroups gate-and-up rows.
 #[doc(hidden)]
 pub fn direct_data(
     s: &StoredMatrix,
@@ -107,39 +83,32 @@ pub fn direct_data(
         .map_err(|error| bad_weights(format!("a stored matrix does not fit Burn's layout: {error}")))
 }
 
-/// One expert as host bytes in Burn's layout, ready to upload.
 pub(super) struct HostExpert {
     gate_up: TensorData,
     down: TensorData,
 }
 
 impl HostExpert {
-    /// Bytes held (the two matrices' packed bytes).
     pub(super) fn bytes(&self) -> usize {
         self.gate_up.as_bytes().len() + self.down.as_bytes().len()
     }
 
-    /// The expert on the device. The host bytes are copied (one memcpy of the
-    /// 4.5 or 8.2 MB), so they stay.
     pub(super) fn upload(&self, device: &Device) -> ExpertTensors {
         let _span = probe::span(Cat::MissUpload);
         ExpertTensors { gate_up: to_device(self.gate_up.clone(), device), down: to_device(self.down.clone(), device) }
     }
 
-    /// The expert on the device, consuming the host bytes (no copy).
     pub(super) fn into_device(self, device: &Device) -> ExpertTensors {
         let _span = probe::span(Cat::MissUpload);
         ExpertTensors { gate_up: to_device(self.gate_up, device), down: to_device(self.down, device) }
     }
 }
 
-/// The matrix on the device as `[in, out]`.
 fn to_device(data: TensorData, device: &Device) -> Tensor<2> {
     let dtype = data.dtype();
     Tensor::<2>::from_data(data, (device, dtype)).transpose()
 }
 
-/// One expert of an NVFP4 or MXFP8 layer read from the file, as stored.
 pub(super) fn build(checkpoint: &mut Checkpoint, layer: usize, expert: usize) -> Result<HostExpert, InferError> {
     let text = &checkpoint.config().text_config;
     let (hidden, inter) = (text.hidden_size, text.intermediate_size);

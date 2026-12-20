@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! BERT transformer layer — composes attention with feed-forward.
-//!
-//! ```text
-//! BertLayer(x):
-//!   y = BertAttention(x)                  // self-attn + residual + norm
-//!   z = BertOutput(BertIntermediate(y), y) // FFN + residual + norm
-//!   return z
-//! ```
-//!
-//! Mirrors HuggingFace's `BertLayer` shape: `attention.{self,output}`,
-//! `intermediate`, `output` — names align with safetensors keys.
-
 use burn::module::Module;
 use burn::tensor::{Device, Tensor};
 
@@ -51,8 +33,6 @@ impl BertLayer {
         }
     }
 
-    /// Forward through one full transformer block.
-    /// `[B, S, hidden]` → `[B, S, hidden]`.
     pub fn forward(&self, hidden: Tensor<3>) -> Tensor<3> {
         let attended = self.attention.forward(hidden);
         let expanded = self.intermediate.forward(attended.clone());
@@ -64,8 +44,6 @@ impl BertLayer {
 mod tests {
     use super::*;
     use crate::embed::bert::config::MINILM_L6_V2;
-
-    // backend chosen per call site via Device
 
     fn config() -> BertConfig {
         let mut c = MINILM_L6_V2.clone();

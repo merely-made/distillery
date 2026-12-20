@@ -1,19 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Fixture for the attested transport path. A retained signer cannot supply
-//! a transport keypair. Simulate provisioning a single mesh key instead.
-
 use insigne::DerivedKeyAttestation;
 use mesh::MESH_AUTHOR_SALT;
 use personae::{
     Ed25519Keypair, Ed25519PublicKey, IdentityError, IdentityProvider, InMemoryProvider,
 };
 
-/// Only this material crosses from the fixture issuer into the lane.
 pub struct Release {
     master: Ed25519PublicKey,
     mesh_seed: [u8; 32],

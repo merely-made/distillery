@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Burn Remote as a lease-bound Distillery resource.
-
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -25,25 +17,19 @@ use transport::IrohTransport;
 
 use crate::authority::RemoteSessionProjection;
 
-/// Mesh resource implemented by the Burn Remote session lane.
 pub const BURN_REMOTE_RESOURCE: &str = "esp.remote.burn/v1";
 
 const BURN_REMOTE_IMPLEMENTATION: &str = "distillery.burn-remote-0.22/v1";
 const RECEIPT_CONTEXT: &[u8] = b"mere/distillery/remote-session-receipt/v1\0";
 
-/// Owner-selected behavior of a remote compute offer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteSessionSettings {
-    /// Host capability the offered Burn devices require.
     pub requires: ResourceRequirements,
-    /// Named job input whose presence activates the session offer.
     pub request_input: String,
-    /// How often the resource observes session and cancellation state.
     pub poll_every: Duration,
 }
 
 impl RemoteSessionSettings {
-    /// A GPU-backed remote lane with an explicit memory floor.
     pub fn gpu(memory_mib: u32, poll_every: Duration) -> Self {
         Self {
             requires: ResourceRequirements {
@@ -70,19 +56,14 @@ impl RemoteSessionSettings {
     }
 }
 
-/// Failure while composing the Burn protocol with a resident transport.
 #[derive(Debug, thiserror::Error)]
 pub enum RemoteSessionError {
-    /// No compute device was offered.
     #[error("remote session service requires at least one Burn device")]
     NoDevices,
-    /// Too many devices were offered for Burn's `u32` device index.
     #[error("remote session service has more devices than the protocol can index")]
     TooManyDevices,
-    /// An owner setting cannot safely drive the service.
     #[error("remote session settings: {0}")]
     InvalidSettings(&'static str),
-    /// The shared endpoint could not be inspected or extended.
     #[error("remote session endpoint: {0}")]
     Endpoint(String),
 }
@@ -151,7 +132,6 @@ impl PeerAuthorizer for RemoteAuthorizer {
     }
 }
 
-/// Mounted Burn protocol and its lease admission projection.
 pub struct RemoteSessionService<B: BackendIr> {
     protocol: IrohRemoteProtocol<B>,
     state: Arc<RwLock<AdmissionState>>,
@@ -161,7 +141,6 @@ pub struct RemoteSessionService<B: BackendIr> {
 }
 
 impl<B: BackendIr> RemoteSessionService<B> {
-    /// Mount Burn on the transport's existing endpoint and return the service.
     #[allow(clippy::too_many_arguments)]
     pub async fn mount(
         transport: &IrohTransport,
@@ -200,7 +179,6 @@ impl<B: BackendIr> RemoteSessionService<B> {
             Default::default(),
         )
         .map_err(|error| RemoteSessionError::Endpoint(error.to_string()))?;
-        // Burn clients dial the stock ALPN, so it is mounted unsalted.
         transport.accept_protocol_exact(BURN_REMOTE_ALPN, protocol.clone());
 
         Ok(Arc::new(Self {
@@ -218,26 +196,22 @@ impl<B: BackendIr> RemoteSessionService<B> {
         }))
     }
 
-    /// Resource adapter to register before constructing the mesh host.
     pub fn resource(self: &Arc<Self>) -> Arc<dyn MeshResource> {
         Arc::new(RemoteBurnResource {
             service: self.clone(),
         })
     }
 
-    /// The server transport identity clients bind into signed claims.
     pub fn server_peer(&self) -> [u8; 32] {
         self.server_peer
     }
 
-    /// Whether the mesh host currently supervises this exact remote lease.
     pub fn is_active(&self, job: JobId, lease: LeaseId) -> bool {
         self.state
             .read()
             .is_ok_and(|state| state.active.contains(&RunKey { job, lease }))
     }
 
-    /// Number of live Burn sessions bound to this exact remote lease.
     pub async fn session_count(&self, job: JobId, lease: LeaseId) -> usize {
         self.matching_sessions(RunKey { job, lease }).await
     }
@@ -288,7 +262,6 @@ impl<B: BackendIr> RemoteSessionProjection for RemoteSessionService<B> {
     }
 }
 
-/// Mesh resource whose lifetime is one lease-bound Burn session.
 pub struct RemoteBurnResource<B: BackendIr> {
     service: Arc<RemoteSessionService<B>>,
 }

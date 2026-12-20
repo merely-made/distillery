@@ -1,43 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Autodiff PEFT LoRA training for the llama-family decoder (v1).
-//!
-//! The same trainer contract as [`super::train`] — bytes in, bytes out, the
-//! real decoder forward, the loader's own `add_delta` composition, the same
-//! PEFT safetensors layout — with the finite differences replaced by real
-//! gradients. v0 pays `2N` forwards per step over `N` factor parameters; v1
-//! pays one forward and one backward regardless of `N`, which is what buys
-//! the extra target modules and per-case targets this trainer allows.
-//!
-//! Three things make the gradient land where it should:
-//!
-//! 1. **Autodiff is a property of the device.** ESP's decoder has no
-//!    `B: Backend` parameter; the backend is chosen per call site by the
-//!    `Device`. So this trainer wraps the caller's device with
-//!    `Device::autodiff` internally and builds everything on the wrapper.
-//! 2. **The base weights are detached.** They arrive off `Tensor::from_data`,
-//!    which records no tape, and are detached again here so the claim is
-//!    stated rather than inherited. Only the LoRA factors are tracked leaves.
-//! 3. **The composed weight stays a non-leaf.** `base + A^T B^T` is the
-//!    tensor the decoder's `Linear` carries, and it must reach the forward
-//!    with its graph edge to `A` and `B` intact — see
-//!    [`super::attention::adopt_param`] for the burn detail that makes this
-//!    work.
-//!
-//! What this slice does *not* do: padding with an attention mask. Cases must
-//! still tokenize to one shared length, exactly as in v0; a per-case target
-//! is merely a gather, but a per-case length is a masked objective and is the
-//! named follow-on.
-//!
-//! The trainer's *vocabulary* — [`AutodiffLoraSettings`] and the two version
-//! strings — lives next door in [`super::train_autodiff_settings`], under
-//! `decoder-lora` rather than `decoder-autodiff`. Only this module, which
-//! needs burn's autodiff and optimizer, is behind the heavier feature.
-
 use burn::module::{Module, Param};
 use burn::optim::{AdamConfig, GradientsParams, decay::WeightDecayConfig};
 use burn::tensor::activation::log_softmax;
@@ -55,35 +15,18 @@ use super::train::{
 use super::train_autodiff_settings::{AutodiffLoraSettings, TRAINED_PEFT_VERSION_AUTODIFF};
 use crate::infer::provider::InferError;
 
-/// The trainable factors of one `(layer, target module)` slot, in PEFT's
-/// storage convention: `a` is `[rank, in]` and `b` is `[out, rank]`, exactly
-/// the shapes the safetensors carry, so no transpose survives serialization.
 #[derive(Module, Debug)]
 struct LoraFactors {
     a: Param<Tensor<2>>,
     b: Param<Tensor<2>>,
 }
 
-/// Every trainable factor in the run, in layer-major then target-module
-/// order — the same order [`serialize_adapter_modules`] writes.
-///
-/// This is the only module the optimizer ever sees. The decoder is rebuilt
-/// around it each step and thrown away; nothing in the base model is a
-/// parameter as far as Adam is concerned.
 #[derive(Module, Debug)]
 struct LoraFactorSet {
     slots: Vec<LoraFactors>,
 }
 
 impl LoraFactorSet {
-    /// v0's initialization, generalized: A deterministic non-zero, B exactly
-    /// zero, so the step-zero model is bit-identical to the base model and
-    /// `initial_loss` is a real baseline rather than a perturbed one.
-    ///
-    /// The salt is `9000 + layer * modules + module_index`, which is
-    /// injective over the slots and — with one target module — reproduces
-    /// v0's `9000 + layer` exactly, so the two trainers start from the same
-    /// point on the single-module case the gradient check compares.
     fn init(
         config: &DecoderConfig,
         settings: &AutodiffLoraSettings,
@@ -108,8 +51,6 @@ impl LoraFactorSet {
         Ok(Self { slots })
     }
 
-    /// The factors flattened in serialization order: per slot, all of A then
-    /// all of B.
     fn to_flat_params(&self) -> Vec<f32> {
         let mut params = Vec::new();
         for slot in &self.slots {
@@ -127,8 +68,6 @@ impl LoraFactorSet {
     }
 }
 
-/// One decoder built around the current factors, with every base weight
-/// detached and every composed projection left as a tracked non-leaf.
 fn compose_model(
     config: &DecoderConfig,
     base: &LoadedDecoder,
@@ -155,7 +94,6 @@ fn compose_model(
     DecoderModel::from_loaded(config.clone(), loaded, device)
 }
 
-/// The tokenized batch, shared by every step.
 struct Batch {
     ids: Tensor<2, Int>,
     targets: Tensor<2, Int>,
@@ -163,14 +101,6 @@ struct Batch {
     seq: usize,
 }
 
-/// Mean next-token cross-entropy at the last position, with a per-case
-/// expected token.
-///
-/// The last position is the whole objective: the fixture supervises what
-/// follows a prompt, not the prompt itself, and a rank-limited delta trained
-/// on every position would be spending its capacity on reconstructing the
-/// input. Per-case targets are a `gather`, which is why lifting v0's
-/// shared-token rule costs nothing here.
 fn batch_loss(model: &DecoderModel, batch: &Batch) -> Tensor<1> {
     let vocab = model.config().vocab_size;
     let last = model
@@ -193,7 +123,6 @@ fn scalar(loss: &Tensor<1>) -> f64 {
     )
 }
 
-/// Every base tensor off the tape, stated rather than assumed.
 fn detach_base(mut loaded: LoadedDecoder) -> LoadedDecoder {
     loaded.embed_w = loaded.embed_w.detach();
     loaded.final_norm_gamma = loaded.final_norm_gamma.detach();
@@ -212,8 +141,6 @@ fn detach_base(mut loaded: LoadedDecoder) -> LoadedDecoder {
     loaded
 }
 
-/// Tokenize the batch, holding v0's shared-length rule and lifting its
-/// shared-expected-token rule.
 fn tokenize(
     tokenizer: &Tokenizer,
     cases: &[TrainingCase],
@@ -251,22 +178,6 @@ fn tokenize(
     })
 }
 
-/// Train one PEFT LoRA adapter over the supplied base artifact triple, with
-/// real gradients.
-///
-/// `device` is the **ordinary inner device** the caller would use for
-/// inference — `Device::flex()`, `Device::wgpu(..)`. Autodiff is a
-/// property of the device in Burn's dispatch backend, so this function wraps
-/// it with `Device::autodiff` itself and runs the whole training loop on the
-/// wrapper; the caller never has to know that. (An already-autodiff device is
-/// accepted and passed through, because wrapping one twice panics in Burn.)
-///
-/// Every case must tokenize to the same length; unlike v0, cases may carry
-/// different expected tokens and the adapter may cover several attention
-/// projections. The result reproduces exactly on one host for one input set;
-/// no cross-device bit claim is made — floating-point summation order differs
-/// between the CPU and GPU lanes, which is why the GPU receipt asserts strict
-/// improvement rather than equality.
 pub fn train_peft_lora_autodiff(
     config_bytes: &[u8],
     tokenizer_bytes: &[u8],
@@ -288,8 +199,6 @@ pub fn train_peft_lora_autodiff(
     )
 }
 
-/// Cooperative trainer. Checks between bounded tensor operations; cancellation
-/// drops all local model tensors before returning to the lease owner.
 pub fn train_peft_lora_autodiff_controlled(
     config_bytes: &[u8],
     tokenizer_bytes: &[u8],
@@ -334,9 +243,6 @@ pub fn train_peft_lora_autodiff_controlled(
         .with_beta_1(settings.beta1)
         .with_beta_2(settings.beta2)
         .with_epsilon(settings.epsilon)
-        // A zero penalty is the absence of weight decay, not a decay of
-        // zero: keeping it `None` means the gradient is untouched rather
-        // than incremented by an exact zero on every parameter every step.
         .with_weight_decay(
             (settings.weight_decay > 0.0).then(|| WeightDecayConfig::new(settings.weight_decay)),
         )
@@ -365,8 +271,6 @@ pub fn train_peft_lora_autodiff_controlled(
         factors = adam.step(settings.learning_rate, factors, grads);
     }
 
-    // The trained loss is the loss of the model the caller actually gets,
-    // recomputed after the last step rather than carried over from before it.
     let trained_loss = scalar(&batch_loss(
         &compose_model(&config, &base, &factors, settings, &train_device),
         &batch,
@@ -413,25 +317,6 @@ mod tests {
         }
     }
 
-    /// Gradient check on the tiny fixture at the initial point.
-    ///
-    /// The autodiff gradient of every factor parameter is compared against a
-    /// central difference of **v0's own `Objective::loss`** — the same
-    /// function the finite-difference trainer descends — so a disagreement
-    /// means the two trainers do not share an objective, which is the thing
-    /// worth catching.
-    ///
-    /// Tolerance. The forward is f32 (the decoder's dtype), so the loss
-    /// carries roughly 1e-6 of absolute noise; a central difference divides
-    /// that by `2h`, giving about 5e-5 of noise floor at `h = 0.01`, plus an
-    /// `O(h^2)` truncation term. The bound below is
-    /// `1e-4 + 0.005 * |finite difference|`: absolute where the gradient is
-    /// near zero (noise-dominated), relative where it is not
-    /// (truncation-dominated). Observed max error on this fixture is 7.8e-7,
-    /// two orders inside the absolute term, so the bound is headroom for f32
-    /// rather than a threshold the run sits against — and it is far too
-    /// tight to pass a wrong gradient, since a transposed factor or a
-    /// dropped `scale` is off by whole factors, not by half a percent.
     #[test]
     fn autodiff_gradient_matches_v0_central_difference() {
         let config = tiny_config();
@@ -442,8 +327,6 @@ mod tests {
         let (in_features, out_features) = dimensions(&config, &module).unwrap();
         let rank = usize::from(settings.rank);
 
-        // One shared expected token and one shared length: v0's Objective
-        // only speaks that dialect, and the point here is the gradient.
         let batch_ids: Vec<i32> = vec![1, 5, 9, 2, 7, 3, 11, 4, 6, 8];
         let (batch, seq) = (2usize, 5usize);
         let expected = 7usize;

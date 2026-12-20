@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Incremental byte grammar over a verified byte-level tokenizer. No decoded
-//! fragments are repaired. Syntax-only spans have canonical tokenization and
-//! can be evaluated as a block; semantic choices still use masked logits.
 use crate::infer::{InferError, OutputGrammar};
 use tokenizers::Tokenizer;
 
@@ -123,8 +117,6 @@ impl Constraint {
         if description["decoder"]["type"] != "ByteLevel" {
             return Err(invalid("constrained decoding requires a ByteLevel decoder"));
         }
-        // GPT-2 / Qwen byte alphabet, including nonprinting bytes represented
-        // by Unicode scalars above 255. Decode token pieces without lossy UTF-8.
         let mut alphabet: Vec<u32> = (33..=126).chain(161..=172).chain(174..=255).collect();
         let mut extra = 0;
         let mut inverse = std::collections::HashMap::new();
@@ -281,9 +273,6 @@ impl Constraint {
                 .tokens
                 .get(id)
                 .is_some_and(|bytes| !bytes.is_empty() && !self.after(bytes).is_empty());
-            // NaN sorts above finite values under total_cmp, and +infinity
-            // makes the sampler's stable softmax undefined. Neither can be
-            // an eligible model choice, even when another token is finite.
             if !allowed || !logit.is_finite() {
                 *logit = f32::NEG_INFINITY;
             } else {
@@ -318,8 +307,6 @@ impl Constraint {
             bytes.push(b);
             state = next;
         }
-        // A forced prefix can stop before a non-ASCII branch; never feed a
-        // lossy replacement through the tokenizer.
         while std::str::from_utf8(&bytes).is_err() {
             bytes.pop();
         }
@@ -489,7 +476,6 @@ pub(super) mod tests {
         take(&mut c, b"{\"count\":");
         assert_eq!(finite(&c), b"0123456789");
         take(&mut c, b"1");
-        // 10, 11 and 12 continue; 13 and above cannot be chosen.
         assert_eq!(finite(&c), b",012");
         take(&mut c, b"2");
         assert_eq!(c.forced(&t).unwrap(), b",\"op\":\"".map(u32::from));

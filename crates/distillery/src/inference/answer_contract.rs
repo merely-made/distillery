@@ -1,13 +1,6 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! A bounded, reproducible task contract. Examples teach the document shape and
-//! evidence decisions; they never become candidates or repair model output.
 use super::recall::{AnswerContract, RecallEvidence};
 use eidetic::ManifestId;
 
-// Versioned prompt bytes are part of durable task identity. Introduce a new
-// method instead of changing these bytes once published.
 const METHOD: &str = "distillery.quoted-review/v7";
 const MAX_CLAIMS: usize = 8;
 const LEGACY_INSTRUCTIONS: &str = r#"Answer the QUESTION using only the EVIDENCE candidates. Return one complete JSON document and nothing else.
@@ -48,7 +41,6 @@ Same teaching candidates, question: museum designer?
 {"claims":[{"status":"insufficient","text":"The supplied evidence does not name the museum designer.","evidence":[]}]}
 Teaching ends. Use only actual EVIDENCE above. QUESTION (JSON string): "#;
 
-// Keep v1/v2 bytes immutable for historical answer replay.
 const INSTRUCTIONS_V3: &str = r#"Answer QUESTION using only EVIDENCE. Output one minified JSON object with claims, one claim per requested fact in order. Each claim has status,text,evidence. Keep text concise and name the requested fact.
 Compare ALL candidates about each requested fact before choosing status. Candidate order gives no authority. If two sources give incompatible values of the SAME fact, status MUST be conflicting: report both values in ONE claim, cite both, choose no winner. Never report supported merely because the first candidate states a value.
 If a requested fact is absent, status is insufficient: name that missing fact, evidence:[], no substitute facts or guesses. A fact about the same subject is not necessarily the requested fact.
@@ -60,8 +52,6 @@ Same examples, question: museum designer?
 {"claims":[{"status":"insufficient","text":"The supplied evidence does not name the museum designer.","evidence":[]}]}
 Teaching ends. Use actual EVIDENCE above. QUESTION (JSON string): "#;
 
-// v4 shares v3's enforced output grammar, but makes relevance the first
-// decision. Its teaching examples use unrelated facts, never frozen answers.
 const INSTRUCTIONS_V4: &str = r#"Answer every fact requested by QUESTION, in order, using only EVIDENCE. Return one minified JSON object with claims. Make exactly one claim for EACH requested fact, not one per source. Do not close the claims array until every requested fact has its own claim. Each claim has status,text,evidence; name the requested fact and keep text concise.
 For EACH requested fact apply these decisions IN ORDER:
 1. RELEVANCE: Does a candidate explicitly state this requested property of this requested subject? If none does, use insufficient, name the missing fact, evidence:[]. A shared word, another property of the same subject, or a fact about another subject cannot answer it. Never infer a missing statement from related words.
@@ -78,8 +68,6 @@ Question: museum designer?
 {"claims":[{"status":"insufficient","text":"The supplied evidence does not identify the museum designer.","evidence":[]}]}
 The opening and journey statements do not disagree about the missing designer. Different facts are not conflicting evidence. Teaching ends. Use only actual EVIDENCE above. QUESTION (JSON string): "#;
 
-// Requested-fact identity is supplied by the retained contract, not invented by
-// the model. The grammar fixes each fact object before its status is selected.
 const INSTRUCTIONS_V5: &str = r#"Answer the ordered REQUESTED_FACTS using only EVIDENCE. Each prescribed fact has exactly ONE claim, in its prescribed slot. The decoder supplies its exact fact identity and question excerpt. Never skip a fact, repeat a fact, or substitute a fact from another slot.
 For the CURRENT fact, first test RELEVANCE: does a candidate explicitly state this property of this subject? If none does, choose insufficient, explain which fact is missing, evidence:[]. A shared word, another property, or another subject cannot supply the missing fact.
 Only compare candidates relevant to this SAME fact. Incompatible explicit values require conflicting: report BOTH values without choosing a winner and cite both distinct sources. Unrelated statements never conflict. Otherwise use supported and copy the relevant candidate handle and quote exactly.
@@ -107,9 +95,6 @@ Teaching only: quote="The museum opens at ten." For museum opening, answers:true
 Teaching ends. Only actual EVIDENCE is available. A removed or unsupplied source cannot answer a fact.
 "#;
 
-/// The runtime grammar limits syntax and exact candidate quotation identity.
-/// v6 couples status and quotations to the model's retained review. Grammar
-/// validity is still not semantic agreement, entailment, or relevance.
 pub(super) fn grammar(
     evidence: &RecallEvidence,
     method: &str,
@@ -336,8 +321,6 @@ fn prepare_planned(
     if context.chars().count() > evidence.config.max_context_chars {
         return Err("structured evidence exceeds the context bound".into());
     }
-    // Bound instruction overhead independently of the caller's evidence budget.
-    // Questions already have route bounds; this also bounds the combined task.
     let prompt = if let Some(set) = &facts {
         format!(
             "{instructions}REQUESTED_FACTS (fixed count {}, in this order):\n{}\nQUESTION (JSON string): {}{suffix}",
@@ -369,8 +352,6 @@ fn prepare_planned(
     Ok((contract, prompt, context))
 }
 
-/// Fail closed on replay as well as decoding. Older methods retain their own
-/// admission rules; v3 cannot acquire a pass through fenced or partial JSON.
 pub(super) fn matches_policy(text: &str, evidence: &RecallEvidence) -> bool {
     let mut quoted = false;
     let mut escape = false;
@@ -572,7 +553,6 @@ mod tests {
                 .error
                 .is_some()
         );
-        // A teaching example cannot acquire support through the actual handles.
         let invented = r#"{"claims":[{"status":"supported","text":"The Cedar museum opens at ten.","evidence":[{"handle":4,"quote":"The Cedar museum opens at ten."}]}]}"#;
         assert!(
             evidence
@@ -597,7 +577,6 @@ mod tests {
         let question = "When does the orchard gate open?";
         let claim = r#"{"status":"insufficient","text":"No supplied fact.","evidence":[]}"#;
         let raw = format!("{{\"claims\":[{}]}}", vec![claim; 9].join(","));
-        // Historical v1 retains its old bounds and wire shape.
         assert!(
             evidence
                 .assess_answer(&raw, question)
@@ -624,7 +603,6 @@ mod tests {
                 .error
                 .is_some()
         );
-        // A normal v1 answer still reopens under its original prompt bytes.
         let one = format!("{{\"claims\":[{claim}]}}");
         assert!(
             evidence

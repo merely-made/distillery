@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The trainer forcing fixture, shared by the v0 and v1 receipts.
-//!
-//! One corpus, one synthetic base model, one tokenizer. Both receipts must
-//! see the *same* task for their step counts and held-out tallies to be
-//! comparable, so the fixture lives here rather than being copied into each
-//! receipt where the two could drift apart unnoticed.
-
-// Each receipt uses a subset of this fixture; the module is compiled into
-// every test binary that names it.
 #![allow(dead_code)]
 
 use eidetic::models::{OpaqueBlob, TrainingCorpus};
@@ -22,18 +7,11 @@ use esp::infer::decoder::TrainingCase;
 use muniment::MemoryBackend;
 use safetensors::tensor::{Dtype, TensorView};
 
-// ── Fixture identity ────────────────────────────────────────────────────────
-
 pub const MODEL_ID: &str = "fixture/trainer-forcing";
 pub const PROMPT_TEMPLATE: &[u8] = b"{{ prompt }}";
 
-/// The deterministic task family: every prompt ends with the trigger token
-/// and the expected next token is fixed, while the held-out prefixes are
-/// disjoint from the training prefixes. The receipt's point is the artifact
-/// dataflow and a strict held-out improvement, not benchmark difficulty.
 pub const TRIGGER: &str = "t29";
 pub const EXPECTED: &str = "t7";
-/// The vocabulary id of [`EXPECTED`], for direct rank reads.
 pub const EXPECTED_ID: usize = 7;
 pub const TRAIN_PREFIXES: [&str; 6] = [
     "t3 t11 t5",
@@ -51,8 +29,6 @@ pub const EVAL_PREFIXES: [&str; 6] = [
     "t17 t20 t2",
     "t31 t10 t23",
 ];
-
-// ── Tiny synthetic base model (the eidetic_corridor artifact shape) ─────────
 
 pub const CONFIG_JSON: &str = r#"{
     "vocab_size": 32, "hidden_size": 8, "intermediate_size": 16,
@@ -130,8 +106,6 @@ pub fn base_weights() -> Vec<u8> {
     safetensors::serialize(views, None).unwrap()
 }
 
-// ── Corpus cases ────────────────────────────────────────────────────────────
-
 pub fn training_case(prefix: &str) -> TrainingCase {
     TrainingCase {
         prompt: format!("{prefix} {TRIGGER}"),
@@ -174,7 +148,6 @@ pub fn load_cases(store: &mut MemoryBackend, ids: &[ManifestId]) -> Vec<Training
         .collect()
 }
 
-/// The canonical corpus: disjoint, strictly ordered source partitions.
 pub fn corpus(store: &mut MemoryBackend, name: &str) -> TrainingCorpus {
     let corpus = TrainingCorpus {
         training_source_codicils: save_cases(store, name, &TRAIN_PREFIXES),

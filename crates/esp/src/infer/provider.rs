@@ -1,52 +1,24 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Inference provider trait + capability vocabulary.
-
 use serde::{Deserialize, Serialize};
 
 use super::image::Image;
 
-/// What a loaded model/runtime pair can do: the matching surface a caller uses
-/// to pick a provider, and a status surface a UI can show.
-///
-/// Deliberately small: identity, context window, quantization, the
-/// runtime-loader id, and the streaming flag. A richer LoRA-adapter
-/// compatibility envelope is a separate future contract on an `AdapterLoader`
-/// seam, not this descriptor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCapability {
-    /// Model identity, HF-style where applicable
-    /// (e.g. `meta-llama/Llama-3.2-1B-Instruct`), or a stub id.
     pub model_id: String,
-    /// Context window in tokens.
     pub context_window: usize,
-    /// Quantization scheme (e.g. `q4_0`); `None` = unquantized.
     pub quantization: Option<String>,
-    /// Runtime-loader id: which engine executes this model
-    /// (e.g. `stub`, `burn-wgpu`, `endpoint`, `mistral.rs`).
     pub loader: String,
-    /// Whether fragments stream as they are produced, or arrive only as
-    /// one final text.
     pub streaming: bool,
 }
 
-/// A caller's requirements when picking a provider by capability.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CapabilityQuery {
-    /// Minimum context window the caller needs, in tokens.
     pub min_context_window: usize,
-    /// Require a specific runtime loader (`None` = any).
     pub loader: Option<String>,
-    /// Require streaming delivery.
     pub require_streaming: bool,
 }
 
 impl ModelCapability {
-    /// Whether this capability satisfies the caller's requirements.
     pub fn satisfies(&self, query: &CapabilityQuery) -> bool {
         self.context_window >= query.min_context_window
             && query.loader.as_ref().is_none_or(|l| l == &self.loader)
@@ -54,17 +26,12 @@ impl ModelCapability {
     }
 }
 
-/// A bounded byte grammar, enforced before token selection. Literal spans may
-/// be tokenized and prefetched together; choices and JSON string contents are
-/// selected from model logits. This is a decoding policy, not output repair.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OutputGrammar {
     Literal {
         value: String,
     },
-    /// A nonempty JSON string, including its quotes; the bound counts encoded
-    /// content bytes. Raw UTF-8 and the short JSON escapes are supported.
     JsonString {
         max_bytes: usize,
     },
@@ -88,73 +55,42 @@ impl OutputGrammar {
     }
 }
 
-/// How drafted tokens are accepted (inkling-body D40, D44). A durable record
-/// names the rule that ran; one without it reads as [`Self::Off`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Acceptance {
-    /// No drafting.
     #[default]
     Off,
-    /// A drafted token is kept only when it equals the main model's own
-    /// choice, so the tokens equal a run without drafting.
     Exact,
-    /// Speculative rejection sampling: a drafted token is kept with
-    /// probability `min(1, p/q)`; tokens may differ from an undrafted run.
     Rejection,
 }
 
 impl Acceptance {
-    /// Whether a record made under `self` may resume or replay under `other`:
-    /// off and exact replay each other, rejection only itself (D44).
     pub fn replays_as(self, other: Self) -> bool {
         self == other || (self != Self::Rejection && other != Self::Rejection)
     }
 }
 
-/// One generation call's inputs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GenerationRequest {
-    /// The full prompt (any chat templating happens above this seam).
     pub prompt: String,
-    /// Retained context rendered only by a declared session template.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub context: String,
-    /// Optional constrained decoding policy. Unsupported providers must refuse
-    /// it. The exact policy travels with durable requests and checkpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_grammar: Option<OutputGrammar>,
-    /// Hard cap on generated fragments/tokens.
     pub max_tokens: usize,
-    /// Sampling temperature; `0.0` = deterministic/greedy. Stub providers
-    /// ignore it (they are deterministic by construction).
     pub temperature: f32,
-    /// Nucleus (top-p) cutoff for sampled generation; `None` = no cut.
-    /// Ignored when `temperature` is `0.0`.
     #[serde(default)]
     pub top_p: Option<f32>,
-    /// RNG seed for sampled generation: `Some` = bit-reproducible token
-    /// stream, `None` = the provider draws a fresh seed. Ignored when
-    /// `temperature` is `0.0`.
     #[serde(default)]
     pub seed: Option<u64>,
-    /// Generation stops before emitting any of these sequences.
     pub stop: Vec<String>,
-    /// Images the prompt places, in the order of its image placeholders. A
-    /// record keeps each as size, format and hash, never pixels; a request read
-    /// from one must have its pixels supplied ([`Self::supply_images`]) before
-    /// it runs. Providers that cannot take images refuse a request with any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<Image>,
-    /// The acceptance rule for this run, overriding the provider's default
-    /// (inkling-body D46). `None` takes the default. Naming exact or
-    /// rejection on a provider whose body cannot draft is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acceptance: Option<Acceptance>,
 }
 
 impl GenerationRequest {
-    /// Clear persona text retained by a stopped actor or checkpoint.
     pub fn clear_private(&mut self) {
         use zeroize::Zeroize;
         if let Some(grammar) = &mut self.output_grammar {
@@ -174,12 +110,6 @@ impl GenerationRequest {
         self.images.clear();
     }
 
-    /// Give a request read from a record the pixels of its images.
-    ///
-    /// # Errors
-    /// When `supplied` is not the same images in the same order: a different
-    /// count, size, format or hash, or an image without pixels. The request is
-    /// unchanged then.
     pub fn supply_images(&mut self, supplied: &[Image]) -> Result<(), InferError> {
         if supplied.len() != self.images.len() || supplied.iter().any(|image| !image.has_pixels()) {
             return Err(InferError::InvalidRequest(format!(
@@ -197,10 +127,6 @@ impl GenerationRequest {
         Ok(())
     }
 
-    /// Refuse a request whose images lack pixels (read from a record).
-    ///
-    /// # Errors
-    /// When any image holds no pixels.
     pub fn require_pixels(&self) -> Result<(), InferError> {
         if self.images.iter().any(|image| !image.has_pixels()) {
             return Err(InferError::InvalidRequest(
@@ -210,10 +136,6 @@ impl GenerationRequest {
         Ok(())
     }
 
-    /// Refuse images, for a provider that cannot take them.
-    ///
-    /// # Errors
-    /// [`InferError::Unsupported`] when the request has any image.
     pub fn refuse_images(&self, provider: &str) -> Result<(), InferError> {
         if self.images.is_empty() {
             return Ok(());
@@ -248,30 +170,16 @@ impl Default for GenerationRequest {
     }
 }
 
-/// Reasons an inference call could fail.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InferError {
-    /// Prompt exceeded the model's context window.
     PromptTooLong { length: usize, limit: usize },
-    /// The provider type can hold a model but no weights are loaded yet.
     ModelNotLoaded,
-    /// A cooperative host stop before the first checkpoint could be prepared.
     Interrupted,
-    /// The underlying runtime (Burn / CPU / wgpu / native engine) failed.
     Backend(String),
-    /// A leased stage could not complete a hidden-state call. A host may
-    /// checkpoint and retry the same session on another execution placement.
     StageUnavailable(String),
-    /// The request itself is invalid (empty prompt, zero max_tokens, ...).
     InvalidRequest(String),
-    /// A model config could not be parsed or is internally inconsistent.
     InvalidConfig(String),
-    /// Model weights were missing, malformed, or shape-mismatched.
     InvalidWeights(String),
-    /// The model uses an architecture or feature this provider does not
-    /// implement. `feature` names the config field or tensor. Loading is
-    /// refused rather than running a computation other than the one the
-    /// checkpoint was trained for.
     Unsupported { feature: String, detail: String },
 }
 
@@ -297,22 +205,15 @@ impl std::fmt::Display for InferError {
 
 impl std::error::Error for InferError {}
 
-/// Exact session provenance carried by a bound inference provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionIdentity {
     pub session_id: String,
     pub prompt_template_hash: String,
 }
 
-/// Portable generation state. KV tensors are deliberately absent. `request`
-/// contains the rendered prompt, and `draws` counts committed sampling positions,
-/// including forced grammar tokens, tokens a rejection step committed and a
-/// terminating EOS draw. A host commits this before publishing it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationCheckpoint {
-    /// Placement changes already committed before retrying a token. This does
-    /// not weaken the exact session guard or include remote KV state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub placements: Vec<ExecutionPlacement>,
     pub session: Option<SessionIdentity>,
@@ -320,20 +221,14 @@ pub struct GenerationCheckpoint {
     pub prompt_ids: Vec<u32>,
     pub token_ids: Vec<u32>,
     pub draws: u64,
-    /// The acceptance rule that ran (inkling-body D44). Always written; a
-    /// checkpoint without it is from before drafting and reads as off.
     #[serde(default)]
     pub acceptance: Acceptance,
-    /// Under rejection sampling, the count of generated tokens when the step
-    /// that is still committing began (inkling-body D49); `None` when no step
-    /// is in flight. A resume redoes that step and skips what it committed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_start: Option<usize>,
     pub text: String,
     pub complete: bool,
 }
 
-/// Durable provenance for a change in where the same session executes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionPlacement {
@@ -353,21 +248,7 @@ impl Drop for GenerationCheckpoint {
     }
 }
 
-/// Provider that generates text from a prompt.
-///
-/// Implementations must be `Send + Sync` so one loaded instance can be shared
-/// across threads (a threaded inference actor holds one). Streaming is
-/// primary: fragments go through `on_token` in production order, and the
-/// assembled full text is returned at the end. The callback's `ControlFlow`
-/// return is the cancellation channel: `Break` stops generation after the
-/// current fragment (the fragment has been delivered; whether the caller
-/// surfaces it is the caller's choice). Callers that only want the final text
-/// use [`generate`](Self::generate).
 pub trait InferenceProvider: Send + Sync {
-    /// Resume by prefilling the recorded prompt and generated IDs. The commit
-    /// callback is synchronous: failure stops generation before another token.
-    /// A true stop flag pauses at a token boundary, without committing a draw
-    /// that did not produce a durable token. Unsupported providers refuse.
     fn generate_checkpointed(
         &self,
         _request: &GenerationRequest,
@@ -381,8 +262,6 @@ pub trait InferenceProvider: Send + Sync {
         })
     }
 
-    /// Cooperative entry point for providers that may wait for device access.
-    /// The default preserves existing providers' fragment cancellation.
     fn generate_streaming_controlled(
         &self,
         request: &GenerationRequest,
@@ -401,27 +280,18 @@ pub trait InferenceProvider: Send + Sync {
         })
     }
 
-    /// Exact session provenance, absent for unbound providers such as the stub.
     fn session_identity(&self) -> Option<SessionIdentity> {
         None
     }
 
-    /// What this provider's loaded model/runtime pair can do.
     fn capability(&self) -> &ModelCapability;
 
-    /// Generate, pushing each fragment through `on_token` as it is
-    /// produced; stop early when the callback returns
-    /// [`ControlFlow::Break`]. Returns the full generated text (the
-    /// concatenation of every delivered fragment).
-    ///
-    /// [`ControlFlow::Break`]: std::ops::ControlFlow::Break
     fn generate_streaming(
         &self,
         request: &GenerationRequest,
         on_token: &mut dyn FnMut(&str) -> std::ops::ControlFlow<()>,
     ) -> Result<String, InferError>;
 
-    /// Generate and return only the final text.
     fn generate(&self, request: &GenerationRequest) -> Result<String, InferError> {
         self.generate_streaming(request, &mut |_| std::ops::ControlFlow::Continue(()))
     }

@@ -1,23 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One-layer-at-a-time execution. Sources return content-verified local
-//! artifacts, never an entire checkpoint. No network acquisition lives here.
-
 use super::super::InferError;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A host-owned source of standalone safetensors layer artifacts.
-/// Implementations must check their declared size against `limit` before
-/// allocating, and verify content identity before returning bytes.
 pub trait LayerSource: Send + Sync {
     fn read_layer(&self, index: usize, limit: usize) -> Result<Vec<u8>, InferError>;
-    /// Shared immutable bytes let an owner retain a verified artifact without
-    /// copying it back into a fresh buffer on every decoding step.
     fn read_layer_shared(&self, index: usize, limit: usize) -> Result<Arc<Vec<u8>>, InferError> {
         self.read_layer(index, limit).map(Arc::new)
     }
@@ -36,8 +22,6 @@ pub trait LayerSource: Send + Sync {
     }
 }
 
-/// Compose host-owned verified artifact readers without acquiring any network
-/// or durable-store authority inside the decoder.
 pub fn with_expert_reader<L, E>(layers: L, experts: E) -> impl LayerSource
 where
     L: Fn(usize, usize) -> Result<Vec<u8>, InferError> + Send + Sync,
@@ -84,8 +68,6 @@ impl LayerSource for Arc<dyn LayerSource> {
     }
 }
 
-/// Host allocation accounting, separate from logical decoder reads and GPU
-/// residence. Container/allocator overhead is not a process RSS measurement.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct LayerCacheStats {
     pub hits: u64,
@@ -95,16 +77,6 @@ pub struct LayerCacheStats {
     pub capacity_budget_bytes: usize,
 }
 
-/// Cache verified *immutable* artifacts from a fixed model index. The caller
-/// must supply a reader that verifies the indexed content on a miss. Hits use
-/// the same immutable allocation, rather than trusting mutable store bytes.
-/// Only encoded host bytes are retained. This wrapper adds no device tensors;
-/// the decoder's device placement is a separate owner choice. Experts retain
-/// their existing uncached read path.
-///
-/// Admission is first-fit, capped at 128 entries and `budget` bytes of Vec
-/// capacity. A sequential sweep larger than the budget cannot evict the whole
-/// previous sweep before it reaches a reusable entry. Errors are never cached.
 pub fn cache_verified_layers(source: Arc<dyn LayerSource>, budget: usize) -> Arc<dyn LayerSource> {
     if budget == 0 {
         return source;
@@ -191,7 +163,6 @@ where
     }
 }
 
-/// Explicit per-provider limits, retained in the library's weight index.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StreamingOptions {
@@ -221,8 +192,6 @@ impl StreamingOptions {
     }
 }
 
-/// Logical tensor payload retained on the execution device. Shared weights,
-/// KV, workspace, allocator overhead and the transient next layer are excluded.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct DeviceLayerCacheStats {
     pub hits: u64,
@@ -232,8 +201,6 @@ pub struct DeviceLayerCacheStats {
     pub layers: usize,
 }
 
-/// Logical verified artifact reads. OS cache hits still count as reads;
-/// these are not physical disk-traffic measurements or a process RSS bound.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct StreamingReadStats {
     pub layer_reads: u64,

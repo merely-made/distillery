@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! An in-process [`MeshCustody`] over fixed seeds and the mesh crate's
-//! fixture documents, with a lock a test turns.
-
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -17,8 +8,6 @@ use personae::{
     Ed25519Signature, IdentityError, PersonaId,
 };
 
-/// A carrier key handed over as custody releases one, through the public
-/// provider seam.
 struct Released(Ed25519Keypair);
 
 impl DeviceKeyProvider for Released {
@@ -41,7 +30,6 @@ impl DeviceKeyProvider for Released {
     }
 }
 
-/// One device's custody: its seeds, its documents, and a lock.
 pub struct InProcessCustody {
     master: [u8; 32],
     author: Ed25519Keypair,
@@ -53,8 +41,6 @@ pub struct InProcessCustody {
 }
 
 impl InProcessCustody {
-    /// Custody for `device`, listed by the persona with master seed
-    /// `master`, whose keys come from `seeds`.
     pub fn new(master: u8, seeds: Seeds, device: &ListedDevice) -> Self {
         Self {
             master: public(master),
@@ -78,18 +64,14 @@ impl InProcessCustody {
         self.locked.store(false, Ordering::SeqCst);
     }
 
-    /// Refuse signatures while still releasing the carrier key, as a
-    /// signing grant taken away does.
     pub fn refuse_signing(&self, refuse: bool) {
         self.signing_off.store(refuse, Ordering::SeqCst);
     }
 
-    /// How many signatures were refused while locked.
     pub fn refused(&self) -> usize {
         self.refused.load(Ordering::SeqCst)
     }
 
-    /// Replace the documents custody holds, as a newer persona document does.
     pub fn hold(&self, device: &ListedDevice) {
         *self.documents.lock().unwrap() = MeshDocuments {
             persona: device.persona_document.clone(),
@@ -132,7 +114,6 @@ impl MeshCustody for InProcessCustody {
         Ok(self.author.sign(bytes).to_bytes())
     }
 
-    /// Readable while locked, as custody's documents are.
     fn documents(&self) -> Result<MeshDocuments, CustodyError> {
         Ok(self.documents.lock().unwrap().clone())
     }

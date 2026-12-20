@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! [`BertEmbeddingProvider`] — Burn-generic BERT provider.
-//!
-//! End-to-end wiring is in place: the provider holds a [`BertModel`]
-//! (random or loaded weights) and a [`BertTokenizer`], and `embed`
-//! tokenises → runs the model → mean-pools → L2-normalises → returns
-//! `Vec<Vec<f32>>`. Until the loader slice fills in safetensors → Burn
-//! weight injection, callers using [`BertEmbeddingProvider::new`] will
-//! get the unloaded provider that returns
-//! [`crate::embed::EmbedError::ModelNotLoaded`]. Callers that already have a
-//! [`BertModel`] and [`BertTokenizer`] in hand (e.g. tests, or future
-//! loaded-from-disk paths) can build a working provider via
-//! [`BertEmbeddingProvider::new_with_components`].
-
 use std::path::Path;
 
 use burn::tensor::{Device, Int, Tensor, TensorData};
@@ -29,9 +10,6 @@ use crate::embed::bert::model::{BertModel, Pooling};
 use crate::embed::bert::tokenizer::BertTokenizer;
 use crate::embed::provider::{EmbedError, EmbeddingProvider, SimilarityMetric};
 
-/// Burn-backed BERT embedding provider.
-///
-/// Generic over `B: Backend` so callers pick CPU (ndarray) or GPU (wgpu).
 #[derive(Debug)]
 pub struct BertEmbeddingProvider {
     config: BertConfig,
@@ -44,8 +22,6 @@ pub struct BertEmbeddingProvider {
     artifacts: Option<std::collections::BTreeMap<String, eidetic::Hash>>,
 }
 
-/// One forced tensor readback in the feature-gated BERT validation corridor.
-/// This is probe evidence, not a stable inference result contract.
 #[cfg(feature = "bert-validation")]
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct BertFloatTrace {
@@ -61,10 +37,6 @@ pub struct BertFloatTrace {
     pub l2_norm: f32,
 }
 
-/// Fresh prefix recomputations with immediate readback around the BERT sentence
-/// boundary. These barriers intentionally perturb asynchronous execution, so
-/// the trace records each prefix independently instead of treating shallow
-/// tensor clones as historical snapshots.
 #[cfg(feature = "bert-validation")]
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct BertSentenceTrace {
@@ -89,10 +61,6 @@ pub struct BertSentenceTrace {
 }
 
 impl BertEmbeddingProvider {
-    /// Construct an unloaded provider. `embed` returns
-    /// [`EmbedError::ModelNotLoaded`] until [`Self::with_model`] and
-    /// [`Self::with_tokenizer`] are populated (or the
-    /// [`Self::new_with_components`] constructor is used).
     pub fn new(config: BertConfig, device: Device) -> Self {
         Self {
             config,
@@ -106,8 +74,6 @@ impl BertEmbeddingProvider {
         }
     }
 
-    /// Construct a fully-wired provider. `embed` will produce real
-    /// embeddings via the model's forward pass.
     pub fn new_with_components(
         config: BertConfig,
         model: BertModel,
@@ -126,13 +92,11 @@ impl BertEmbeddingProvider {
         }
     }
 
-    /// Override the pooling strategy (default: [`Pooling::Mean`]).
     pub fn with_pooling(mut self, pooling: Pooling) -> Self {
         self.pooling = pooling;
         self
     }
 
-    /// Override L2-normalization (default: `true`).
     pub fn with_l2_normalize(mut self, l2: bool) -> Self {
         self.l2_normalize = l2;
         self
@@ -142,26 +106,10 @@ impl BertEmbeddingProvider {
         &self.config
     }
 
-    /// Whether weights + tokenizer are loaded.
     pub fn is_loaded(&self) -> bool {
         self.model.is_some() && self.tokenizer.is_some()
     }
 
-    /// One-shot constructor: load `config.json` + `tokenizer.json` +
-    /// `model.safetensors` from `model_dir`, build the model, return a
-    /// fully-wired provider ready for `embed`.
-    ///
-    /// The expected directory layout matches HuggingFace's:
-    ///
-    /// ```text
-    /// <model_dir>/
-    ///   config.json
-    ///   tokenizer.json
-    ///   model.safetensors
-    /// ```
-    ///
-    /// `Device` is the backend device on which tensors live (e.g.
-    /// `NdArrayDevice::default()` for CPU, a wgpu device for GPU).
     pub fn load(model_dir: impl AsRef<Path>, device: Device) -> Result<Self, EmbedError> {
         #[cfg(feature = "persistence")]
         {
@@ -190,14 +138,6 @@ impl BertEmbeddingProvider {
         }
     }
 
-    /// In-memory constructor: build a fully-wired provider from already-
-    /// loaded byte buffers. The path through which host-resolved model
-    /// artifacts flow into a working provider, with no filesystem touch.
-    ///
-    /// `config_bytes` must be a HuggingFace-style `config.json`,
-    /// `tokenizer_bytes` a HuggingFace `tokenizer.json`, and `weights_bytes`
-    /// a `model.safetensors` buffer that satisfies the config's expected
-    /// tensor shape (validated before injection).
     pub fn from_bytes(
         config_bytes: &[u8],
         tokenizer_bytes: &[u8],
@@ -228,11 +168,6 @@ impl BertEmbeddingProvider {
         Ok(provider)
     }
 
-    /// Embed a batch without synchronously blocking on backend readback.
-    ///
-    /// Browser WebGPU implementations must use this path: adapter/device work
-    /// and tensor readback are promise-backed there, so the synchronous
-    /// [`EmbeddingProvider::embed`] contract cannot drive them safely.
     pub async fn embed_async(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, EmbedError> {
         let Some(output) = self.forward_sentence_batch(texts)? else {
             return Ok(Vec::new());
@@ -247,7 +182,6 @@ impl BertEmbeddingProvider {
         Ok(rows_from_flat(flat, dims))
     }
 
-    /// Embed one text through [`Self::embed_async`].
     pub async fn embed_one_async(&self, text: &str) -> Result<Vec<f32>, EmbedError> {
         let mut out = self.embed_async(&[text]).await?;
         out.pop().ok_or_else(|| {
@@ -255,8 +189,6 @@ impl BertEmbeddingProvider {
         })
     }
 
-    /// Run one sentence with an awaited device readback at each major BERT
-    /// boundary. Enabled only for validation and browser-probe builds.
     #[cfg(feature = "bert-validation")]
     pub async fn trace_one_async(&self, text: &str) -> Result<BertSentenceTrace, EmbedError> {
         let model = self.model.as_ref().ok_or(EmbedError::ModelNotLoaded)?;
@@ -518,7 +450,6 @@ impl EmbeddingProvider for BertEmbeddingProvider {
             return Ok(Vec::new());
         };
 
-        // Convert [batch, hidden] tensor to Vec<Vec<f32>>.
         let dims = output.dims();
         let flat = output
             .into_data()
@@ -532,8 +463,6 @@ impl EmbeddingProvider for BertEmbeddingProvider {
 mod tests {
     use super::*;
     use crate::embed::bert::config::MINILM_L6_V2;
-
-    // backend chosen per call site via Device
 
     fn config() -> BertConfig {
         let mut c = MINILM_L6_V2.clone();
@@ -592,43 +521,17 @@ mod tests {
 
     #[test]
     fn empty_texts_returns_empty_when_loaded() {
-        // Sanity check: empty input short-circuits before model invocation
-        // (so this works even when model/tokenizer are missing? — actually
-        // the early-return is *after* the loaded check, so this is still
-        // ModelNotLoaded for an unloaded provider).
         let p = BertEmbeddingProvider::new(config(), Device::flex());
         let err = p.embed(&[]).unwrap_err();
         assert_eq!(err, EmbedError::ModelNotLoaded);
     }
 }
 
-/// Load the BERT provider on the portable CPU backend, as the provider seam.
-///
-/// The reason this exists: without it, every consumer that merely wants a
-/// loaded model has to name `burn::backend::NdArray<f32>` to satisfy
-/// `BertEmbeddingProvider` — and so has to depend on Burn directly, for no
-/// reason except spelling a type. Two integration consumers and one doctest had
-/// picked up that dependency by 2026-08-10.
-///
-/// Uses the backend's default device. The generic [`BertEmbeddingProvider`]
-/// stays public for the case this deliberately does not cover: a host that must
-/// register an **existing** device rather than take a fresh default one. That
-/// is a real requirement, not a workaround, which is why the generic API is not
-/// hidden behind this.
 pub fn load_cpu(model_dir: impl AsRef<Path>) -> Result<Box<dyn EmbeddingProvider>, EmbedError> {
     let provider = BertEmbeddingProvider::load(model_dir, Device::flex())?;
     Ok(Box::new(provider))
 }
 
-/// Load the BERT provider on the WebGPU backend, as the provider seam, on the
-/// device the caller names.
-///
-/// A host with a renderer passes the device it already registered with CubeCL
-/// (`Device::new(WgpuDevice::Existing(id))`), so the model shares that device
-/// rather than opening a second one ("Burn on the host device, off-path",
-/// dynamics grammar plan, G2). A tool with no device of its own boots one
-/// explicitly, e.g. `Device::wgpu(DeviceKind::DiscreteGpu(0))`, which is what
-/// this function chose for every caller before.
 #[cfg(feature = "bert-wgpu")]
 pub fn load_wgpu(
     model_dir: impl AsRef<Path>,
@@ -638,14 +541,6 @@ pub fn load_wgpu(
     Ok(Box::new(provider))
 }
 
-/// Load the BERT provider on the CPU backend from artifact **bytes**, as the
-/// provider seam.
-///
-/// The companion to [`load_cpu`] for a caller whose model came out of a content
-/// store rather than a directory — eidetic's model-resolution path, which is
-/// the one consumer that needed it. There is deliberately no `_wgpu` twin: no
-/// consumer resolves bytes onto the GPU backend yet, and a constructor with no
-/// caller is a guess.
 pub fn from_bytes_cpu(
     config_bytes: &[u8],
     tokenizer_bytes: &[u8],

@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Inkling 2 Mini, a second decoder body (inkling-body plan). So far: the
-//! config, the checkpoint's tensor directory and its weights read to `f32`,
-//! the text decoder's forward pass in f32 behind [`Body`], and the vision
-//! encoder on raw pixels (`image`, `vision`), and the multi-token prediction
-//! head as a drafter (`draft`, ported from vLLM; see its module docs).
-//!
-//! [`Body`]: crate::infer::decoder::Body
-//!
-//! The computation and the checkpoint's layout are those of the reference in
-//! huggingface/transformers (`models/inkling2_loop`, Apache-2.0), read at
-//! commit `d1ef0a3f`. The code is this crate's own.
-
 pub mod checkpoint;
 pub mod config;
 mod draft;

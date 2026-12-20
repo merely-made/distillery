@@ -1,24 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-"""A small random Inkling 2 model built and run by the reference (inkling-body
-P2, D15). Writes `fixtures/inkling_tiny/`: the config in the published schema,
-the weights under the checkpoint's own names and types, and the reference's
-logits for one prompt and its greedy continuation.
-
-The model is 48 layer applications deep and its expert routing is a hard
-top-k, so a rounding difference grows about a hundredfold on the way through
-and a near tie in the router turns it into a different answer. The weights are
-therefore kept mild, and the seed is the first one whose every routing decision
-and every greedy choice is clear of a tie by the margins below.
-
-    python -I reference_inkling_tiny.py fixtures/inkling2_mini_config.json fixtures/inkling_tiny
-
-Made with torch 2.15.0, transformers 5.25.1, safetensors 0.8.0.
-"""
-
 import json
 import sys
 import tempfile
@@ -43,7 +22,6 @@ def tiny(real):
         swa_num_attention_heads=2, swa_num_key_value_heads=2, swa_head_dim=8,
         sliding_window_size=16, d_rel=4, rel_extent=12, n_routed_experts=4,
         num_experts_per_tok=2, intermediate_size=16, log_scaling_n_floor=8,
-        # Low enough that the clips and caps act on some values and not others.
         qk_l2_clip_threshold=2.0, rel_l2_clip_threshold=1.2,
         mlp_gate_softcap=1.0, mlp_up_softcap=1.0, final_logit_softcapping=1.5,
         route_scale=2.0, model_max_length=4096,
@@ -59,7 +37,6 @@ def tiny(real):
 
 
 def randomize(model, seed):
-    """Every parameter away from its initial value and exact in bf16."""
     generator = torch.Generator().manual_seed(seed)
     tensors = dict(model.named_parameters()) | dict(model.named_buffers())
     with torch.no_grad():
@@ -117,7 +94,6 @@ def main():
                 step = model(input_ids=ids[:, -1:], cache=cache, use_cache=True)
                 cache = step.cache
                 steps.append(step.logits[0, -1])
-            # How far the reference is from itself, cached against whole.
             again = model(input_ids=ids).logits[0]
             difference = (again[PROMPT:] - torch.stack(steps)).abs().max().item()
         print("seed", seed, "routing margin %.1e" % min(margins), "choice margin %.1e" % min(choice),
@@ -129,13 +105,10 @@ def main():
 
     with tempfile.TemporaryDirectory() as scratch:
         model.save_pretrained(scratch)
-        # The names survive the trip through the reference's own loader.
         reloaded = Inkling2LoopForConditionalGeneration.from_pretrained(scratch).float().eval()
         with torch.no_grad():
             assert torch.equal(reloaded(input_ids=prompt).logits[0], whole)
         saved = load_file(Path(scratch) / "model.safetensors")
-    # The published checkpoint's types: f32 for the queries and the router
-    # bias, bf16 for the rest. Every value is already exact in bf16.
     weights = {}
     for name, tensor in sorted(saved.items()):
         plain = "attn_res." in name or "middle_cycle" in name or name.endswith("mlp.gate.bias")

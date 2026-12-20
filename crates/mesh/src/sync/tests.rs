@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 use crate::board::{JobId, JobState};
 use crate::ident::ResourceId;
@@ -23,8 +17,6 @@ use transport::IrohTransport;
 
 const MESH: [u8; 32] = [0x77; 32];
 
-/// Two bound transports tagged with each other on the mesh's overlay
-/// topic (the Standing two-peer bootstrap, verbatim).
 async fn gossiping(key: &identity::Ed25519Keypair) -> IrohOverlay {
     let carrier = IrohTransport::builder(key).bind().await.expect("bind");
     IrohOverlay::builder()
@@ -65,7 +57,6 @@ async fn join(t: &IrohOverlay) -> SyncedMesh<MemoryBackend> {
         .expect("join")
 }
 
-/// Poll `mesh`'s board until `pred` holds (or the timeout trips).
 async fn wait_for_board(
     mesh: &SyncedMesh<MemoryBackend>,
     pred: impl Fn(&JobBoard) -> bool,
@@ -83,8 +74,6 @@ async fn wait_for_board(
     assert!(outcome.is_ok(), "timed out waiting for: {what}");
 }
 
-/// The milestone-1 round-trip, in process: A posts a job, B claims and
-/// executes it over the live lane, and the result lands back on A.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_job_posted_on_one_peer_is_worked_by_the_other() {
     let (alice_t, bob_t) = two_peers().await;
@@ -99,7 +88,6 @@ async fn a_job_posted_on_one_peer_is_worked_by_the_other() {
         .unwrap());
     let bob_me = bob_kp.public_key();
 
-    // A posts.
     let posted = alice
         .author(
             &alice_kp,
@@ -114,7 +102,6 @@ async fn a_job_posted_on_one_peer_is_worked_by_the_other() {
         .expect("alice posts");
     let id = JobId(*posted.hash.as_bytes());
 
-    // B sees the job and its worker loop runs it: claim, execute, return.
     let registry = ResourceRegistry::builtin();
     let policy = DevicePolicy::permissive();
     let offer = HostOffer::new(&registry, HostFacts::cpu(4096), &policy);
@@ -166,7 +153,6 @@ async fn a_job_posted_on_one_peer_is_worked_by_the_other() {
     .await
     .expect("bob returns the result");
 
-    // The result lands back on A: the milestone's literal shape.
     wait_for_board(
         &alice,
         |b| {
@@ -179,7 +165,6 @@ async fn a_job_posted_on_one_peer_is_worked_by_the_other() {
     )
     .await;
 
-    // Real (non-placebo) sync feedback on both sides.
     assert!(
         alice.sync_status().ops_received >= 2,
         "alice received bob's claim + done (got {})",
@@ -192,7 +177,6 @@ async fn a_job_posted_on_one_peer_is_worked_by_the_other() {
     );
     assert!(alice.sync_status().last_activity_ms.is_some());
 
-    // The manual checkpoint settles quickly on a synced mesh.
     let round = alice.resync().await.expect("resync runs");
     println!(
         "mesh resync checkpoint: items_received={}",
@@ -200,8 +184,6 @@ async fn a_job_posted_on_one_peer_is_worked_by_the_other() {
     );
 }
 
-/// The offline-catch-up lane: A holds a posted job *before* B connects;
-/// B's empty store converges over RBSR (no live publish involved).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_late_joiner_catches_up_on_an_existing_log() {
     let (alice_t, bob_t) = two_peers().await;
@@ -242,15 +224,6 @@ async fn a_late_joiner_catches_up_on_an_existing_log() {
     assert!(status.last_activity_ms.is_some());
 }
 
-/// The M2 receipt: a blob-backed lexical embedding job crosses two peers,
-/// runs inside a restricted namespace, converges as a content-addressed
-/// result, and verifies on a local re-run — while a blob the job did not
-/// name stays unreadable on the very device holding it.
-///
-/// Blob *transport* is deliberately not proven here: moving bytes between
-/// devices is the host's job (drop export, a fetch lane), and M2's claim is
-/// about the namespace, not the courier. The test stages the granted input
-/// on both devices to stand in for whatever courier a host uses.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_blob_backed_lexical_job_crosses_two_peers_and_verifies() {
     use crate::namespace::{JobNamespaceView, NamespaceError};
@@ -268,7 +241,6 @@ async fn a_blob_backed_lexical_job_crosses_two_peers_and_verifies() {
         .unwrap());
     let bob_me = bob_kp.public_key();
 
-    // 1. Alice stores a batch and posts its address — not its bytes.
     let batch = LexicalBatch::new(
         64,
         vec![
@@ -301,7 +273,6 @@ async fn a_blob_backed_lexical_job_crosses_two_peers_and_verifies() {
         .expect("alice posts the V2 job");
     let id = JobId(*posted.hash.as_bytes());
 
-    // 2. Bob advertises the resource and claims the job.
     let registry = ResourceRegistry::builtin();
     let policy = DevicePolicy::permissive();
     let offer = HostOffer::new(&registry, HostFacts::cpu(4096), &policy);
@@ -331,7 +302,6 @@ async fn a_blob_backed_lexical_job_crosses_two_peers_and_verifies() {
     )
     .await;
 
-    // 3. Bob's host grants a namespace for exactly this job and runs it.
     let board = bob.board().await.unwrap();
     assert_eq!(
         next_action(&board, &bob_me, &offer),
@@ -348,7 +318,6 @@ async fn a_blob_backed_lexical_job_crosses_two_peers_and_verifies() {
         .await
         .expect("bob runs the lexical job");
 
-    // 6. The private blob is on this device and still out of reach.
     assert!(bob_blobs.has(&private).await.unwrap(), "bob holds the blob");
     let view = JobNamespaceView::grant(&granted, &bob_blobs, &bob_blobs);
     assert_eq!(
@@ -358,7 +327,6 @@ async fn a_blob_backed_lexical_job_crosses_two_peers_and_verifies() {
     );
     assert_eq!(view.input_names().collect::<Vec<_>>(), ["texts"]);
 
-    // 4. The result converges to Alice as a committed output.
     bob.author(
         &bob_kp,
         &MeshEvent::JobDoneV2 {
@@ -383,7 +351,6 @@ async fn a_blob_backed_lexical_job_crosses_two_peers_and_verifies() {
     )
     .await;
 
-    // 5. Alice re-runs it locally and the declared class holds.
     assert_eq!(
         verify_output(
             &registry,
@@ -401,10 +368,6 @@ async fn a_blob_backed_lexical_job_crosses_two_peers_and_verifies() {
     );
 }
 
-/// The M3 convergence receipt: an owner reclaim authored on one device
-/// arrives at the other as a *reclaim*, the job reopens at the next epoch,
-/// and the second device finishes it. Every lease timestamp is authored, so
-/// only sync — not the clock — is what the test waits on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_owner_reclaim_converges_and_the_other_peer_finishes_the_job() {
     use crate::lease::{LeaseTerms, ReclaimReason};
@@ -428,7 +391,6 @@ async fn an_owner_reclaim_converges_and_the_other_peer_finishes_the_job() {
     let alice_me = alice_kp.public_key();
     let bob_me = bob_kp.public_key();
 
-    // Alice posts a lendable job. Both devices hold the input.
     let spec = JobSpec::simple(
         ResourceId::parse("mesh.delayed/v1").unwrap(),
         "payload",
@@ -451,7 +413,6 @@ async fn an_owner_reclaim_converges_and_the_other_peer_finishes_the_job() {
         .expect("alice posts a leased job");
     let id = JobId(*posted.hash.as_bytes());
 
-    // Bob claims and grants himself a lease inside Alice's envelope.
     wait_for_board(&bob, |b| b.job(id).is_some(), "bob sees the leased job").await;
     bob.author(
         &bob_kp,
@@ -482,7 +443,6 @@ async fn an_owner_reclaim_converges_and_the_other_peer_finishes_the_job() {
         .expect("bob grants himself the lease");
     let lease = crate::lease::LeaseId(*grant.hash.as_bytes());
 
-    // Alice sees the lease as held by Bob, not as her own to take.
     wait_for_board(
         &alice,
         move |b| {
@@ -493,7 +453,6 @@ async fn an_owner_reclaim_converges_and_the_other_peer_finishes_the_job() {
     )
     .await;
 
-    // Bob's owner takes the device back mid-lease.
     bob.author(
         &bob_kp,
         &MeshEvent::LeaseRevokedByOwner {
@@ -520,7 +479,6 @@ async fn an_owner_reclaim_converges_and_the_other_peer_finishes_the_job() {
     )
     .await;
 
-    // Alice takes the next epoch and finishes the job.
     alice
         .author(
             &alice_kp,
@@ -577,7 +535,6 @@ async fn an_owner_reclaim_converges_and_the_other_peer_finishes_the_job() {
         .await
         .expect("alice commits the result under her lease");
 
-    // Both peers converge on the same terminal state, attributed to Alice.
     let expected = output.blob.clone();
     for (peer, who) in [(&alice, "alice"), (&bob, "bob")] {
         let expected = expected.clone();

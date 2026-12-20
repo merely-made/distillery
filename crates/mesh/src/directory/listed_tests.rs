@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Devices listed in their persona's documents (persona document D4, D53).
-
 use p2panda_core::Operation;
 use p2panda_core::cbor::{decode_cbor, encode_cbor};
 use stickleback::ProcessError;
@@ -36,7 +28,6 @@ fn ring() -> Vec<ListedDevice> {
     )
 }
 
-/// An author's log on the mesh.
 struct Log {
     author: MeshAuthor,
     ops: Vec<Operation<MeshExt>>,
@@ -75,10 +66,6 @@ async fn refusal(store: &MeshStore<muniment::MemoryBackend>, op: &Operation<Mesh
     }
 }
 
-/// Two devices of one persona, each with its own author key, author on one
-/// mesh at once. Each keeps its own log from position 0, so neither races
-/// the other; a second store accepts both logs, and both authors resolve to
-/// the persona.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_devices_of_one_persona_author_at_once() {
     let devices = ring();
@@ -145,19 +132,16 @@ async fn presented_documents_are_refused_unless_they_list_the_author_of_the_name
     let devices = ring();
     let store = MeshStore::in_memory();
 
-    // The header names no persona.
     let unnamed = MeshAuthor::in_process(&key(62));
     let op = Log::new(unnamed).op(&devices[0].presented());
     assert_eq!(refusal(&store, &op).await, "device-documents-unnamed");
 
-    // A sibling's documents: verified, but they do not list this author.
     let op = Log::new(devices[1].author.clone()).op(&devices[0].presented());
     assert_eq!(
         refusal(&store, &op).await,
         "device-documents-unlisted-author"
     );
 
-    // The header names another persona than the documents'.
     let held = key(62);
     let elsewhere = MeshAuthor::elsewhere(public(62), public(90), move |bytes| {
         Ok(held.sign(bytes).to_bytes())
@@ -165,7 +149,6 @@ async fn presented_documents_are_refused_unless_they_list_the_author_of_the_name
     let op = Log::new(elsewhere).op(&devices[0].presented());
     assert_eq!(refusal(&store, &op).await, "device-documents-other-persona");
 
-    // A changed document no longer verifies.
     let tampered = MeshEvent::DevicePresented {
         persona_document: devices[0].persona_document.clone(),
         device_document: devices[0].device_document.replace("mesh", "mash"),
@@ -173,7 +156,6 @@ async fn presented_documents_are_refused_unless_they_list_the_author_of_the_name
     let op = Log::new(devices[0].author.clone()).op(&tampered);
     assert_eq!(refusal(&store, &op).await, "invalid-device-documents");
 
-    // A device document from another persona does not stand under this one.
     let stranger = persona(70, CREATED, &[seeds("cccccccccccccccc", 71)]);
     let mixed = MeshEvent::DevicePresented {
         persona_document: devices[0].persona_document.clone(),
@@ -224,7 +206,6 @@ fn a_directory_keeps_its_listed_half_through_serde_and_equality() {
     );
     assert_ne!(read, DeviceDirectory::default());
 
-    // An attested-only directory keeps its old serialized form.
     #[derive(Serialize)]
     struct Legacy {
         devices: BTreeMap<[u8; 32], [u8; 32]>,
@@ -240,9 +221,6 @@ fn a_directory_keeps_its_listed_half_through_serde_and_equality() {
     );
 }
 
-/// A later persona document without the second device (D50): from then that
-/// device resolves to nobody, whichever order the operations arrive in. What
-/// it authored stays on the board.
 #[test]
 fn a_device_a_later_persona_document_drops_stops_resolving() {
     const LATER: &str = "2026-12-09T00:00:00Z";
@@ -255,7 +233,6 @@ fn a_device_a_later_persona_document_drops_stops_resolving() {
         .collect();
     ops.push(logs[1].op(&job(7)));
     let dropped = devices[1].author_key();
-    // The control: before the later document, the second device resolves.
     let before = crate::JobBoard::fold(MESH, ops.iter());
     assert_eq!(before.devices().master_of(&dropped), Some(public(MASTER)));
 

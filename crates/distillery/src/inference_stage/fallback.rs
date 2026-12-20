@@ -1,22 +1,10 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Retry a failed stage placement from a durably committed token boundary.
-
 use esp::infer::provider::{ExecutionPlacement, GenerationCheckpoint, SessionIdentity};
 use esp::infer::{GenerationRequest, InferError, InferenceProvider, ModelCapability};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 
-/// Lazy same-session loader called only when stage placement is unavailable.
 pub type StreamingLoader = dyn Fn() -> Result<Box<dyn InferenceProvider>, InferError> + Send + Sync;
 
-/// The fallback loader is lazy: remote stages need not fit in local memory.
-/// It must stream the same row, format and backend class. A changed model,
-/// template or loader still refuses the checkpoint through the ordinary guard.
 pub struct StageFallbackProvider {
     staged: Mutex<Option<Box<dyn InferenceProvider>>>,
     capability: ModelCapability,
@@ -26,8 +14,6 @@ pub struct StageFallbackProvider {
 }
 
 impl StageFallbackProvider {
-    /// Retain the staged provider until it fails, then release its tensors
-    /// before constructing a streamed replacement. Calls are serialized.
     pub fn new(
         staged: Box<dyn InferenceProvider>,
         streaming: Arc<StreamingLoader>,
@@ -128,12 +114,8 @@ impl InferenceProvider for StageFallbackProvider {
         let Some(mut cp) = latest else {
             return result;
         };
-        // Release the staged embedding/head before the streaming loader allocates
-        // its replacement. This placement is retired until the host replans it.
         staged.take();
         drop(staged);
-        // Recommit the exact token/draw boundary with provenance before loading
-        // any replacement tensors or spending another random draw.
         cp.placements.push(ExecutionPlacement {
             at_token: cp.token_ids.len(),
             device: self.device.clone(),

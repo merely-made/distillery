@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A llama-family decoder stage: one contiguous layer range and its KV cache.
-
 use std::sync::Mutex;
 
 use burn::tensor::{Device, Tensor};
@@ -22,9 +14,6 @@ struct Cache {
     failed: bool,
 }
 
-/// Resident weights for exactly one contiguous layer range. No embeddings,
-/// tokenizer, full-model source or durable persona data. The final range may
-/// additionally own its normalization and output head.
 pub struct DecoderStage {
     layers: Vec<DecoderLayer>,
     rope: LlamaRotaryEncoding,
@@ -129,8 +118,6 @@ impl DecoderStage {
         self.format
     }
 
-    /// The final range owns normalization and the output projection. Tied
-    /// heads reuse the embedding's tensor; an untied embedding is dropped.
     pub fn with_output(
         mut self,
         shared: super::super::model::LoadedDecoder,
@@ -195,8 +182,6 @@ impl DecoderStage {
         Ok(self)
     }
 
-    /// One v2 frame holding `hidden` in, one out: `hidden` again, or the
-    /// final range's last-position `scores`.
     pub fn forward_bytes(
         &self,
         bytes: &[u8],
@@ -218,7 +203,6 @@ impl DecoderStage {
         encode_hidden(name, self.forward(hidden, start)?, limit)
     }
 
-    /// Synchronize before the lease releases its hardware guard.
     pub fn drain(&self) -> Result<(), InferError> {
         self.device
             .sync()
@@ -269,7 +253,6 @@ impl StageExecutor for DecoderStage {
                 "stage KV position mismatch; restart from checkpoint".into(),
             ));
         }
-        // Any partial layer failure invalidates this cache until a full prefill.
         cache.failed = true;
         for (layer, kv) in self.layers.iter().zip(cache.layers.iter_mut()) {
             hidden = layer.forward_cached_chunked(
@@ -334,7 +317,6 @@ mod tests {
             for (layer, kv) in layers.iter().zip(&mut full_cache) {
                 expected = layer.forward_cached(expected, &rope, kv, start);
             }
-            // Through the wire, as a host relays it.
             let call = WireCall { start, ..WireCall::default() };
             let bytes = encode_hidden(HIDDEN, input, 1 << 16).unwrap();
             let bytes = first.forward_wire(call, &bytes, 1 << 16).unwrap();

@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Running jobs off the decision loop: start, reclaim, reap and hand back.
-
 use mesh::{
     JobControl, JobId, LeaseId, MeshEvent, ReclaimReason, ReleaseReason, RunContext,
     registry::{run_job_for, run_legacy},
@@ -23,8 +15,6 @@ use crate::mesh_host::inflight::{InFlight, Reclaiming, RunOutcome, release_reaso
 use crate::mesh_host::step::{HostError, Step};
 
 impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
-    /// Inputs naming `pieces`: one each up to the job's limit with room to
-    /// spare, otherwise a single committed manifest.
     #[cfg(feature = "inference-stages")]
     pub(super) async fn piece_inputs(
         &self,
@@ -50,7 +40,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         Ok(vec![input(crate::mesh_host::deliver::PIECES_INPUT.into(), blob)])
     }
 
-    /// Take the deliveries finished since the last tick, as steps.
     pub(super) fn delivery_steps(&self) -> Vec<Step> {
         self.deliveries
             .drain()
@@ -79,19 +68,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
             .collect()
     }
 
-    /// Stop running anything this device no longer holds the lease for.
-    ///
-    /// A device can grant itself a lease on a board that has not caught up, win
-    /// locally, and start work — and then lose to a peer's earlier grant once
-    /// the facts arrive. That is the protocol working (the fold picks one
-    /// winner), but the loser must notice: its run is wasted work, and a
-    /// completion under a lease that never survived would be silently dropped
-    /// by every peer. The same check covers an expired lease and a revoke
-    /// authored elsewhere.
-    ///
-    /// Nothing is authored — a lease this device does not hold is not its to
-    /// release. The cancelled task detaches and exits at its next cooperative
-    /// point.
     pub(super) fn abandon_lost_leases(&mut self, board: &mesh::JobBoard, now_ms: u64) -> Vec<Step> {
         let lost: Vec<(JobId, LeaseId)> = self
             .inflight
@@ -113,17 +89,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
             .collect()
     }
 
-    /// Who to ask for a job's inputs, best first.
-    ///
-    /// The poster is the obvious holder — it named the bytes, so it had them.
-    /// Every other known device, attested or listed, follows in author order,
-    /// because a peer that already fetched the blob is just as good a source
-    /// and the directory knows who they are. This device is never in the
-    /// list: it has already looked locally.
-    ///
-    /// Sources are carrier keys: an attested author's own key, a listed
-    /// author's carrier key ([`carrier_of`]). An author the board knows no
-    /// carrier for is left out.
     pub(super) fn blob_sources(&self, board: &mesh::JobBoard, posted_by: [u8; 32]) -> Vec<[u8; 32]> {
         let directory = board.devices();
         let others: BTreeSet<[u8; 32]> = directory
@@ -141,13 +106,8 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
             .collect()
     }
 
-    /// Spawn a run off the decision loop.
     pub(super) fn start(&mut self, board: &mesh::JobBoard, job: JobId, now_ms: u64) -> Option<Step> {
         let record = board.job(job)?;
-        // Bind the run to a lease only while this device actually holds it. A
-        // phase can carry a lease id that belongs to somebody else (reclaimed,
-        // lapsed, done), and tagging a run with one of those would author a
-        // completion no peer would accept.
         let lease = match record.lease_at(now_ms, &self.config.lease) {
             mesh::LeasePhase::Held { lease, holder, .. } if holder == self.me => Some(lease),
             _ if record.lease_terms().is_some() => return None,
@@ -165,8 +125,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
                 let spec = spec.as_ref().clone();
                 let from = self.blob_sources(board, record.posted_by);
                 tokio::spawn(async move {
-                    // Grant first, then fetch under the lease: pulling before
-                    // the grant spends bandwidth on races this device may lose.
                     deliver_inputs(
                         job,
                         &spec,
@@ -213,9 +171,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         Some(Step::Started { job, lease })
     }
 
-    /// Record the owner's demand and signal the run, according to what the job
-    /// promised about interruption. Owner reclaim wins regardless of class; the
-    /// class only decides how abrupt the handoff is.
     pub(super) fn begin_reclaim(
         &mut self,
         job: JobId,
@@ -236,8 +191,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
                 true
             },
             CheckpointClass::Resumable => {
-                // Stop at a boundary the run can name, rather than throwing the
-                // work away outright.
                 flight.handle.request_checkpoint();
                 true
             },
@@ -250,8 +203,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         });
     }
 
-    /// A job that promised not to be interrupted still loses the device when
-    /// its grace window runs out.
     pub(super) fn escalate_reclaims(&mut self, now_ms: u64) {
         for flight in self.inflight.values_mut() {
             if let Some(reclaim) = flight.reclaim.as_mut()
@@ -264,9 +215,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         }
     }
 
-    /// Collect runs that have stopped and author what each one earned,
-    /// onto `steps`. What the signer refuses is kept and authored on a
-    /// later tick (persona document D61).
     pub(super) async fn reap(&mut self, now_ms: u64, steps: &mut Vec<Step>) -> Result<(), HostError> {
         let finished: Vec<JobId> = self
             .inflight
@@ -281,8 +229,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
             let outcome = flight.task.await;
             let lease = flight.lease;
 
-            // A run that finished before the cancel landed has nothing left to
-            // stop, and its result is worth more than the revoke would be.
             let succeeded = matches!(outcome, Ok(Ok(_)));
             let earned = match (flight.reclaim, lease, succeeded, outcome) {
                 (Some(reclaim), Some(lease), false, _) => Earned::Revoked {
@@ -296,7 +242,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
                     lease,
                     reason: release_reason(&error),
                 },
-                // A panicked run is a failed run; the ring should not wait for it.
                 (.., Err(_)) => Earned::GivenBack {
                     lease,
                     reason: ReleaseReason::Failed,
@@ -311,7 +256,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         self.author_earned(now_ms, steps).await
     }
 
-    /// Hand a lease back so the job reopens for another device.
     pub(super) async fn give_back(
         &mut self,
         job: JobId,

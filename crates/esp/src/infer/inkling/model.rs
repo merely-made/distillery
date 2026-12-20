@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The text decoder's forward pass, in f32, one row of tokens at a time.
-//!
-//! Layers before the loop run once, the loop layers `num_passes` times, the
-//! rest once. Every pass after the first restarts from the hidden state the
-//! loop was entered with and reads the pass before it through messages. Each
-//! application of a layer keeps its own keys, values and convolution tails, so
-//! a state holds `layers + (passes - 1) * loop layers` slots.
-//!
-//! Whatever keeps only the newest positions (a sliding layer's keys and
-//! values, the convolution tails, the head's windowed context) keeps `spare`
-//! more of them, so a rewind can drop that many exactly (`rewind`).
-
 pub(super) mod drafting;
 mod rewind;
 mod route;
@@ -39,7 +21,6 @@ use crate::infer::InferError;
 use crate::infer::decoder::body::{Body, ImageSlot};
 use stack::{Slot, Stack, Step};
 
-/// Where the layers run: here, or in stages a host holds (inkling-body P6).
 enum Layers {
     Local(Stack),
     Staged(Box<dyn InklingStages>),
@@ -54,7 +35,6 @@ pub struct InklingModel {
     vision: Vision,
     drafter: Option<Drafter>,
     eos: [u32; 1],
-    /// Newest positions a rewind can drop exactly.
     spare: usize,
     counters: std::sync::Arc<drafting::Counters>,
 }
@@ -62,15 +42,11 @@ pub struct InklingModel {
 #[derive(Clone)]
 pub struct InklingState {
     position: usize,
-    /// Empty when the layers are staged: the stages keep their own.
     slots: Vec<Slot>,
-    /// The prediction head's context, when drafting is on.
     draft: Option<DraftState>,
-    /// Which run a staged state is, so a stage refuses another's reads.
     run: u64,
 }
 
-/// Vocabulary columns widened to f32 at once in [`InklingModel::scores`].
 const UNEMBED_SLICE: usize = 32_768;
 
 pub(super) fn backend(error: impl std::fmt::Debug) -> InferError {
@@ -78,7 +54,6 @@ pub(super) fn backend(error: impl std::fmt::Debug) -> InferError {
 }
 
 impl InklingModel {
-    /// Read every weight but the experts into memory on `device`.
     pub fn load(checkpoint: Checkpoint, settings: &InklingSettings, device: &Device) -> Result<Self, InferError> {
         Self::open(checkpoint, settings, device, None)
     }
@@ -118,11 +93,6 @@ impl InklingModel {
         &self.config
     }
 
-    /// Token ids as input vectors, `[tokens, hidden]`. The rows come from the
-    /// embedding in host memory.
-    ///
-    /// # Panics
-    /// On an id outside the vocabulary.
     pub fn embed_row(&self, ids: Tensor<1, Int>) -> Tensor<2> {
         let _span = probe::span(Cat::Embed);
         let ids = ids.into_data().convert::<i64>().try_to_vec::<i64>().expect("token ids read back");
@@ -135,35 +105,16 @@ impl InklingModel {
         norm(rows, &self.weights.embed_norm, self.config.text_config.rms_norm_eps)
     }
 
-    /// Image tokens `image` takes.
-    ///
-    /// # Errors
-    /// When it is over [`InklingSettings::max_image_tokens`]; the error names
-    /// the limit.
     pub fn image_tokens(&self, image: &Image) -> Result<usize, InferError> {
         self.vision.tokens(image)
     }
 
-    /// The vision encoder's rows for `images`, one per image token, first
-    /// image first, on the body's device. For tests.
     #[doc(hidden)]
     pub fn image_rows(&self, images: &[Image]) -> Result<Tensor<2>, InferError> {
         images.iter().try_for_each(|image| self.vision.tokens(image).map(drop))?;
         self.vision.rows(&self.experts, images)
     }
 
-    /// [`embed_row`](Self::embed_row) for a prompt with images. `ids` holds the
-    /// config's `image_token_id` once for every token of every image, already
-    /// repeated; the encoder's rows replace the embeddings at those positions,
-    /// the first image's tokens first.
-    ///
-    /// # Errors
-    /// When the vision encoder is off, an image is over the token limit, or
-    /// the placeholders in `ids` are not exactly the images' tokens in number.
-    /// Nothing is encoded in the last two cases.
-    ///
-    /// # Panics
-    /// On an id outside the vocabulary.
     pub fn embed_with_images(&self, ids: Tensor<1, Int>, images: &[Image]) -> Result<Tensor<2>, InferError> {
         if images.iter().any(|image| !image.has_pixels()) {
             return Err(InferError::InvalidRequest("inkling: an image holds no pixels".into()));
@@ -194,8 +145,6 @@ impl InklingModel {
         }
         let [count, hidden] = rows.dims();
         let image_rows = self.vision.rows(&self.experts, images)?;
-        // Placeholders keep nothing of their own row; the image rows are added
-        // to zeros where they belong.
         let mut keep = vec![1.0f32; count];
         for &position in &at {
             keep[position as usize] = 0.0;
@@ -206,15 +155,10 @@ impl InklingModel {
         Ok(rows * keep + images)
     }
 
-    /// Read `input` (`[tokens, hidden]`) into `state` and return the final
-    /// hidden state of each new token, `[tokens, hidden]`.
     pub fn read_row(&self, input: Tensor<2>, state: &mut InklingState) -> Result<Tensor<2>, InferError> {
         self.read_row_features(input, state).map(|(out, _)| out)
     }
 
-    /// [`read_row`](Self::read_row), also returning, when drafting is on, the
-    /// states the prediction head reads for each token, `[tokens, taps,
-    /// hidden]` in `target_layer_ids` order. For tests.
     #[doc(hidden)]
     pub fn read_row_features(
         &self,
@@ -262,24 +206,10 @@ impl InklingModel {
         Ok((out, features))
     }
 
-    /// Draft `block_size - 1` tokens with the prediction head after the tokens
-    /// `state` has read, `anchor` being the next token, not yet read.
-    ///
-    /// # Errors
-    /// When drafting is off, nothing has been read, `anchor` is outside the
-    /// vocabulary, or the block would pass the head's positions.
     pub fn draft(&self, state: &InklingState, anchor: u32) -> Result<Draft, InferError> {
         self.draft_by(state, anchor, &mut argmax)
     }
 
-    /// [`draft`](Self::draft), with `choose` picking each position's token from
-    /// its final scores (Markov bias and soft-cap applied, unpadded
-    /// vocabulary); the chain reads the chosen token as the previous one.
-    /// With an argmax `choose` the tokens are `draft`'s.
-    ///
-    /// # Errors
-    /// As [`draft`](Self::draft), and when `choose` returns an id outside the
-    /// vocabulary.
     pub fn draft_with(
         &self,
         state: &InklingState,
@@ -303,15 +233,12 @@ impl InklingModel {
         drafter.draft(draft, state.position, anchor, self.embed_row(ids), |rows| self.logits(rows), choose)
     }
 
-    /// Scores over the vocabulary for final hidden states, `[tokens, vocab]`.
     pub fn scores(&self, hidden: Tensor<2>) -> Tensor<2> {
         softcap(self.logits(hidden), self.config.text_config.final_logit_softcapping)
     }
 
-    /// The output embedding's scores before the soft-cap.
     fn logits(&self, hidden: Tensor<2>) -> Tensor<2> {
         let _span = probe::span(Cat::Scores);
-        // Widened a slice of the vocabulary at a time, so the f32 copy stays small.
         let unembed: &Weight = &self.weights.unembed;
         let width = unembed.width();
         let parts = (0..width)
@@ -352,7 +279,6 @@ impl Body for InklingModel {
     fn position(&self, state: &InklingState) -> usize {
         state.position
     }
-    /// Exact within the newest `spare` positions; further back starts over.
     fn rewind(&self, state: &mut InklingState, position: usize) -> usize {
         self.rewind_state(state, position)
     }
