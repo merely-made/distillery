@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Images through the Inkling body beside the reference on the small random
-//! model (inkling-body P4, D15, D28). `reference_inkling_tiny_image.py` runs
-//! the reference's own image processor, encoder and decoder on two generated
-//! images (RGB, and RGBA with padding) placed in one prompt.
-
 use std::path::PathBuf;
 
 #[cfg(feature = "decoder-wgpu")]
@@ -19,9 +8,7 @@ use esp::infer::inkling::{
     Checkpoint, Image, InklingConfig, InklingModel, InklingSettings, PixelFormat, VisionLoad, VisionPlacement,
 };
 
-/// The text fixture's tolerance on scores.
 const TOLERANCE: f32 = 1e-4;
-/// On the encoder's rows (order 1 in size); measured 8e-7.
 const ROWS_TOLERANCE: f32 = 1e-5;
 
 fn device() -> Device {
@@ -74,8 +61,6 @@ impl Reference {
     }
 }
 
-/// The text fixture's config plus the image placeholder id the reference was
-/// given (the tiny config has none).
 fn config(reference: &Reference) -> InklingConfig {
     let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/inkling_tiny");
     let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(directory.join("config.json")).unwrap()).unwrap();
@@ -157,13 +142,10 @@ fn the_encoder_rows_match_the_reference() {
         assert!(difference < ROWS_TOLERANCE, "{difference}");
         together.extend(ours);
     }
-    // Both in one call give the same rows in order.
     let both = rows(model.image_rows(&images).unwrap());
     assert_eq!(both, together);
 }
 
-/// Chunked attention, the other placements and the other load times change no
-/// number.
 #[test]
 fn settings_that_move_the_encoder_do_not_change_its_rows() {
     let reference = Reference::new();
@@ -254,11 +236,9 @@ fn bad_images_and_mismatched_placeholders_are_refused() {
     let prompt: Vec<i64> = reference.get("prompt");
     let token: i64 = reference.get("image_token_id");
 
-    // The byte count is checked at construction.
     assert!(Image::new(3, 3, PixelFormat::Rgb, vec![0; 26]).is_err());
     assert!(Image::new(3, 3, PixelFormat::Rgba, vec![0; 27]).is_err());
 
-    // Over the limit: the first image takes 15 tokens, the second 6.
     let limited = InklingSettings { max_image_tokens: 14, ..settings(0) };
     let model_limited = model(&reference, &limited);
     let message = refused(model_limited.embed_with_images(ids(&prompt), &images));
@@ -267,7 +247,6 @@ fn bad_images_and_mismatched_placeholders_are_refused() {
     assert_eq!(model_limited.image_tokens(&images[1]).unwrap(), 6);
     assert!(model_limited.image_tokens(&images[0]).is_err());
 
-    // Placeholders and images must agree: too many, too few, none, no images.
     let model = model(&reference, &settings(0));
     let mut more = prompt.clone();
     more.push(token);
@@ -277,7 +256,6 @@ fn bad_images_and_mismatched_placeholders_are_refused() {
     refused(model.embed_with_images(ids(&prompt), &[]));
     refused(model.embed_with_images(ids(&[1, 2, 3]), &images[1..]));
 
-    // The encoder off.
     let off = InklingSettings { vision: VisionPlacement::Off, ..settings(0) };
     let message = refused(self::model(&reference, &off).embed_with_images(ids(&prompt), &images));
     assert!(message.contains("vision encoder is off"), "{message}");

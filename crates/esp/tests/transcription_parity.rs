@@ -1,18 +1,7 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Parity tests for `esp::audio::transcription` (audio plan A2). Until the port
-//! lands, these cases pin what it stands on: the shared weight reader and
-//! `Cancelled` work with the `audio-transcription` feature alone.
-
 use burn::tensor::DType;
 use esp::audio::transcription::{Cancelled, Device, Weights, WeightsError};
 use esp::audio::weights::{Source, TensorSource};
 
-/// Tensors named as Parakeet's toy fixture names them: the model's under `model.`.
 struct Toy;
 
 impl TensorSource for Toy {

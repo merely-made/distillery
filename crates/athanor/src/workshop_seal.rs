@@ -1,21 +1,7 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Host-owned protection for retained workshop records. This seam holds no
-//! keys. Production sealing is delegated to the current custody PayloadSealer.
-
 use crate::workshop::Error;
 
-/// Deliberately below the custody route's 512 KiB clear-payload ceiling, leaving
-/// room for authenticated context. Public workshop retention is independent.
 pub const MAX_SEALED_CLEAR: usize = 384 * 1024;
 
-/// Context must be authenticated together with the clear bytes. An owner checks
-/// its live custody generation around async work and serializes effect admission;
-/// a positive `is_open` sample alone is not a graph transaction lease.
 pub trait Protection: Send + Sync {
     fn epoch(&self) -> Option<u64>;
     fn is_open(&self) -> bool {
@@ -43,8 +29,6 @@ mod eidetic_adapter {
         ciphertext: String,
     }
 
-    /// The epoch callback returns None while custody is locked/unavailable and
-    /// changes whenever its profile or custody binding changes. It is not a key.
     pub struct EideticProtection<S: ?Sized, G> {
         sealer: Arc<S>,
         epoch: G,
@@ -170,8 +154,6 @@ mod tests {
         atomic::{AtomicBool, AtomicU64, Ordering},
     };
 
-    // An actual authenticated cipher with synthetic keys. This tests the
-    // adapter contract; it does not qualify a production custody process.
     struct TestSealer {
         epoch: Arc<AtomicU64>,
         nonce: AtomicU64,
@@ -496,7 +478,6 @@ mod tests {
                 protection.as_ref(),
             )
             .unwrap();
-            // This is a graph snapshot round trip, not a product filesystem receipt.
             let persisted = serde_json::to_vec(&(graph.to_snapshot_at(0), graph.facets())).unwrap();
             assert!(
                 !persisted

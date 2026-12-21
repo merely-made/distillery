@@ -1,27 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-"""Images through the reference on the tiny Inkling model (inkling-body P4,
-D15, D28). Reads the model `reference_inkling_tiny.py` wrote and leaves its
-files alone; writes `fixtures/inkling_tiny/reference_image.json`: two generated
-images (an RGB one whose patch grid is larger than the position table and not
-square, an RGBA one with partial alpha whose size is not a multiple of the
-block), the reference image processor's pixel blocks and grid, the encoder's
-merged rows, one prompt with both images placed in it, its logits, and a
-greedy continuation.
-
-The tiny config has no `image_token_id`, so the reference is given one (36, the
-last real id) and the file records it. The model and its seed are fixed; the
-search is over the images' seed until every routing decision and every greedy
-choice is clear of a tie by the margins the text fixture uses.
-
-    python -I reference_inkling_tiny_image.py fixtures/inkling_tiny
-
-Made with torch 2.15.0, transformers 5.25.1, torchvision 0.29.2, pillow 13.0.0.
-"""
-
 import json
 import sys
 from pathlib import Path
@@ -36,10 +12,7 @@ IMAGE_TOKEN = 36
 CONTINUATION = 12
 ROUTING_MARGIN = 2e-4
 CHOICE_MARGIN = 2e-2
-# (format, height, width); the block is 4 pixels, so these are 3 by 5 and 2 by 3
-# image tokens, the second padded on the right and below.
 IMAGES = [("rgb", 12, 20), ("rgba", 7, 10)]
-# Text ids before the first image, between the images, and after the second.
 TEXT = [8, 5, 7]
 
 
@@ -47,7 +20,6 @@ def picture(kind, height, width, rng):
     channels = 4 if kind == "rgba" else 3
     pixels = rng.randint(0, 256, size=(height, width, channels)).astype(np.uint8)
     if kind == "rgba":
-        # Fully clear, fully opaque and partial alpha all occur.
         pixels[0, 0, 3], pixels[0, 1, 3], pixels[0, 2, 3] = 0, 255, 128
     return pixels
 
@@ -71,7 +43,6 @@ def main():
         if type(module).__name__ == "Inkling2LoopTopKRouter":
             module.register_forward_hook(routing)
 
-    # The text is fixed; only the images change from seed to seed.
     text_generator = torch.Generator().manual_seed(1)
     text = [torch.randint(0, IMAGE_TOKEN, (n,), generator=text_generator).tolist() for n in TEXT]
 

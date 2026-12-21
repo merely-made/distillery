@@ -1,37 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Exact federated-LoRA (FLoRA) factor stacking.
-//!
-//! This module is a pure artifact transformer. Gemot owns round membership,
-//! weights, governance, and durable receipts; Eidetic owns persistence. The
-//! caller supplies stable contribution ids. Aggregation canonicalizes them
-//! lexicographically, so every peer with the same governed set emits identical
-//! bytes regardless of arrival order. The result is an ordinary PEFT artifact
-//! plus a deterministic description suitable for an Eidetic record.
-//!
-//! For a participant `i` with PEFT factors `A_i [r_i, in]`, `B_i [out, r_i]`,
-//! contribution weight `w_i`, and PEFT scale `alpha_i / r_i`, the emitted
-//! factors are:
-//!
-//! ```text
-//! A* = vertical_concat(A_1, ..., A_n)
-//! B* = horizontal_concat(s_1 B_1, ..., s_n B_n)
-//! s_i = w_i * alpha_i / r_i
-//! ```
-//!
-//! The aggregate sets PEFT `r = R = sum(r_i)` and `lora_alpha = R`. ESP's
-//! ordinary loader therefore applies `R / R == 1` and does not scale the
-//! already-scaled `B*` a second time. This is exact factor stacking, not a
-//! rank-reduction, merge, or approximation.
-//!
-//! Adapter tensors can encode training information. This module has no privacy
-//! authority and cannot improve a policy: the caller must persist or share the
-//! aggregate under a policy at least as strict as the strictest input policy.
-
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use eidetic::{AdapterRuntimeCompat, ManifestId, ModelAdapterManifest};
@@ -40,110 +6,65 @@ use safetensors::SafeTensors;
 use safetensors::tensor::{Dtype, TensorView};
 use serde::{Deserialize, Serialize};
 
-/// The stable description of exact factor stacking.
 pub const FLORA_METHOD: &str = "flora-exact-factor-stacking/v1";
-/// Schema name callers may store with a [`FloraReceipt`].
 pub const FLORA_RECEIPT_SCHEMA: &str = "distillery.flora/v1";
 
-/// Exact rational contribution weight from a governed FLoRA round.
-///
-/// Distillery converts this ratio to the adapter tensor dtype, combines it with
-/// the source adapter's `alpha / rank`, and applies that effective scale to `B`
-/// exactly once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FloraWeight {
-    /// Positive numerator of the governed round weight.
     pub numerator: u32,
-    /// Positive denominator of the governed round weight.
     pub denominator: u32,
 }
 
-/// One adapter accepted into a caller-governed FLoRA contribution order.
 #[derive(Clone, Debug)]
 pub struct FloraContribution {
-    /// Stable governed participant id; it must be unique within a request and
-    /// its lexical order is the canonical factor order.
     pub contribution_id: String,
-    /// Content id of the source [`ModelAdapterManifest`].
     pub manifest_ref: ManifestId,
-    /// Source adapter envelope.
     pub manifest: ModelAdapterManifest,
-    /// Exact source `adapter_config.json` bytes.
     pub adapter_config_json: Vec<u8>,
-    /// Exact source `adapter_model.safetensors` bytes.
     pub adapter_safetensors: Vec<u8>,
-    /// Caller-governed positive rational round weight.
     pub weight: FloraWeight,
 }
 
-/// The complete exact aggregation request.
 #[derive(Clone, Debug)]
 pub struct FloraRequest {
-    /// Human-readable name for the emitted adapter manifest.
     pub output_name: String,
-    /// Hard cap on `sum(r_i)`; exact aggregation rejects rather than compresses.
     pub rank_budget: u16,
-    /// Contributions; aggregation canonicalizes them by `contribution_id`.
     pub contributions: Vec<FloraContribution>,
 }
 
-/// PEFT adapter bytes and their manifest, ready for caller-owned Eidetic storage.
 #[derive(Clone, Debug)]
 pub struct FloraAggregate {
-    /// The emitted PEFT LoRA manifest with content ids for the sibling bytes.
     pub manifest: ModelAdapterManifest,
-    /// Emitted canonical `adapter_config.json` bytes.
     pub adapter_config_json: Vec<u8>,
-    /// Emitted F32 `adapter_model.safetensors` bytes.
     pub adapter_safetensors: Vec<u8>,
-    /// Deterministic aggregation/provenance description; the caller persists it.
     pub receipt: FloraReceipt,
 }
 
-/// Deterministic, caller-persistable provenance for one FLoRA output.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FloraReceipt {
-    /// Versioned receipt schema name.
     pub schema: String,
-    /// Exact aggregation method.
     pub method: String,
-    /// The factor receiving each participant's effective scale.
     pub scaled_factor: String,
-    /// Canonical lexicographic contribution-id order used for the output bytes.
     pub contribution_order: Vec<FloraContributionReceipt>,
-    /// Caller-provided upper bound that guarded aggregation.
     pub rank_budget: u16,
-    /// Emitted aggregate PEFT rank.
     pub aggregate_rank: u16,
-    /// Emitted PEFT alpha; equal to `aggregate_rank` so ESP applies unit scale.
     pub aggregate_alpha: f32,
-    /// Caller-boundary privacy warning for the derived adapter bytes.
     pub privacy_boundary: String,
 }
 
-/// One source's deterministic contribution facts in a [`FloraReceipt`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FloraContributionReceipt {
-    /// Stable source position identifier supplied by the caller.
     pub contribution_id: String,
-    /// Content id of the source adapter manifest.
     pub manifest_ref: ManifestId,
-    /// PEFT rank carried by the source adapter.
     pub rank: u16,
-    /// Exact numerator of the caller's accepted round weight.
     pub weight_numerator: u32,
-    /// Exact denominator of the caller's accepted round weight.
     pub weight_denominator: u32,
-    /// IEEE-754 bits of the source PEFT alpha.
     pub source_alpha_bits: u32,
-    /// IEEE-754 bits of `weight * alpha / rank`, applied only to `B`.
     pub effective_scale_bits: u32,
 }
 
-/// An exact aggregation input is malformed, incompatible, or over budget.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FloraError {
-    /// The source violates the strict FLoRA/ESP PEFT contract.
     #[error("invalid FLoRA aggregation input: {0}")]
     Invalid(String),
 }
@@ -210,11 +131,6 @@ fn invalid(message: impl Into<String>) -> FloraError {
     FloraError::Invalid(message.into())
 }
 
-/// Aggregate ordinary ESP-compatible PEFT LoRA adapters exactly.
-///
-/// Contributions are ordered canonically by their stable ids. The function
-/// rejects every source it cannot prove compatible, including a rank-budget
-/// overflow, rather than substituting a lossy merge or best-effort conversion.
 pub fn aggregate_exact(mut request: FloraRequest) -> Result<FloraAggregate, FloraError> {
     if request.output_name.trim().is_empty() {
         return Err(invalid("output_name is empty"));
@@ -960,7 +876,6 @@ mod tests {
         assert_eq!([a.rows, a.columns], [3, 2]);
         assert_eq!([b.rows, b.columns], [3, 3]);
         assert_eq!(a.values, vec![1.0, 2.0, 6.0, 7.0, 8.0, 9.0]);
-        // first scale = .5 * 2 / 1 = 1; second scale = .25 * 6 / 2 = .75.
         assert_eq!(
             b.values,
             vec![21.0, 19.5, 20.25, 22.0, 21.0, 21.75, 23.0, 22.5, 23.25]

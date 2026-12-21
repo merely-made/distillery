@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 #![cfg(feature = "model-session")]
 
 use eidetic::{Hash, ManifestId};
@@ -111,9 +105,6 @@ fn retained_context_is_rendered_as_literal_data_then_removed_from_decoder_fields
             .unwrap()
     );
     assert!(prepared.request.context.is_empty());
-    // Echoing a chat prompt stops at its first system-role terminator. An
-    // exact response mapping checks the rendered input without that fixture
-    // stop sequence hiding the context before the assertion can inspect it.
     let matching = BoundModelSession::bind(
         provider.bound().session().clone(),
         StubInferenceProvider::new()

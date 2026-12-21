@@ -1,35 +1,10 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The time-indexed lease projection — the one place "now" is allowed in.
-//!
-//! [`crate::board::JobBoard::fold`] retains lease facts without a clock, so two
-//! peers holding the same operations hold the same record. Liveness is a
-//! different question, and it is asked here with an explicit observation time:
-//! `job.lease_at(now_ms, &policy)`. Same facts, different time, different
-//! answer — and that is the only thing allowed to vary.
-//!
-//! Two lapses, deliberately distinguished. [`LapseReason::Expired`] is a fact:
-//! the signed window is over. [`LapseReason::HeartbeatSilence`] is an
-//! *observation*: this device has not seen a heartbeat lately, which may mean
-//! the holder stalled — or may only mean this device is behind on sync. The
-//! projection reports it honestly and refuses to guess; the host decides
-//! whether its own sync status makes the silence worth acting on.
-
 use crate::lease::{
     LapseWindow, LeaseEnd, LeaseId, LeaseProgress, LeaseRecord, LeaseTerms, ReclaimReason,
     ReleaseReason,
 };
 
-/// How this observer treats lease time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LeasePolicy {
-    /// Clock disagreement tolerated between devices in the ring, in either
-    /// direction. Own devices are usually NTP-synced; this is slack, not a
-    /// trust model.
     pub max_skew_ms: u64,
 }
 
@@ -41,25 +16,16 @@ impl Default for LeasePolicy {
     }
 }
 
-/// Why a lease is not live at the observation time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LapseReason {
-    /// Past the window the holder signed. A fact, not a judgement.
     Expired,
-    /// Inside the window, but nothing has been heard for the allowed number of
-    /// heartbeat intervals. May be a sync gap at *this* device rather than a
-    /// stalled holder — never treat it as worker unreliability.
     HeartbeatSilence,
 }
 
-/// Where a job's lease stands at one observation time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeasePhase {
-    /// The job carries no lease terms; M2 claim/commit semantics apply.
     Unleased,
-    /// No lease is live; a claim may target `epoch`.
     Open { epoch: u32 },
-    /// A grant is live right now.
     Held {
         epoch: u32,
         lease: LeaseId,
@@ -68,7 +34,6 @@ pub enum LeasePhase {
         last_seen_ms: u64,
         progress: LeaseProgress,
     },
-    /// The holder gave it back.
     Released {
         epoch: u32,
         lease: LeaseId,
@@ -76,7 +41,6 @@ pub enum LeasePhase {
         reason: ReleaseReason,
         at_ms: u64,
     },
-    /// The holder's own device owner took the hardware back.
     Reclaimed {
         epoch: u32,
         lease: LeaseId,
@@ -84,14 +48,12 @@ pub enum LeasePhase {
         reason: ReclaimReason,
         at_ms: u64,
     },
-    /// Granted, but not live at this time.
     Lapsed {
         epoch: u32,
         lease: LeaseId,
         holder: [u8; 32],
         reason: LapseReason,
     },
-    /// The job completed under this lease.
     Done {
         epoch: u32,
         lease: LeaseId,
@@ -100,7 +62,6 @@ pub enum LeasePhase {
 }
 
 impl LeasePhase {
-    /// The device currently bound to the job, if any.
     pub fn holder(&self) -> Option<[u8; 32]> {
         match self {
             Self::Unleased | Self::Open { .. } => None,
@@ -123,13 +84,10 @@ impl LeasePhase {
         }
     }
 
-    /// Whether `me` holds a live lease here.
     pub fn held_by(&self, me: &[u8; 32]) -> bool {
         matches!(self, Self::Held { holder, .. } if holder == me)
     }
 
-    /// The epoch a fresh claim would target, or `None` when the job is not open
-    /// to one (live lease, completed, or unleased).
     pub fn open_epoch(&self) -> Option<u32> {
         match self {
             Self::Open { epoch } => Some(*epoch),
@@ -141,8 +99,6 @@ impl LeasePhase {
     }
 }
 
-/// Classify `record` at `at_ms`. `terms` is the job's signed envelope; a job
-/// without one is [`LeasePhase::Unleased`].
 pub fn phase_at(
     record: &LeaseRecord,
     terms: Option<&LeaseTerms>,
@@ -153,8 +109,6 @@ pub fn phase_at(
         return LeasePhase::Unleased;
     };
     let skew = policy.max_skew_ms;
-    // A grant dated beyond the skew window has not happened yet from here, so
-    // the job stands wherever the previous epoch left it.
     let Some(epoch) = record
         .epochs()
         .iter()
@@ -164,7 +118,6 @@ pub fn phase_at(
         return LeasePhase::Open { epoch: 0 };
     };
 
-    // An end fact that has not come round yet is likewise not in force.
     if let Some(end) = epoch
         .end
         .filter(|end| end.at_ms() <= at_ms.saturating_add(skew))
@@ -221,7 +174,6 @@ mod tests {
     const LEASE: LeaseId = LeaseId([1; 32]);
 
     fn terms() -> LeaseTerms {
-        // 60s window, heartbeat every 10s, 3 misses tolerated → 30s of silence.
         LeaseTerms::new(60_000, 10_000)
     }
 
@@ -264,9 +216,7 @@ mod tests {
     fn the_same_facts_change_phase_only_with_the_observation_time() {
         let record = granted(None, 1_000);
         let terms = terms();
-        // Inside the window and inside the silence allowance.
         assert!(phase_at(&record, Some(&terms), 20_000, &policy()).held_by(&HOLDER));
-        // Still inside the window, but 30s of silence have passed.
         assert_eq!(
             phase_at(&record, Some(&terms), 31_000, &policy()),
             LeasePhase::Lapsed {
@@ -276,7 +226,6 @@ mod tests {
                 reason: LapseReason::HeartbeatSilence
             }
         );
-        // Past the signed window entirely.
         assert_eq!(
             phase_at(&record, Some(&terms), 61_000, &policy()),
             LeasePhase::Lapsed {
@@ -292,7 +241,6 @@ mod tests {
     fn silence_and_expiry_boundaries_are_exact() {
         let record = granted(None, 1_000);
         let terms = terms();
-        // last_seen 1_000 + 3 × 10_000 = 31_000 is the first silent instant.
         assert!(phase_at(&record, Some(&terms), 30_999, &policy()).held_by(&HOLDER));
         assert!(matches!(
             phase_at(&record, Some(&terms), 31_000, &policy()),
@@ -301,7 +249,6 @@ mod tests {
                 ..
             }
         ));
-        // A fresh heartbeat pushes both boundaries out.
         let beating = granted(None, 50_000);
         assert!(phase_at(&beating, Some(&terms), 60_999, &policy()).held_by(&HOLDER));
         assert!(matches!(
@@ -331,7 +278,6 @@ mod tests {
     #[test]
     fn a_future_dated_grant_is_not_live_yet() {
         let record = granted(None, 1_000);
-        // The grant is at 1_000; observing at 0 with no skew sees nothing yet.
         assert_eq!(
             phase_at(&record, Some(&terms()), 0, &policy()),
             LeasePhase::Open { epoch: 0 }

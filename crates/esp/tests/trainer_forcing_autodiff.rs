@@ -1,24 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The v1 trainer forcing receipt (autodiff LoRA trainer plan, Phase 1).
-//!
-//! The v0 receipt (`trainer_forcing.rs`) with one substitution: the
-//! finite-difference trainer becomes the autodiff trainer. Everything else —
-//! the corpus, the synthetic base model, the eidetic model corridor, the
-//! adapter manifest, the `PeftLoraAdapterLoader`, the `EvalReport` and its
-//! provenance check — is the same code on the same fixture, which is what
-//! makes the two receipts comparable.
-//!
-//! What the receipt has to show beyond v0's: the held-out strict improvement
-//! at `RankingAt { limit: 3 }` reached in **fewer steps than v0's 40**, and
-//! the adapter tally reproducing from a fresh session. The step count is the
-//! measurement — a real gradient should not need forty line-searched
-//! descents to move a rank-1 delta.
-
 #![cfg(feature = "decoder-autodiff")]
 
 use burn::tensor::Device;
@@ -44,20 +23,8 @@ use common::{
 
 const ADAPTER_NAME: &str = "trainer-forcing-autodiff-fixture";
 
-/// v0's step budget, the number this receipt has to come in under.
 const V0_STEPS: u32 = 40;
 
-/// Twelve Adam steps at a modest learning rate.
-///
-/// Not tuned to a maximum. On this fixture the held-out tally is a coarse,
-/// non-monotone function of the step count — swept at this learning rate it
-/// reads 3, 3, 2, 6, 3, 3, 4 out of 6 at 8, 12, 16, 20, 24, 30 and 36 steps —
-/// because a rank-1 delta on a near-uniform eight-hidden model reorders the
-/// top of the logit row in jumps. Every one of those counts beats the
-/// baseline's 0/6, so the receipt asserts the strict improvement and nothing
-/// finer; picking the count that happened to read 6/6 would be reading noise
-/// as a result. Twelve is chosen for sitting well inside that stable region
-/// and well under v0's forty.
 fn trainer_settings() -> AutodiffLoraSettings {
     AutodiffLoraSettings {
         rank: 1,
@@ -78,7 +45,6 @@ fn autodiff_adapter_beats_baseline_on_held_out_ranking_in_fewer_steps() {
     let mut store = MemoryBackend::default();
     let provenance = || ProvenanceRecord::self_imported(ADAPTER_NAME);
 
-    // 1. Base model triple through the eidetic model corridor.
     let tokenizer_bytes = tokenizer_json();
     let base_model_ref = pollster::block_on(ModelLibrary::save_model_with_components(
         &mut store,
@@ -105,7 +71,6 @@ fn autodiff_adapter_beats_baseline_on_held_out_ranking_in_fewer_steps() {
     .expect("base model present");
     let tokenizer_ref = resolved.manifest.tokenizer_blob;
 
-    // 2. The same canonical corpus the v0 receipt trains on.
     let corpus = fixture_corpus(&mut store, ADAPTER_NAME);
     let corpus_ref = pollster::block_on(save_typed(
         &mut store,
@@ -118,7 +83,6 @@ fn autodiff_adapter_beats_baseline_on_held_out_ranking_in_fewer_steps() {
     ))
     .expect("save corpus");
 
-    // 3. The autodiff trainer over the training partition only.
     let settings = trainer_settings();
     assert!(
         settings.steps < V0_STEPS,
@@ -144,7 +108,6 @@ fn autodiff_adapter_beats_baseline_on_held_out_ranking_in_fewer_steps() {
         trained.trained_loss
     );
 
-    // 4. Publish the adapter under the v1 version strings.
     let save_blob = |store: &mut MemoryBackend, bytes: &[u8]| {
         pollster::block_on(save_typed(
             store,
@@ -202,8 +165,6 @@ fn autodiff_adapter_beats_baseline_on_held_out_ranking_in_fewer_steps() {
     ))
     .expect("save adapter manifest");
 
-    // 5. Evaluate baseline and adapter through the real session loader, from
-    //    bytes resolved back out of the store.
     let stored_manifest = pollster::block_on(load_typed::<ModelAdapterManifest>(
         &mut store,
         &mut NoFetcher,
@@ -273,8 +234,6 @@ fn autodiff_adapter_beats_baseline_on_held_out_ranking_in_fewer_steps() {
             .collect();
         println!("{label} held-out expected-token ranks: {ranks:?}");
     }
-    // The v0 receipt's cutoff, unchanged: the two receipts are only
-    // comparable if they are scored the same way.
     let limit = 3u32;
     let baseline = ranking_tally(
         baseline_session.provider(),
@@ -300,7 +259,6 @@ fn autodiff_adapter_beats_baseline_on_held_out_ranking_in_fewer_steps() {
         "adapter must strictly beat the baseline: baseline {baseline:?}, adapter {adapter:?}"
     );
 
-    // Determinism: a freshly loaded adapted session reproduces the tally.
     assert_eq!(
         ranking_tally(
             adapted().provider(),
@@ -313,7 +271,6 @@ fn autodiff_adapter_beats_baseline_on_held_out_ranking_in_fewer_steps() {
         "adapter tally must be reproducible from a fresh session"
     );
 
-    // 6. The immutable receipt, round-tripped and provenance-checked.
     let report = EvalReport {
         base_model_ref,
         adapter_ref,

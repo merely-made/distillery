@@ -1,15 +1,3 @@
-// Copyright 2026 The Watershed contributors; changes copyright 2026 Mark Alan Boykin
-// Ported from Watershed (https://github.com/edarbieto/watershed, 1046832), MIT OR
-// Apache-2.0, taken under MIT; separation/NOTICE.md carries its notices.
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Reads a model's weights by tensor name: from a PyTorch checkpoint, without running
-//! its pickle code, from a safetensors file, or from another format through
-//! [`TensorSource`].
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
@@ -41,29 +29,16 @@ pub enum WeightsError {
     },
 }
 
-/// Named float tensors held in a format [`Weights::open`] does not read. A model family
-/// that has such a file wraps its reader in this and passes it to
-/// [`Weights::from_source`]; its loader then reads every format through one [`Source`].
 pub trait TensorSource: Send + Sync {
-    /// Every tensor name, in any order.
     fn names(&self) -> Vec<String>;
 
-    /// Whether a tensor called `name` exists.
     fn has(&self, name: &str) -> bool;
 
-    /// The values as f32 and the shape, outermost dimension first as PyTorch has it.
-    ///
-    /// # Errors
-    ///
-    /// [`WeightsError::Missing`] carrying `name` when there is no such tensor;
-    /// otherwise what the format's reader reports.
     fn read(&self, name: &str) -> Result<(Vec<f32>, Vec<usize>), WeightsError>;
 }
 
-/// A weights file open for reading; tensors are read from the file on demand.
 pub struct Weights {
     reader: Reader,
-    /// Put in front of every name asked for; see [`Weights::with_prefix`].
     prefix: String,
 }
 
@@ -71,26 +46,18 @@ enum Reader {
     Checkpoint(PytorchReader),
     SafeTensors {
         file: Mutex<File>,
-        /// Where the tensor data starts, after the header.
         start: u64,
         header: Metadata,
     },
     Other(Box<dyn TensorSource>),
 }
 
-// `Weights` is shared by reference while a model loads and may be moved to the thread
-// that loads it.
 const _: fn() = || {
     fn both<T: Send + Sync>() {}
     both::<Weights>();
 };
 
 impl Weights {
-    /// Opens a `.safetensors` file as such, anything else as a PyTorch checkpoint.
-    ///
-    /// # Errors
-    ///
-    /// If the file cannot be opened or is not a readable checkpoint.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, WeightsError> {
         let path = path.as_ref();
         let reader = if path.extension().is_some_and(|e| e == "safetensors") {
@@ -104,7 +71,6 @@ impl Weights {
         })
     }
 
-    /// Weights held in a format this module does not read itself.
     #[must_use]
     pub fn from_source(source: Box<dyn TensorSource>) -> Self {
         Self {
@@ -113,17 +79,12 @@ impl Weights {
         }
     }
 
-    /// The same weights seen through a name prefix: [`Self::has`] and [`Self::read`]
-    /// put `prefix` in front of the name they are given, and [`Self::names`] lists only
-    /// what is under it, without it. A second call adds to the first. For a file that
-    /// keeps a model's tensors beside others, as `model.` beside `io.`.
     #[must_use]
     pub fn with_prefix(mut self, prefix: impl AsRef<str>) -> Self {
         self.prefix.push_str(prefix.as_ref());
         self
     }
 
-    /// The name as the file has it.
     fn key<'a>(&self, name: &'a str) -> Cow<'a, str> {
         if self.prefix.is_empty() {
             Cow::Borrowed(name)
@@ -142,8 +103,6 @@ impl Weights {
         }
     }
 
-    /// Every tensor name under the prefix, without it, sorted. Tensors that are not
-    /// floating point are listed too; [`Self::read`] refuses them.
     #[must_use]
     pub fn names(&self) -> Vec<String> {
         let all: Vec<String> = match &self.reader {
@@ -160,8 +119,6 @@ impl Weights {
         names
     }
 
-    /// A string from the file's own metadata, whatever the prefix. `None` when the key
-    /// is absent; only safetensors files carry any.
     #[must_use]
     pub fn metadata(&self, key: &str) -> Option<&str> {
         match &self.reader {
@@ -172,11 +129,6 @@ impl Weights {
         }
     }
 
-    /// The tensor's values and shape. Values stored in f16 come back as f32, exactly.
-    ///
-    /// # Errors
-    ///
-    /// If the tensor is missing, not floating point, or cannot be read.
     pub fn read(&self, name: &str) -> Result<(Vec<f32>, Vec<usize>), WeightsError> {
         let key = self.key(name);
         let name = &*key;
@@ -236,7 +188,6 @@ fn not_f32(name: &str, shape: &[usize]) -> WeightsError {
     }
 }
 
-/// Reads only the header: the tensors are read when asked for.
 fn open_safetensors(path: &Path) -> Result<Reader, WeightsError> {
     let format = |e: &dyn std::fmt::Display| WeightsError::Format(e.to_string());
     let mut file = File::open(path)?;
@@ -266,17 +217,6 @@ fn open_safetensors(path: &Path) -> Result<Reader, WeightsError> {
     })
 }
 
-/// Writes the checkpoint's tensors to `out` as safetensors, in f16 except those for
-/// which `stays_f32` answers true. A model that computes in f16 then loads the same
-/// values from either file, with half the size on disk.
-///
-/// The output depends only on the checkpoint and the rule, so its hash can be known in
-/// advance. The whole output is held in memory before writing.
-///
-/// # Errors
-///
-/// If `checkpoint` is not a PyTorch checkpoint, cannot be read or holds a tensor that
-/// is not f32, or if the output cannot be written.
 pub fn convert_to_half_with(
     checkpoint: &Path,
     out: &Path,
@@ -314,7 +254,6 @@ pub fn convert_to_half_with(
         .map_err(|e| WeightsError::Format(e.to_string()))
 }
 
-/// Where a part of the model loads from, and on what device and precision it runs.
 #[derive(Clone, Copy)]
 pub struct Source<'a> {
     pub weights: &'a Weights,
@@ -323,12 +262,6 @@ pub struct Source<'a> {
 }
 
 impl Source<'_> {
-    /// The tensor called `name` on this source's device, cast to its precision.
-    ///
-    /// # Errors
-    ///
-    /// [`WeightsError::Missing`] when there is no such tensor, [`WeightsError::Shape`]
-    /// when it does not have `D` dimensions; otherwise what [`Weights::read`] reports.
     pub fn tensor<const D: usize>(&self, name: &str) -> Result<Tensor<D>, WeightsError> {
         let (values, shape) = self.weights.read(name)?;
         if shape.len() != D {
@@ -347,8 +280,6 @@ impl Source<'_> {
 mod tests {
     use super::*;
 
-    /// Writes `tensors`, each a name, a type, a shape and its bytes, as a safetensors
-    /// file.
     fn write(
         path: &Path,
         tensors: &[(&str, safetensors::Dtype, Vec<usize>, Vec<u8>)],
@@ -368,8 +299,6 @@ mod tests {
         values.iter().flat_map(|v| v.to_le_bytes()).collect()
     }
 
-    /// The shape of the files the audio models load: f16 and f32 weights, an integer
-    /// counter beside them, and a JSON string in the metadata.
     #[test]
     fn names_metadata_and_dtypes_of_a_safetensors_file() {
         let dir = tempfile::tempdir().expect("a directory");
@@ -448,7 +377,6 @@ mod tests {
         assert_eq!(encoder.read("x").expect("reads"), (vec![1.0], vec![1]));
     }
 
-    /// One tensor, `w`, held in memory.
     struct Held;
 
     impl TensorSource for Held {
@@ -523,7 +451,6 @@ mod tests {
             Weights::open(&checkpoint).expect("opens").names()
         );
 
-        // Only a PyTorch checkpoint is converted.
         let again = dir.path().join("again.safetensors");
         assert!(matches!(
             convert_to_half_with(&fixtures.join("tiny.safetensors"), &again, stays),

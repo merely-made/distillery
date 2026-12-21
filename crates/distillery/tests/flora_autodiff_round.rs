@@ -1,28 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A FLoRA round over adapters the autodiff trainer really produced.
-//!
-//! The stacker's existing receipts run on synthetic factors, which proves the
-//! arithmetic. This one proves the *seam*: two participants train real v1
-//! adapters on disjoint slices of the shared fixture, and their bytes — the
-//! ones esp's serializer emitted, with esp's v1 version stamp — go through
-//! `aggregate_exact` unchanged.
-//!
-//! Two claims:
-//!
-//! 1. **Order cannot change the aggregate.** Contributions canonicalize by
-//!    id, so both arrival orders emit identical bytes. A federated round where
-//!    the answer depended on who spoke first would not be an answer.
-//! 2. **A round is homogeneous by trainer version.** A v0 and a v1 adapter in
-//!    one round are refused by name. The stacker already checks
-//!    `adapter_format_version` and the PEFT `peft_version`; this is the pair
-//!    those checks exist for, so it is worth showing them firing on it rather
-//!    than on a hand-edited field.
-
 #![cfg(all(feature = "flora", feature = "trainer-autodiff"))]
 
 use distillery::flora::{FloraContribution, FloraRequest, FloraWeight, aggregate_exact};
@@ -39,16 +14,10 @@ const MODEL_ID: &str = "fixture/flora-autodiff-round";
 const TEMPLATE: &[u8] = b"{{ prompt }}";
 const TRIGGER: &str = "t29";
 
-/// Two disjoint local corpora — the point of a federated round is that the
-/// participants did not see each other's data.
 const FIRST_PREFIXES: [&str; 3] = ["t3 t11 t5", "t18 t2 t26", "t9 t14 t1"];
 const SECOND_PREFIXES: [&str; 3] = ["t22 t6 t13", "t4 t27 t10", "t15 t8 t21"];
-/// Each participant supervises a different next token, so their adapters
-/// really do pull in different directions.
 const FIRST_EXPECTED: &str = "t7";
 const SECOND_EXPECTED: &str = "t19";
-
-// ── The shared tiny base model ──────────────────────────────────────────────
 
 const CONFIG_JSON: &str = r#"{
     "vocab_size": 32, "hidden_size": 8, "intermediate_size": 16,
@@ -184,9 +153,6 @@ fn train_v0(prefixes: &[&str], expected: &str) -> TrainedLoraAdapter {
     .expect("train a v0 adapter")
 }
 
-/// One participant's contribution, built the way a real publisher would: the
-/// trainer's own bytes, and a manifest whose refs are their content
-/// addresses.
 fn contribution(
     id: &str,
     trained: &TrainedLoraAdapter,
@@ -241,9 +207,6 @@ fn two_autodiff_participants_stack_to_the_same_bytes_in_either_order() {
         "the two participants must have learned different factors for this receipt to mean anything"
     );
 
-    // The v1 stamp travels with the bytes: esp writes `esp-trainer-v1` into
-    // `adapter_config.json`, and the manifest must say `peft-esp-trainer-v1`
-    // or the loader refuses the pair.
     let config: serde_json::Value =
         serde_json::from_slice(&first_trained.adapter_config_json).unwrap();
     assert_eq!(config["peft_version"], "esp-trainer-v1");
@@ -288,8 +251,6 @@ fn two_autodiff_participants_stack_to_the_same_bytes_in_either_order() {
         vec!["aaaa-first", "bbbb-second"]
     );
 
-    // The aggregate stays a v1 artifact: rank 2 = 1 + 1, alpha equal to the
-    // rank so esp's loader applies unit scale over the already-scaled B*.
     assert_eq!(forward.manifest.rank, 2);
     assert_eq!(forward.manifest.alpha, 2.0);
     assert_eq!(
@@ -334,7 +295,6 @@ fn a_round_mixing_v0_and_v1_contributions_is_refused_by_name() {
         "{error} must name the field that disagreed"
     );
 
-    // The refusal is a property of the round, not of arrival order.
     let reversed = aggregate_exact(FloraRequest {
         output_name: "mixed-round".into(),
         rank_budget: 8,
@@ -344,9 +304,6 @@ fn a_round_mixing_v0_and_v1_contributions_is_refused_by_name() {
     .to_string();
     assert!(reversed.contains("adapter_format_version"), "{reversed}");
 
-    // And the PEFT stamp inside the bytes disagrees too, so the manifest
-    // field is not the only thing standing between a v0 and a v1 in one
-    // round: forcing the manifests to agree still leaves the config check.
     let mut forced_v0 = v0;
     forced_v0
         .manifest

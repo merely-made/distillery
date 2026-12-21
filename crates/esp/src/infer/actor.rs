@@ -1,29 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The armillary inference actor (local-models harness §3).
-//!
-//! Holds a loaded [`InferenceProvider`] on its own thread, answers
-//! generation requests, and streams fragments back as typed updates —
-//! the host never blocks its loop on a token. The provider is built *on
-//! the actor thread* via the build closure, per armillary doctrine, so
-//! model load cost never lands on the kernel thread either.
-//!
-//! Cancellation: mid-generation, the actor drains its command channel
-//! from inside the streaming callback. A [`InferCommand::Cancel`] for the
-//! running request stops it via the provider callback's `ControlFlow`
-//! return (the in-flight fragment is dropped, not forwarded); a `Cancel`
-//! for a queued request drops it before it starts; new `Generate`
-//! commands seen mid-stream are queued, not lost. Cancelled requests
-//! emit [`InferUpdate::Cancelled`] — real status, never silence.
-//!
-//! Feature-gated (`actor`) because armillary spawns OS threads; the
-//! seam's core stays thread-free so it keeps compiling for
-//! wasm32-unknown-unknown.
-
 use std::collections::{HashSet, VecDeque};
 use std::ops::ControlFlow;
 use std::sync::mpsc::Receiver;
@@ -35,59 +9,37 @@ use crate::infer::provider::{
     GenerationCheckpoint, GenerationRequest, InferError, InferenceProvider, ModelCapability,
 };
 
-/// Commands the kernel sends the inference actor.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InferCommand {
-    /// Run one generation. `id` is the kernel's correlation key; every
-    /// update for this request carries it back.
     Generate { id: u64, request: GenerationRequest },
-    /// Cancel request `id`: stops it mid-stream if running, drops it if
-    /// still queued. Unknown/finished ids are ignored.
     Cancel { id: u64 },
-    /// Durable generation, or continuation from an exact checkpoint.
     Checkpointed {
         id: u64,
         request: GenerationRequest,
         resume: Option<GenerationCheckpoint>,
     },
-    /// Pause at the next committed token boundary. Resume is a new Checkpointed command.
     Pause { id: u64 },
 }
 
-/// Updates the actor streams back to the kernel.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InferUpdate {
-    /// The provider is loaded and ready; sent once at actor startup so
-    /// status surfaces can show the real capability, not a guess.
     Ready { capability: ModelCapability },
-    /// Exact session used by this actor, emitted before it takes any ask.
     Session {
         identity: super::provider::SessionIdentity,
     },
-    /// Provider construction failed. No Ready is emitted for this actor.
     LoadFailed { error: InferError },
-    /// Generation `id` began.
     Started { id: u64 },
-    /// One streamed fragment of generation `id`, in production order.
     Fragment { id: u64, text: String },
-    /// A durable checkpoint has committed before this update is emitted.
     Checkpoint {
         id: u64,
         checkpoint: GenerationCheckpoint,
     },
-    /// The generation stopped at a durable token boundary.
     Paused { id: u64 },
-    /// Generation `id` completed; `text` is the full assembled output.
     Finished { id: u64, text: String },
-    /// Generation `id` was cancelled (mid-stream or while queued).
     Cancelled { id: u64 },
-    /// Generation `id` failed.
     Failed { id: u64, error: InferError },
 }
 
-/// Spawn the inference actor. `build` runs on the actor thread and
-/// constructs (or loads) the provider there; the kernel gets the usual
-/// armillary pair of a `Send` handle and an update receiver.
 pub fn spawn_inference_actor<F>(
     wake: Wake,
     build: F,
@@ -98,8 +50,6 @@ where
     spawn_inference_actor_fallible(wake, move || Ok(build()))
 }
 
-/// Fallible model construction on the actor thread. A load failure is visible
-/// immediately and every queued ask fails with that error, without a fallback.
 pub fn spawn_inference_actor_fallible<F>(
     wake: Wake,
     build: F,
@@ -110,8 +60,6 @@ where
     spawn_inference_actor_with_checkpoints(wake, build, |_, _| Ok(()))
 }
 
-/// A durable host supplies a synchronous commit barrier. No checkpoint update
-/// or subsequent token can escape a failed commit.
 pub fn spawn_inference_actor_with_checkpoints<F, C>(
     wake: Wake,
     build: F,
@@ -143,11 +91,6 @@ where
         let mut paused: HashSet<u64> = HashSet::new();
 
         loop {
-            // Refill the queue: block for one command when idle (a closed
-            // channel with nothing pending ends the actor), then drain
-            // whatever else is waiting. A disconnect seen while pending
-            // work exists must NOT exit — queued requests still run; the
-            // blocking recv above ends the loop afterwards.
             if pending.is_empty() {
                 match commands.recv() {
                     Ok(c) => absorb(c, &mut pending, &mut cancelled, &mut paused),
@@ -363,7 +306,7 @@ mod tests {
             spawn_inference_actor(no_wake(), || Box::new(StubInferenceProvider::new()));
         assert!(handle.command(InferCommand::Generate {
             id: 1,
-            request: GenerationRequest::default(), // empty prompt → InvalidRequest
+            request: GenerationRequest::default(),
         }));
         handle.join().unwrap();
 
@@ -411,11 +354,6 @@ mod tests {
         );
     }
 
-    /// Generate + Cancel are queued before the actor starts working. The
-    /// cancel lands either in the pre-pop drain (dropped before start) or
-    /// in the first callback (stopped mid-stream) depending on thread
-    /// interleaving — both are correct; what must hold is: Cancelled is
-    /// reported and no fragment or finish leaks.
     #[test]
     fn cancel_lands_mid_stream_and_suppresses_fragments() {
         let (handle, updates) = spawn_inference_actor(no_wake(), || {
@@ -442,8 +380,6 @@ mod tests {
         );
     }
 
-    /// A cancel for a queued (not yet started) request drops it before
-    /// any work happens, while the other request still completes.
     #[test]
     fn cancel_drops_queued_request() {
         let (handle, updates) = spawn_inference_actor(no_wake(), || {

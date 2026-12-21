@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Real-checkpoint validation for the decoder (inference plan P1's
-//! payoff receipts). All `#[ignore]`d — they need `ESP_TINYLLAMA_DIR`
-//! pointing at a directory with TinyLlama-1.1B-Chat-v1.0's `config.json`
-//! / `tokenizer.json` / `model.safetensors` (HF layout, bf16). Run:
-//!
-//! ```bash
-//! ESP_TINYLLAMA_DIR=C:/t/models/TinyLlama-1.1B-Chat-v1.0 \
-//!     cargo test -p esp --features decoder-wgpu --release \
-//!     --test tinyllama_real -- --ignored --nocapture --test-threads=1
-//! ```
-
 #![cfg(feature = "decoder")]
 
 use std::ops::ControlFlow;
@@ -54,11 +37,6 @@ fn request(prompt: &str, max_tokens: usize) -> GenerationRequest {
     }
 }
 
-/// The semantic fixture: a knowledge-completion prompt whose greedy
-/// continuation any competent checkpoint answers one way. Proves the
-/// whole chain — bf16 load, name map, GQA, RoPE, KV cache, tokenizer —
-/// is numerically right; garbage weights produce garbage tokens, not
-/// "Paris".
 #[test]
 #[ignore = "requires ESP_TINYLLAMA_DIR (2.2GB checkpoint)"]
 fn greedy_continuation_answers_paris() {
@@ -73,8 +51,6 @@ fn greedy_continuation_answers_paris() {
     );
 }
 
-/// Streaming deltas concatenate to the same text the collected call
-/// returns, on the real BPE tokenizer (byte-level boundaries included).
 #[test]
 #[ignore = "requires ESP_TINYLLAMA_DIR (2.2GB checkpoint)"]
 fn streaming_matches_collected_on_real_tokenizer() {
@@ -91,7 +67,6 @@ fn streaming_matches_collected_on_real_tokenizer() {
     assert_eq!(provider.generate(&req).expect("generate"), streamed);
 }
 
-/// Tokens/sec, CPU vs GPU: prefill + 16 greedy tokens on each backend.
 #[cfg(feature = "decoder-wgpu")]
 #[test]
 #[ignore = "requires ESP_TINYLLAMA_DIR (2.2GB checkpoint) and a GPU"]
@@ -108,7 +83,6 @@ fn timing_tokens_per_second_cpu_vs_gpu() {
     let cpu_ms = t.elapsed().as_millis();
 
     let gpu = load_provider(gpu_device.clone(), "burn-wgpu");
-    // Warmup: one short generation so kernel compilation is not billed.
     let _ = gpu.generate(&request(prompt, 2)).expect("gpu warmup");
     let t = std::time::Instant::now();
     let out_gpu = gpu

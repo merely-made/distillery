@@ -1,39 +1,15 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Stage protocol v2 (inkling-body D53): a named list of f32 tensors, used by
-//! every body. Little-endian throughout:
-//!
-//! ```text
-//! u8 version (2) | u32 count | count x (u8 name length | name | u8 rank |
-//!                                       rank x u64 dimension | f32 values)
-//! ```
-//!
-//! Values are lossless f32 (half values widen exactly); a non-finite value,
-//! a name the reader does not expect, a zero dimension, a rank over four or
-//! a frame over its byte limit is refused.
-
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use serde::{Deserialize, Serialize};
 
 use super::super::WeightFormat;
 use crate::infer::InferError;
 
-/// The version byte that opens every frame.
 pub const STAGE_WIRE_VERSION: u8 = 2;
-/// The rows between layers.
 pub const HIDDEN: &str = "hidden";
-/// A llama chain's last-position scores.
 pub const SCORES: &str = "scores";
-/// Longest tensor name.
 const NAME_LIMIT: usize = 32;
-/// Highest tensor rank.
 const RANK_LIMIT: usize = 4;
 
-/// One tensor of a frame, on the host.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NamedTensor {
     pub name: String,
@@ -41,14 +17,10 @@ pub struct NamedTensor {
     pub values: Vec<f32>,
 }
 
-/// What a frame may hold, beside its byte limit.
 #[derive(Clone, Copy, Debug)]
 pub struct WireLimits<'a> {
-    /// The names a reader takes; any other is refused. A name may repeat.
     pub names: &'a [&'a str],
-    /// Most tensors in one frame.
     pub max_tensors: usize,
-    /// Most bytes in one frame.
     pub max_bytes: usize,
 }
 
@@ -57,7 +29,6 @@ fn refused(detail: impl std::fmt::Display) -> InferError {
 }
 
 impl NamedTensor {
-    /// A device tensor read back as f32.
     pub fn of<const D: usize>(name: &str, tensor: Tensor<D>) -> Result<Self, InferError> {
         let shape = tensor.dims().to_vec();
         let values = tensor
@@ -68,7 +39,6 @@ impl NamedTensor {
         Ok(Self { name: name.into(), shape, values })
     }
 
-    /// The tensor on `device`, in f32; refused when its rank is not `D`.
     pub fn tensor<const D: usize>(self, device: &Device) -> Result<Tensor<D>, InferError> {
         let shape: [usize; D] = self
             .shape
@@ -79,7 +49,6 @@ impl NamedTensor {
     }
 }
 
-/// Bytes of one tensor's record, or `None` on overflow.
 fn record_bytes(name: &str, shape: &[usize]) -> Option<usize> {
     let values = shape.iter().try_fold(1usize, |n, &d| n.checked_mul(d))?;
     values
@@ -87,7 +56,6 @@ fn record_bytes(name: &str, shape: &[usize]) -> Option<usize> {
         .checked_add(2 + name.len() + 8 * shape.len())
 }
 
-/// Encode `tensors` as one v2 frame of at most `limit` bytes.
 pub fn encode_tensors(tensors: &[NamedTensor], limit: usize) -> Result<Vec<u8>, InferError> {
     let mut total = 5usize;
     for t in tensors {
@@ -127,7 +95,6 @@ pub fn encode_tensors(tensors: &[NamedTensor], limit: usize) -> Result<Vec<u8>, 
     Ok(out)
 }
 
-/// A cursor that refuses reading past the end.
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -144,7 +111,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Decode one v2 frame within `limits`.
 pub fn decode_tensors(bytes: &[u8], limits: WireLimits<'_>) -> Result<Vec<NamedTensor>, InferError> {
     if bytes.len() > limits.max_bytes {
         return Err(refused("frame over its byte budget"));
@@ -194,34 +160,25 @@ pub fn decode_tensors(bytes: &[u8], limits: WireLimits<'_>) -> Result<Vec<NamedT
     Ok(out)
 }
 
-/// What a host passes a stage beside the tensors of one call.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireCall {
-    /// The run the stage's state belongs to; a read at 0 starts a new one.
     pub run: u64,
-    /// The position the call starts at (a rewind: the state's end).
     pub start: usize,
-    /// Return the states a draft head reads (Inkling).
     pub capture: bool,
 }
 
-/// A stage as a host serves it over protocol v2.
 pub trait ServedStage: Send {
-    /// Read one frame, run, and answer with one frame of at most `limit`.
     fn forward_wire(&self, call: WireCall, bytes: &[u8], limit: usize) -> Result<Vec<u8>, InferError>;
-    /// Drop positions after `to`. Stages that cannot rewind refuse.
     fn rewind(&self, _call: WireCall, _to: usize) -> Result<(), InferError> {
         Err(InferError::Unsupported {
             feature: "stage rewind".into(),
             detail: "this stage rebuilds from position 0".into(),
         })
     }
-    /// Synchronize before the lease releases its hardware guard.
     fn drain(&self) -> Result<(), InferError>;
 }
 
-/// One `[1, seq, width]` tensor named `name`, as a v2 frame.
 pub fn encode_hidden(name: &str, hidden: Tensor<3>, limit: usize) -> Result<Vec<u8>, InferError> {
     let [batch, seq, width] = hidden.dims();
     if batch != 1 || seq == 0 || width == 0 {
@@ -230,8 +187,6 @@ pub fn encode_hidden(name: &str, hidden: Tensor<3>, limit: usize) -> Result<Vec<
     encode_tensors(&[NamedTensor::of(name, hidden)?], limit)
 }
 
-/// The single `[1, seq, width]` tensor named `name` of a v2 frame, in the
-/// activation dtype of `format`; values not exact in it are refused.
 pub fn decode_hidden(
     bytes: &[u8],
     name: &str,
@@ -264,7 +219,6 @@ mod tests {
     #[test]
     fn hidden_wire_refuses_overflow_nonfinite_and_dtype_changes() {
         let device = Device::flex();
-        // 5 header + 2 + 6 name + 24 shape + 96 values.
         let mut bytes = encode_hidden(HIDDEN, Tensor::ones([1, 3, 8], &device), 133).unwrap();
         assert_eq!(bytes.len(), 133);
         let decoded = decode_hidden(&bytes, HIDDEN, 8, 16, WeightFormat::F32, &device).unwrap();

@@ -1,35 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-"""Inkling 2's prediction head (`mtp.safetensors`, a DSpark drafter) as plain
-float32 PyTorch on the CPU (inkling-body P5, D38, F27), fed the main model's
-captured states from the transformers reference.
-
-Transcribed from vLLM at commit eca2dfecd0621212c0fe37ea9954e42143ef2758
-(Apache-2.0): `vllm/models/inkling2/nvidia/dspark.py`, `nvidia/ops/dspark.py`
-(`mix_rmsnorm`, `qk_norm_rope_`, `rope_`, `silu_and_mul`, `add_softcap`,
-`markov_gate`), `speculator.py`, `configs.py` (`Inkling2DSparkConfig`),
-`nvidia/loop.py` lines 335 to 411 (which states are captured), and
-`v1/worker/gpu/spec_decode/dflash/speculator.py` (block layout). No vllm
-import and no Triton; every operation is float32 with no bf16 rounding in
-between, so vLLM's rounding to match its bf16 reference is not reproduced.
-The `hidden_out` fold into the output embedding is done in float64, as vLLM
-does, then kept in float32.
-
-Two modes:
-
-    python -I reference_inkling_draft.py tiny fixtures/inkling_tiny
-        adds `mtp_config` to config.json, writes mtp.safetensors (random,
-        exact in bf16) and reference_draft.json. The other files are read only.
-    python -I reference_inkling_draft.py published MODEL_DIR OUTPUT_JSON
-        the published checkpoint, experts paged from the file as in
-        reference_inkling_scores.py, on that script's prompts.
-
-Made with torch 2.15.0, transformers 5.25.1, safetensors 0.8.0.
-"""
-
 import json
 import sys
 import time
@@ -57,13 +25,10 @@ TINY_MTP = {
 
 
 def rms(x, weight, eps):
-    """`_RMSNorm` (FlashInfer `rmsnorm`): weight times x / rms, no 1 + weight."""
     return x * torch.rsqrt(x.square().mean(-1, keepdim=True) + eps) * weight
 
 
 def rope(x, positions, theta):
-    """Neox RoPE on `(T, heads, D)`: halves, not interleaved pairs. Angles in
-    float64 (vLLM builds its table in float32)."""
     half = x.shape[-1] // 2
     inv = 1.0 / theta ** (torch.arange(0, 2 * half, 2, dtype=torch.float64) / (2 * half))
     angles = positions.to(torch.float64)[:, None] * inv[None]
@@ -73,18 +38,15 @@ def rope(x, positions, theta):
 
 
 class Draft:
-    """The drafter's forward pass and Markov head for one request."""
 
     def __init__(self, config, weights, embed, lm_head, softcap, vocab):
         self.c = config
         self.w = {k: v.float() for k, v in weights.items()}
-        self.embed = embed  # ids -> embed_norm(embed_tokens(ids)), the main model's
-        self.lm_head = lm_head.float()  # (vocab, hidden), the main model's unembed
+        self.embed = embed
+        self.lm_head = lm_head.float()
         self.softcap = softcap
         self.vocab = vocab
-        # `refresh_derived_weights`: softmax of fuse_weight rows in f32.
         self.alpha = torch.softmax(self.w["fuse_weight"], dim=-1)
-        # `Inkling2MarkovHead.fold`: hidden_out into the LM head rows in f64.
         projection = self.w["markov_head.hidden_out.weight"].double()
         bias = self.w["markov_head.hidden_out.bias"].double()
         rows = self.lm_head.shape[0]
@@ -96,7 +58,6 @@ class Draft:
             self.fold_bias[start:start + 4096] = (head @ bias).float()
 
     def mix(self, features, row, norm):
-        """`mix_rmsnorm`: the alpha-weighted sum of the four states, normed."""
         mixed = (features * self.alpha[row][None, :, None]).sum(1)
         return rms(mixed, self.w[norm], self.c["rms_norm_eps"])
 
@@ -106,20 +67,15 @@ class Draft:
         heads, kv_heads, dim = c["num_attention_heads"], c["num_key_value_heads"], c["head_dim"]
         theta = c["rope_theta"]
         block = h.shape[0]
-        # `store_context_kv`: keys normed per head with k_norm_ctx, rotated at
-        # their own positions; values raw.
         k_ctx = (ctx @ w[p + "k_proj_ctx.weight"].T).view(-1, kv_heads, dim)
         k_ctx = rope(rms(k_ctx, w[p + "k_norm_ctx.weight"], eps), torch.arange(n), theta)
         v_ctx = (ctx @ w[p + "v_proj_ctx.weight"].T).view(-1, kv_heads, dim)
-        # `qk_norm_rope_` on the block's q and k at positions n .. n + block - 1.
         positions = torch.arange(n, n + block)
         q = rope(rms((h @ w[p + "q_proj.weight"].T).view(block, heads, dim), w[p + "q_norm.weight"], eps),
                  positions, theta)
         k = rope(rms((h @ w[p + "k_proj.weight"].T).view(block, kv_heads, dim), w[p + "k_norm.weight"], eps),
                  positions, theta)
         v = (h @ w[p + "v_proj.weight"].T).view(block, kv_heads, dim)
-        # Local layers see the last sliding_window_size positions before the
-        # block, the others all of them; every query sees the whole block.
         start = max(0, n - c["sliding_window_size"]) if i in c["local_layer_ids"] else 0
         keys = torch.cat([k_ctx[start:], k]).repeat_interleave(heads // kv_heads, 1)
         values = torch.cat([v_ctx[start:], v]).repeat_interleave(heads // kv_heads, 1)
@@ -128,8 +84,6 @@ class Draft:
         return out @ w[p + "o_proj.weight"].T
 
     def block(self, features, anchor):
-        """`Inkling2DSparkDecoder.forward` for the block after `n` read tokens;
-        returns the final-normed hidden of all block positions."""
         c, w, eps = self.c, self.w, self.c["rms_norm_eps"]
         n = features.shape[0]
         size = c["block_size"]
@@ -139,8 +93,6 @@ class Draft:
         for i in range(c["num_hidden_layers"]):
             p = f"layers.{i}."
             ctx = self.mix(features, i, p + "dflare_norm.weight")
-            # `Inkling2DraftLayer.forward` with `_RMSNorm`'s fused add: the
-            # residual takes the unnormed sum, the layer reads its norm.
             if residual is None:
                 residual = x
             else:
@@ -154,27 +106,21 @@ class Draft:
         return rms(residual + x, w["norm.weight"], eps)
 
     def draft(self, features, anchor):
-        """Block forward, base logits, then the greedy Markov chain
-        (`_sample_sequential` with `markov_argmax`)."""
         w, rank = self.w, self.c["markov_rank"]
-        hidden = self.block(features, anchor)[1:]  # the masks, AT the positions they predict
+        hidden = self.block(features, anchor)[1:]
         base = (hidden @ self.lm_head.T)[:, :self.vocab]
-        # f_rnn: row -1 of the mix for the last read token (`compute_f_rnn`).
         f_rnn = self.mix(features[-1:], -1, "markov_head.dflare_norm.weight")
         weight, bias = w["markov_head.rnn_proj.weight"], w["markov_head.rnn_proj.bias"]
-        # `context`: the [hidden, f_rnn] columns and the bias, all steps at once.
         context = torch.cat([hidden, f_rnn.expand_as(hidden)], -1) @ weight[:, 2 * rank:].T + bias
         state, prev = torch.zeros(rank), anchor
         out = {"hidden": hidden, "base_logits": base, "logits": [], "states": [], "drafts": [], "margins": []}
         for step in range(hidden.shape[0]):
-            # `step`: [state, markov_w1[prev]] columns, then `markov_gate`.
             inputs = torch.cat([state, w["markov_head.markov_w1.weight"][prev]])
             raw = context[step] + weight[:, :2 * rank] @ inputs
             gate, cand, latent = raw.chunk(3)
             gate = torch.sigmoid(gate)
             state = gate * state + (1.0 - gate) * torch.tanh(cand)
             markov = self.fold_bias + self.fold_weight @ torch.tanh(latent)
-            # `add_softcap`, then the cut to vocab_size (`markov_logits`).
             logits = self.softcap * torch.tanh((base[step] + markov[:self.vocab]) / self.softcap)
             top = logits.topk(2)
             prev = int(top.indices[0])
@@ -186,21 +132,6 @@ class Draft:
 
 
 class Capture:
-    """The four states vLLM's `Inkling2LoopModel.forward` hands the drafter.
-
-    vLLM appends `stack[num_blocks]` before visit v for v in
-    target_layer_ids[:-1], counting (layer, pass) visits in execution order:
-    the prelude, each loop pass of the core, then the coda (loop.py 353 to
-    387). `stack[num_blocks]` is the running partial block, which
-    `_run_layer` takes as the layer's `partial` (its residual, or at a
-    boundary the block it closes). In transformers that is the
-    `hidden_states` argument of each decoder layer call
-    (`block_residual`), and `Inkling2LoopTextModel.forward` calls the layers
-    in the same visit order, with each pass restarting from the prelude's
-    state before its first call, as vLLM restarts before its capture. The
-    last id, num_layer_visits, is vLLM's `out`: the final AttnRes mix
-    through `self.norm`, transformers' `language_model.norm` output.
-    """
 
     def __init__(self, model, ids):
         text = model.model.language_model
@@ -225,7 +156,6 @@ class Capture:
             self.states[self.ids[-1]] = output[0].detach().float().clone()
 
     def run(self, call):
-        """Features `(tokens, 4, hidden)` of one forward pass."""
         self.visit, self.on, self.states = 0, True, {}
         try:
             result = call()
@@ -236,8 +166,6 @@ class Capture:
 
 
 def tiny_weights(config, padded_vocab, seed):
-    """Random weights under the published names, scaled to the small sizes;
-    every value exact in bf16."""
     h, heads, kv, dim = config["hidden_size"], config["num_attention_heads"], config["num_key_value_heads"], config["head_dim"]
     inter, rank, layers = config["intermediate_size"], config["markov_rank"], config["num_hidden_layers"]
     shapes = {"fuse_weight": [layers + 1, len(config["target_layer_ids"])]}
@@ -264,7 +192,6 @@ def tiny_weights(config, padded_vocab, seed):
         elif name in ("fuse_weight", "mask_embed"):
             value = noise
         elif name == "markov_head.markov_w1.weight":
-            # Larger, so the previous token moves the chain.
             value = MARKOV_GAIN * noise
         elif name == "markov_head.hidden_out.weight":
             value = MARKOV_GAIN * GAIN * noise / shape[-1] ** 0.5
@@ -287,7 +214,6 @@ def tiny(out):
     if "mtp_config" in published:
         assert published["mtp_config"] == TINY_MTP, "config.json holds a different mtp_config"
     else:
-        # Rewriting with the new key appended changes nothing else.
         assert json.dumps(published, indent=2) + "\n" == config_text
     old = json.loads((out / "reference.json").read_text(encoding="utf-8"))
     model = transformers.Inkling2LoopForConditionalGeneration.from_pretrained(out, dtype=torch.float32).eval()
@@ -296,7 +222,6 @@ def tiny(out):
     prompt = old["prompt"]
     with torch.no_grad():
         result, features = capture.run(lambda: model(input_ids=torch.tensor([prompt])))
-    # The harness reproduces the existing fixture's logits.
     against = (result.logits[0] - torch.tensor(old["prompt_logits"])).abs().max().item()
     print("prompt logits against reference.json %.1e" % against, flush=True)
     assert against < 1e-5
@@ -342,9 +267,6 @@ def tiny(out):
         print("read", n, "anchor", prompt[n], "drafts", c["drafts"], "margin %.2e" % min(c["margins"]))
 
 
-# The published checkpoint, experts paged from the file
-# (from reference_inkling_scores.py).
-
 HELD = 48
 TOP = 5
 SAMPLED = [0, 1, 2, 17, 198, 1000, 4096, 31337, 65535, 100000, 150000, 199999, 200005, 200006, 200057]
@@ -365,7 +287,6 @@ class AsFloat32:
 
 
 class Source:
-    """Byte ranges of the weight file, read without mapping all of it."""
 
     def __init__(self, path):
         self.file = open(path, "rb")
@@ -414,7 +335,6 @@ class Source:
 
 
 class PagedExperts(nn.Module):
-    """`Inkling2LoopExperts` with each expert's weights read when it is hit."""
 
     def __init__(self, config):
         super().__init__()

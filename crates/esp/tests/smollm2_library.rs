@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use eidetic::typed::{TypedPayload, save_typed};
 use eidetic::{ManifestId, ModelLibrary, PrivacyClass, ProvenanceRecord, Timestamp, TrustEnvelope};
 use esp::infer::decoder::DecoderDevice;
@@ -42,7 +36,6 @@ fn library_cpu_matches_independent_greedy_reference() {
 #[test]
 #[ignore = "requires pinned ESP_SMOLLM2_DIR and a discrete GPU"]
 fn library_gpu_matches_independent_greedy_reference() {
-    // The best GPU, its class confirmed: discrete, else integrated.
     let (kind, adapter) = esp::infer::decoder::best_gpu().unwrap();
     library_matches_reference(
         DecoderDevice::wgpu(kind),
@@ -105,7 +98,6 @@ fn library_matches_reference(device: DecoderDevice, loader: &str, adapter: serde
     let provider =
         pollster::block_on(load_library_session(&mut store, row, &device, loader, 16)).unwrap();
     let load_seconds = start.elapsed().as_secs_f64();
-    // The store is not needed during generation.
     drop(store);
     let identity = provider.session_identity().unwrap();
     let mut rows = vec![];

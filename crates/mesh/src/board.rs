@@ -1,25 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The job board — a deterministic, order-independent fold of mesh operations.
-//!
-//! Every peer folds the same op set into the same board, regardless of arrival
-//! order (the `Ledger` pattern): the fold *gathers* posts, claims, and results
-//! first, then *resolves*. The two resolution rules that make convergence hold:
-//!
-//! - **Claim races resolve by lowest claim-operation hash.** Two devices may
-//!   both claim a job before either sees the other's claim; every peer picks
-//!   the same winner because the winner is a pure function of the claim set,
-//!   not of arrival order. (Lapse / reassign on a dead winner is milestone 3.)
-//! - **Only the winner's result is accepted.** A `JobDone` from any other
-//!   author is ignored, so a losing racer's result cannot fork the board.
-//!
-//! A job's identity is its posting operation's hash (content-addressed, like
-//! everything on the DAG).
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use p2panda_core::Operation;
@@ -33,22 +11,14 @@ use crate::retention::JobBoardSnapshot;
 use crate::spec::{JobOutput, JobSpec};
 use crate::wire::{JobKind, MeshEvent, MeshExt, from_operation, verify};
 
-/// A job's identity: the hash of its posting operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct JobId(pub [u8; 32]);
 
-/// Where a job is in its lifecycle. The two terminal states are the two wire
-/// generations: `Done` carries M1's inline bytes, `Committed` carries V2's
-/// content-addressed output record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JobState {
-    /// Posted, no claims yet.
     Posted,
-    /// Claimed; `winner` is the deterministic claim-race winner's author key.
     Claimed { winner: [u8; 32] },
-    /// The winner returned an inline result (M1).
     Done { winner: [u8; 32], result: Vec<u8> },
-    /// The winner committed an output blob honouring the signed grant (V2).
     Committed {
         winner: [u8; 32],
         output: Box<JobOutput>,
@@ -56,7 +26,6 @@ pub enum JobState {
 }
 
 impl JobState {
-    /// The claim-race winner, once one exists.
     pub fn winner(&self) -> Option<[u8; 32]> {
         match self {
             Self::Posted => None,
@@ -66,64 +35,39 @@ impl JobState {
         }
     }
 
-    /// Whether the job has a result, in either generation.
     pub fn is_terminal(&self) -> bool {
         matches!(self, Self::Done { .. } | Self::Committed { .. })
     }
 }
 
-/// One job on the board.
-///
-/// The generation fields are mutually exclusive: an M1 job carries `kind` +
-/// `payload`, a V2 job carries `spec`. `spec` is skipped when absent and `kind`
-/// encodes identically to the pre-V2 field, so a snapshot of M1 jobs still
-/// hashes to the bytes its checkpoint committed to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Job {
     pub id: JobId,
-    /// The M1 kind; `None` for a V2 job.
     pub kind: Option<JobKind>,
-    /// The M1 inline input. `None` for a V2 job, and `None` after an accepted
-    /// checkpoint erases a terminal M1 job's input.
     pub payload: Option<Vec<u8>>,
-    /// The V2 manifest; `None` for an M1 job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec: Option<Box<JobSpec>>,
-    /// The poster's author (verifying) key bytes.
     pub posted_by: [u8; 32],
     pub state: JobState,
-    /// Admissible lease facts, clock-free. Empty unless the spec signed lease
-    /// terms, and skipped when empty so a pre-M3 snapshot keeps its bytes.
     #[serde(default, skip_serializing_if = "LeaseRecord::is_empty")]
     pub lease: LeaseRecord,
-    /// Devices whose claims are eligible for the *next* lease epoch, in
-    /// claim-operation-hash order — so the first still-eligible entry is the
-    /// winner every peer computes. Populated only for leased jobs, which is what
-    /// keeps an unleased job's snapshot bytes where they were.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub next_claimants: Vec<Claimant>,
 }
 
 impl Job {
-    /// Whether this device could still run the job: its input is retained (M1)
-    /// or its manifest is present (V2).
     pub fn is_runnable(&self) -> bool {
         self.spec.is_some() || self.payload.is_some()
     }
 
-    /// The lease envelope this job was posted under, if any.
     pub fn lease_terms(&self) -> Option<&crate::lease::LeaseTerms> {
         self.spec.as_ref().and_then(|spec| spec.lease.as_ref())
     }
 
-    /// Where the lease stands at one observation time. The *only* job question
-    /// that needs a clock, and it takes the reading as an argument.
     pub fn lease_at(&self, at_ms: u64, policy: &LeasePolicy) -> LeasePhase {
         phase_at(&self.lease, self.lease_terms(), at_ms, policy)
     }
 
-    /// Who would win the next epoch for a grant authored at `at_ms` — the same
-    /// answer the fold will reach when that grant arrives.
     pub fn next_holder(&self, at_ms: u64) -> Option<[u8; 32]> {
         self.next_claimants
             .iter()
@@ -131,7 +75,6 @@ impl Job {
             .map(|claimant| claimant.author)
     }
 
-    /// Whether `me` has already proposed itself for the next epoch.
     pub fn has_claimed(&self, me: &[u8; 32]) -> bool {
         self.next_claimants
             .iter()
@@ -139,17 +82,12 @@ impl Job {
     }
 }
 
-/// The folded board: every known job, keyed (and so ordered) by id.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JobBoard {
     jobs: BTreeMap<JobId, Job>,
     devices: DeviceDirectory,
 }
 
-/// A device eligible for the next lease epoch, with the instant it proposed
-/// itself. The instant matters: a grant is judged against the field that
-/// existed when it was authored, so a worker must not try to grant on the
-/// strength of a claim signed later than its own clock reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claimant {
     pub author: [u8; 32],
@@ -157,15 +95,6 @@ pub struct Claimant {
 }
 
 impl JobBoard {
-    /// Fold a set of operations into a board. Order-independent: gathers
-    /// everything, then resolves claims and results. Ops that fail header or
-    /// body-commitment verification, decode, or address a different mesh are
-    /// skipped (the sync drain verifies too; this is defence in depth for
-    /// direct callers).
-    ///
-    /// The signature half of that check is now structural rather than
-    /// re-tested: `Header::decode` verifies before yielding a header, so an
-    /// unverified `Operation` cannot be constructed to pass in.
     pub fn fold<'a, I>(mesh_id: [u8; 32], ops: I) -> Self
     where
         I: IntoIterator<Item = &'a Operation<MeshExt>>,
@@ -173,32 +102,19 @@ impl JobBoard {
         Self::fold_from_snapshot(mesh_id, &JobBoardSnapshot::default(), ops)
     }
 
-    /// Replay a retained checkpoint plus the operations after its frontier.
     pub fn fold_from_snapshot<'a, I>(mesh_id: [u8; 32], snapshot: &JobBoardSnapshot, ops: I) -> Self
     where
         I: IntoIterator<Item = &'a Operation<MeshExt>>,
     {
-        // Gather phase.
         let mut posted: BTreeMap<JobId, Posted> = BTreeMap::new();
-        // job → claim-op-hash → claimant. BTreeMap keys give the deterministic
-        // winner (lowest claim-op hash) for free; the signed `at_ms` is what
-        // makes a claim eligible for a later lease epoch.
         let mut claims: BTreeMap<JobId, BTreeMap<[u8; 32], ClaimFact>> = BTreeMap::new();
-        // job → author → result, in whichever generation the author wrote.
         let mut results: BTreeMap<JobId, BTreeMap<[u8; 32], ResultRecord>> = BTreeMap::new();
-        // job → lease facts, assembled per job once its spec is known.
         let mut leases: BTreeMap<JobId, GatheredJobLeases> = BTreeMap::new();
-        // Lease records carried in from a checkpoint, topped up by the tail.
         let mut retained: BTreeMap<JobId, LeaseRecord> = BTreeMap::new();
-        // Which device is behind each author key.
         let mut devices = snapshot.devices.clone().unwrap_or_default();
-        // Presented documents, taken once every operation is gathered.
         let mut persona_documents = BTreeSet::new();
         let mut device_documents = BTreeSet::new();
 
-        // Seed the gather maps from the accepted checkpoint. The all-zero
-        // synthetic claim key sorts before any real operation hash, preserving
-        // a winner already resolved at the checkpoint frontier.
         for job in &snapshot.jobs {
             posted.insert(
                 job.id,
@@ -266,9 +182,6 @@ impl JobBoard {
                     );
                 },
                 MeshEvent::JobPostedV2 { spec, .. } => {
-                    // Defence in depth: the store refuses a malformed spec
-                    // before it is ever persisted, so this only fires for a
-                    // direct caller folding unvetted operations.
                     if spec.validate().is_err() {
                         continue;
                     }
@@ -389,14 +302,12 @@ impl JobBoard {
                     );
                 },
                 MeshEvent::DeviceAttested { attestation } => {
-                    // Defence in depth behind the store's admission check.
                     devices.admit(author, &attestation);
                 },
                 MeshEvent::DevicePresented {
                     persona_document,
                     device_document,
                 } => {
-                    // Defence in depth behind the store's admission check.
                     if crate::directory::presents(
                         author,
                         named,
@@ -415,7 +326,6 @@ impl JobBoard {
 
         devices.take_presented(persona_documents, device_documents);
 
-        // Resolve phase.
         let mut jobs = BTreeMap::new();
         for (id, post) in posted {
             let winner = claims
@@ -426,8 +336,6 @@ impl JobBoard {
             let job_claims = claims.get(&id).unwrap_or(&empty_claims);
             let gathered = leases.remove(&id).unwrap_or_default();
 
-            // Leases resolve first: on a leased job the terminal state is
-            // whichever epoch completed, not whoever won the first claim.
             let leased = post
                 .spec
                 .as_deref()
@@ -436,7 +344,6 @@ impl JobBoard {
                 Some(spec) if leased => gathered.resolve(retained.remove(&id), spec, job_claims),
                 _ => LeaseRecord::default(),
             };
-            // Who could take the next epoch, in the order every peer agrees on.
             let next_claimants = match (leased, lease.next_epoch()) {
                 (true, Some((_, from_ms))) => job_claims
                     .values()
@@ -480,9 +387,6 @@ impl JobBoard {
         Self { jobs, devices }
     }
 
-    /// Every job's lease phase at one observation time — the `board.at(t)` the
-    /// plan asks for. The fold above never reads a clock; this is where one
-    /// enters, as an argument.
     pub fn at<'a>(
         &'a self,
         at_ms: u64,
@@ -493,33 +397,26 @@ impl JobBoard {
             .map(move |job| (job.id, job.lease_at(at_ms, policy)))
     }
 
-    /// One job's lease phase at an observation time.
     pub fn phase_at(&self, id: JobId, at_ms: u64, policy: &LeasePolicy) -> Option<LeasePhase> {
         self.job(id).map(|job| job.lease_at(at_ms, policy))
     }
 
-    /// All jobs, in id order.
     pub fn jobs(&self) -> impl Iterator<Item = &Job> {
         self.jobs.values()
     }
 
-    /// One job by id.
     pub fn job(&self, id: JobId) -> Option<&Job> {
         self.jobs.get(&id)
     }
 
-    /// Which devices have said who they are. A host turns a master key into a
-    /// transport address; the mesh stops at the key so it stays transport-free.
     pub fn devices(&self) -> &DeviceDirectory {
         &self.devices
     }
 
-    /// How many jobs the board knows.
     pub fn len(&self) -> usize {
         self.jobs.len()
     }
 
-    /// Whether the board is empty.
     pub fn is_empty(&self) -> bool {
         self.jobs.is_empty()
     }
@@ -640,7 +537,6 @@ mod tests {
         let b = JobBoard::fold(MESH, [&claim2, &posted, &claim1]);
         assert_eq!(a, b, "fold is order-independent");
 
-        // The winner is the lowest claim-op hash, computed not assumed.
         let expected = if claim1.hash.as_bytes() < claim2.hash.as_bytes() {
             author(&w1)
         } else {
@@ -690,7 +586,6 @@ mod tests {
             &w1
         };
 
-        // The loser races a result in; the board must not accept it.
         let loser_done = to_operation(
             loser_kp,
             MESH,
@@ -833,8 +728,6 @@ mod tests {
             None,
         );
 
-        // Each of these is signed by the claim winner and still refused: the
-        // grant, not the signature, is what bounds a result.
         let renamed = {
             let mut o = v2_output(b"x");
             o.name = "somewhere-else".to_string();
@@ -877,7 +770,6 @@ mod tests {
     fn a_result_from_the_other_generation_is_ignored() {
         let asker = keypair(1);
         let worker = keypair(2);
-        // An inline result cannot close a V2 job...
         let v2 = post_v2(&asker, v2_spec());
         let v2_id = JobId(*v2.hash.as_bytes());
         let claim = to_operation(
@@ -909,7 +801,6 @@ mod tests {
             }
         );
 
-        // ...and a committed output cannot close an M1 job.
         let m1 = post(&asker, 0, None);
         let m1_id = JobId(*m1.hash.as_bytes());
         let m1_claim = to_operation(
@@ -1020,8 +911,6 @@ mod tests {
         assert_eq!(expected.len(), 2);
         assert!(expected.jobs().all(|job| job.state.is_terminal()));
 
-        // Every rotation, plus the full reversal: arrival order is irrelevant
-        // to a mixed-generation replica just as it is to a single-generation one.
         for shift in 0..ops.len() {
             let mut rotated = ops;
             rotated.rotate_left(shift);
@@ -1034,9 +923,6 @@ mod tests {
 
     #[test]
     fn an_m1_only_snapshot_still_hashes_to_its_pre_v2_bytes() {
-        // A stored checkpoint commits to `canonical_bytes()`. If the V2 fields
-        // changed that encoding for legacy jobs, every M1 checkpoint on disk
-        // would fail its own snapshot-reference check on the next validate.
         #[derive(Serialize)]
         enum LegacyJobState {
             #[allow(dead_code)]

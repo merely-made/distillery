@@ -1,28 +1,8 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Sparse-vs-dense parity for the lexical lane, plus the `#[ignore]`d scale
-//! receipt behind it.
-//!
-//! The claim under test is stronger than "close": the sparse path omits only
-//! terms worth exactly `0.0`, and visits the rest in the same ascending-index
-//! order as the dense path, so every float it produces is bit-identical.
-//! Tolerance is therefore **zero** — the assertions compare `f32::to_bits`.
-//!
-//! Ranking is identical too, and for a separate reason: `nearest` breaks equal
-//! scores by key, so neither index's result depends on hash-map iteration
-//! order. The assertions below compare whole ranked lists, keys included.
-
 use esp::embed::{
     EmbeddingProvider, LexicalEmbeddingProvider, RECOMMENDED_DIMENSIONS_SHORT_TEXT,
     SimilarityMetric, SparseIndex, SparseVector, VectorIndex,
 };
 
-/// A mixed corpus: ASCII, Unicode, repeated tokens, punctuation, empty and
-/// token-free texts, long and one-word texts.
 fn corpus() -> Vec<&'static str> {
     vec![
         "rust async runtime",
@@ -62,7 +42,6 @@ fn providers() -> Vec<(String, LexicalEmbeddingProvider)> {
     out
 }
 
-/// Bit-for-bit equality of two float vectors.
 fn bits_equal(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
 }
@@ -78,7 +57,6 @@ fn sparse_to_dense_is_bit_identical_over_a_mixed_corpus() {
                 bits_equal(&sparse.to_dense(), &dense),
                 "dense/sparse divergence at {setting} on {text:?}"
             );
-            // And the trait's batch form agrees with the singular one.
             let batch = provider.embed_sparse(&[text]).unwrap().unwrap();
             assert_eq!(batch[0], sparse);
         }
@@ -92,7 +70,6 @@ fn sparse_holds_only_the_occupied_buckets() {
     let dense = provider.embed_one("rust async runtime").unwrap();
     assert_eq!(sparse.len(), 3);
     assert_eq!(dense.iter().filter(|&&x| x != 0.0).count(), 3);
-    // 8 bytes per entry against 4 bytes per dimension.
     assert_eq!(sparse.heap_bytes(), 24);
     assert_eq!(dense.len() * 4, 16_384);
 }
@@ -187,8 +164,6 @@ fn nearest_agrees_between_the_dense_and_sparse_indexes() {
                 .unwrap();
             assert_eq!(dense_hits.len(), sparse_hits.len());
 
-            // Key *and* score at every rank, ties included — no tolerance and
-            // no set comparison to hide a swap behind.
             for (rank, (d, s)) in dense_hits.iter().zip(&sparse_hits).enumerate() {
                 assert_eq!(d.0, s.0, "key at rank {rank} for {query:?} at {setting}");
                 assert_eq!(
@@ -197,7 +172,6 @@ fn nearest_agrees_between_the_dense_and_sparse_indexes() {
                     "score at rank {rank} for {query:?} at {setting}"
                 );
             }
-            // And the top-10 prefix, which is what a caller reads.
             let cut = 10.min(dense_hits.len());
             assert_eq!(
                 dense_hits[..cut],
@@ -258,7 +232,6 @@ fn collision_rate_is_measurable_and_falls_as_dimensions_rise() {
         );
         previous = stats.collision_rate;
     }
-    // The documented range is a constant a caller can read, not folklore.
     assert_eq!(*RECOMMENDED_DIMENSIONS_SHORT_TEXT.start(), 256);
     assert_eq!(*RECOMMENDED_DIMENSIONS_SHORT_TEXT.end(), 512);
     let recommended =
@@ -280,11 +253,6 @@ fn hashing_stats_on_an_empty_corpus_is_zero() {
     assert_eq!(stats.collision_rate, 0.0);
 }
 
-// --- the scale receipt --------------------------------------------------
-
-/// 42k synthetic titles, dense against sparse, at 4,096 and at 512 dimensions.
-///
-/// `cargo test -p esp --release --test sparse_dense_parity -- --ignored --nocapture`
 #[test]
 #[ignore = "measurement, not a correctness gate; run with --release --nocapture"]
 fn sparse_vs_dense_scale_receipt() {
@@ -293,8 +261,6 @@ fn sparse_vs_dense_scale_receipt() {
     const PAGES: usize = 42_000;
     const QUERIES: usize = 100;
     const TOP_K: usize = 10;
-    // One rank past the cut, so a tie straddling rank 10 can be recognised
-    // rather than blamed on the representation.
     const PROBE_K: usize = TOP_K + 1;
 
     let titles = synthetic_titles(PAGES);
@@ -314,7 +280,6 @@ fn sparse_vs_dense_scale_receipt() {
         let provider = LexicalEmbeddingProvider::new(dims).unwrap();
         let stats = provider.hashing_stats(titles.iter().map(String::as_str));
 
-        // Dense.
         let mut dense_index = VectorIndex::<u32>::new(dims, provider.metric());
         let start = Instant::now();
         for (id, title) in titles.iter().enumerate() {
@@ -335,7 +300,6 @@ fn sparse_vs_dense_scale_receipt() {
         let dense_query = start.elapsed().as_secs_f64() * 1e3;
         let dense_bytes = dims * 4;
 
-        // Sparse.
         let mut sparse_index = SparseIndex::<u32>::new(dims, provider.metric());
         let start = Instant::now();
         for (id, title) in titles.iter().enumerate() {
@@ -357,9 +321,6 @@ fn sparse_vs_dense_scale_receipt() {
         let sparse_heap: usize = sparse_index.iter().map(|(_, v)| v.heap_bytes()).sum();
         let sparse_bytes = sparse_heap as f64 / PAGES as f64 + 32.0;
 
-        // Key and score at every rank must agree exactly. A tie straddling the
-        // cut used to let the top-10 diverge; the key tiebreak in `nearest`
-        // closed that, so `cut_ties` is now reported, not excused.
         let mut identical = 0usize;
         let mut cut_ties = 0usize;
         for (d, s) in dense_tops.iter().zip(&sparse_tops) {
@@ -410,8 +371,6 @@ fn sparse_vs_dense_scale_receipt() {
     }
 }
 
-/// Deterministic, title-shaped synthetic corpus: a handful of words drawn from
-/// a small vocabulary, in the shape of browser page titles.
 fn synthetic_titles(count: usize) -> Vec<String> {
     const WORDS: [&str; 32] = [
         "rust", "async", "runtime", "docs", "guide", "issue", "pull", "request", "search",
@@ -432,7 +391,6 @@ fn synthetic_titles(count: usize) -> Vec<String> {
             let mut words: Vec<&str> = (0..len)
                 .map(|_| WORDS[(next() % WORDS.len() as u64) as usize])
                 .collect();
-            // A per-page unique token, as a real title's distinguishing noun.
             let unique = format!("page{i}");
             words.push(&unique);
             words.join(" ")

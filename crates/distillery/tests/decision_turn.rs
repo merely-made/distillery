@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One real decision turn (decision-driver plan, P1): Qwen3-0.6B on Burn
-//! chooses among operations given as a JSON Schema, and the recorded tokens
-//! replay to the same decision.
-//!
-//! Ignored: the checkpoint is a 1.5 GB local artifact. On the discrete GPU:
-//!
-//! `ESP_QWEN3_DIR=/path/to/Qwen3-0.6B cargo test -p distillery --features decision,inference-gpu --test decision_turn -- --ignored --nocapture`
-//!
-//! `ESP_DECISION_CPU=1` runs the same turn on the CPU backend. The test
-//! asserts the turn's contract, not the quality of the model's choice.
 #![cfg(all(feature = "decision", feature = "inference-gpu"))]
 
 use distillery::decision::{ModelDecider, chat_prompt};
@@ -78,7 +62,6 @@ fn qwen3_makes_one_schema_bound_decision_that_replays() {
             "op": {"const": "brief"},
             "order": {"type": "array", "minItems": 2, "maxItems": 3,
                       "items": {"type": "integer", "minimum": 0, "maximum": 2}}}});
-    // The model's own chat template (D8), from its pinned tokenizer config.
     let render = chat_prompt(
         &artifact(
             &dir,
@@ -127,22 +110,18 @@ fn qwen3_makes_one_schema_bound_decision_that_replays() {
     assert!(decision.provider.starts_with(MODEL_ID));
     assert!(decision.checkpoint.session.is_some());
 
-    // The recorded tokens reproduce the decision without a model choice.
     assert_eq!(
         decider.replay(&operations, &decision.checkpoint).unwrap(),
         decision
     );
-    // Greedy generation is repeatable.
     let again = decider.decide(context, &operations, 32).unwrap();
     assert_eq!(again.checkpoint.token_ids, decision.checkpoint.token_ids);
 
-    // A record that is cut short, or offered under other operations, is refused.
     let mut cut = decision.checkpoint.clone();
     cut.token_ids.pop();
     assert!(decider.replay(&operations, &cut).is_err());
     let narrower = json!({"type": "object", "additionalProperties": false, "required": ["op"],
                           "properties": {"op": {"const": "stop"}}});
     assert!(decider.replay(&narrower, &decision.checkpoint).is_err());
-    // A turn too short for any decision fails rather than returning a fragment.
     assert!(decider.decide(context, &operations, 3).is_err());
 }

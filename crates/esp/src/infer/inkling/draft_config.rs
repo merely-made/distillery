@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The prediction head's `mtp_config`. What vLLM's
-//! `Inkling2DSparkConfig.from_target` refuses is refused here, and so is any
-//! key this crate does not know (vLLM `vllm/models/inkling2/configs.py` at
-//! commit `eca2dfec`, Apache-2.0).
-
 use serde::{Deserialize, Serialize};
 
 use super::config::TextConfig;
@@ -29,21 +18,15 @@ pub struct DraftConfig {
     pub rope_theta: f64,
     pub local_layer_ids: Vec<usize>,
     pub sliding_window_size: usize,
-    /// The anchor and the masks after it; one pass drafts `block_size - 1`
-    /// tokens. vLLM's default when absent.
     #[serde(default = "default_block_size")]
     pub block_size: usize,
     pub markov_rank: usize,
     pub markov_head_type: String,
-    /// Main-model layer visits (loop passes counted) whose running block state
-    /// is read, then the number of visits, which stands for the final-norm
-    /// output.
     pub target_layer_ids: Vec<usize>,
     #[serde(default)]
     pub q_bias: bool,
     #[serde(default)]
     pub o_bias: bool,
-    /// Dropped by vLLM; kept here only so the file parses.
     #[serde(default)]
     pub torch_dtype: Option<String>,
     #[serde(default)]
@@ -57,17 +40,14 @@ fn default_block_size() -> usize {
 }
 
 impl DraftConfig {
-    /// Whether draft layer `layer` sees only a window of the context.
     pub fn is_local(&self, layer: usize) -> bool {
         self.local_layer_ids.contains(&layer)
     }
 
-    /// Tokens one pass drafts.
     pub fn drafted(&self) -> usize {
         self.block_size - 1
     }
 
-    /// The main-model visits captured before they run (all but the last id).
     pub fn captured_visits(&self) -> &[usize] {
         &self.target_layer_ids[..self.target_layer_ids.len() - 1]
     }
@@ -116,7 +96,6 @@ impl DraftConfig {
         if self.local_layer_ids.iter().any(|&layer| layer >= self.num_hidden_layers) {
             return Err(bad_config("mtp_config local_layer_ids names a layer that does not exist"));
         }
-        // vLLM refuses to serve a context longer than the head's positions.
         if text.model_max_length > self.max_position_embeddings {
             return Err(bad_config("mtp_config max_position_embeddings is below the text model's context"));
         }

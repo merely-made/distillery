@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Owner-gated evidence brief admission into the existing GraphSession writer.
-//! The operation record, journal and addressable publication share one storage
-//! transaction. This adapter supplies no custody or human authority of its own.
-
 use crate::GraphSession;
 use crate::workshop::{Error, revalidate_acceptance, validate_proposal};
 use crate::alembic::workshop::{Acceptance, Owner, Passage, Proposal, Receipt, Source};
@@ -29,7 +19,6 @@ fn failure(error: impl std::fmt::Display) -> Error {
     Error::Store(error.to_string())
 }
 
-/// Stable durable graph and change-log head, including across reopening.
 pub fn revision<B: LegacyTransactionBackend + Clone>(
     session: &GraphSession<B>,
 ) -> Result<String, Error> {
@@ -76,8 +65,6 @@ pub(crate) fn identifiers(acceptance: &Acceptance) -> (Uuid, String, String) {
     (Uuid::from_bytes(bytes), iri, resource.to_string())
 }
 
-/// The original created note surface. Other surfaces showing its Resource do
-/// not replace this identity when routing an operation's result.
 pub fn result_surface(acceptance: &Acceptance) -> Uuid {
     identifiers(acceptance).0
 }
@@ -118,8 +105,6 @@ fn recover(
     })
 }
 
-/// Recover an exact previously committed operation, independent of later graph
-/// changes or an elapsed deadline. A conflicting identity is refused.
 pub async fn query<B: LegacyTransactionBackend + Clone>(
     session: &GraphSession<B>,
     owner: &Owner,
@@ -140,9 +125,6 @@ pub async fn query<B: LegacyTransactionBackend + Clone>(
         .transpose()
 }
 
-/// Commit a new accepted note after the host's current custody decision. Exact
-/// replays recover first; the caller must supply a fresh custody observation and
-/// re-enter this gate after any intervening authority or custody change.
 pub async fn commit<B: LegacyTransactionBackend + Clone>(
     session: &mut GraphSession<B>,
     owner: &Owner,
@@ -182,7 +164,6 @@ pub async fn commit<B: LegacyTransactionBackend + Clone>(
         custody_open,
     )?;
     let GraphPreparation::New { deltas, .. } = prepared else {
-        // GraphSession's independent durable ledger is authoritative here.
         return Err(Error::Conflict);
     };
     let verify_owner = owner.clone();
@@ -215,8 +196,6 @@ pub async fn commit<B: LegacyTransactionBackend + Clone>(
 
 const OPERATION_FACET: &str = "mere.alembic.evidence-brief.operation/v1";
 
-/// A prepared edit is not a storage acknowledgement. The owner installs the
-/// candidate and returns its receipt only after its atomic save succeeds.
 pub enum GraphPreparation {
     Existing(Receipt),
     New {
@@ -245,12 +224,8 @@ pub(crate) fn require_complete(graph: &Graph) -> Result<(), Error> {
     Ok(())
 }
 
-/// A complete snapshot content token; the owner must serialize all mutations
-/// between observing this token and atomically replacing its graph snapshot.
 pub fn graph_revision(graph: &Graph) -> Result<String, Error> {
     require_complete(graph)?;
-    // Snapshot reconstruction synthesizes visit times and imports legacy
-    // defaults. Replace those with the exact authoritative facet sidecar.
     let mut normalized =
         Graph::try_from_recorded_snapshot(&graph.to_snapshot_at(0)).map_err(failure)?;
     normalized
@@ -264,9 +239,6 @@ pub fn graph_revision(graph: &Graph) -> Result<String, Error> {
     .to_string())
 }
 
-/// Inspect the separate operation Resource in a saved owner graph. Ordinary
-/// note deletion leaves it intact. The owner must retain the ledger Resource
-/// against explicit removal or replacement while reconciliation is required.
 pub fn query_graph(
     graph: &Graph,
     owner: &Owner,
@@ -310,10 +282,6 @@ pub fn query_graph(
     }))
 }
 
-/// Refuse deletion or replacement of existing operation evidence. A graph-only
-/// owner must call this on every candidate (including undo and GC), with the
-/// comparison serialized against its atomic snapshot replacement. This helper
-/// does not install a kernel-wide retention policy or protect other writers.
 pub fn preserve_graph_operations(before: &Graph, after: &Graph) -> Result<(), Error> {
     require_complete(before)?;
     require_complete(after)?;
@@ -337,8 +305,6 @@ pub fn preserve_graph_operations(before: &Graph, after: &Graph) -> Result<(), Er
     Ok(())
 }
 
-/// Whether the created Resource still has its original shown note surface.
-/// This is a current graph observation, separate from the durable receipt.
 pub fn graph_result_present(graph: &Graph, acceptance: &Acceptance) -> bool {
     let (surface, _, resource) = identifiers(acceptance);
     graph
@@ -347,9 +313,6 @@ pub fn graph_result_present(graph: &Graph, acceptance: &Acceptance) -> bool {
         .is_some_and(|id| id.to_string() == resource)
 }
 
-/// Validate and stage the shared note effect for an existing graph owner.
-/// The caller supplies its actual graph and session identities and serializes
-/// the authority/custody decision with the eventual durable save.
 pub fn prepare_graph(
     graph: &Graph,
     owner: &Owner,
@@ -438,8 +401,6 @@ pub fn prepare_graph(
     Ok(GraphPreparation::New { deltas, receipt })
 }
 
-/// Check the newly staged Resource, shown surface and retained Djot before the
-/// owner commits a prepared effect. This is not a persistence acknowledgement.
 pub fn verify_graph_effect(
     graph: &Graph,
     owner: &Owner,
@@ -474,8 +435,6 @@ pub fn verify_graph_effect(
     Ok(())
 }
 
-/// Read an actual retained body only after the owner authorizes its exact surface
-/// and Resource as public. Presentation metadata alone is not that authority.
 pub fn capture_public_source<B: LegacyTransactionBackend + Clone>(
     session: &GraphSession<B>,
     owner: &Owner,
@@ -497,8 +456,6 @@ pub fn capture_public_source<B: LegacyTransactionBackend + Clone>(
     )
 }
 
-/// Capture an owner-authorized public retained body from a graph without a
-/// GraphSession. The caller must verify that owner names its live workspace.
 pub fn capture_graph_public_source(
     graph: &Graph,
     owner: &Owner,
@@ -574,8 +531,6 @@ mod tests {
         }
         assert_eq!(a.node_count(), b.node_count());
         assert_ne!(graph_revision(&a).unwrap(), graph_revision(&b).unwrap());
-        // A recorded graph is the snapshot plus its facet sidecar. Snapshot
-        // reconstruction alone assigns a new wall-clock visit timestamp.
         let facet_id = periplus::FacetId::new(kernel::graph::node_facets::VISIT_HISTORY);
         let sentinel = serde_json::json!({"last_visited_ms": 1, "last_session_visited": 7});
         let mut facets = a.facets().clone();
@@ -597,8 +552,6 @@ mod tests {
             graph_revision(&restored).unwrap()
         );
 
-        // A missing visit facet must not become a new clock-dependent value
-        // just because revision preparation reconstructs the snapshot.
         let mut absent = a.facets().clone();
         absent.remove(&id, &facet_id);
         a.install_facets(absent.clone()).unwrap();

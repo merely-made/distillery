@@ -1,23 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Gate H0's receipt: two **supervised** hosts over real iroh peers.
-//!
-//! M3 proved this story with a test authoring lease events by hand. Here nobody
-//! drives the protocol: two `MeshHost`s tick, and the claim, the grant, the
-//! heartbeat, the reclaim and the handover all come out of the supervisors'
-//! own decisions.
-//!
-//! The clock is manual, so lease boundaries land where the test says. Execution
-//! is not: the delayed resource really sleeps, on a real task, off the holder's
-//! decision loop — which is the property under test.
-//!
-//! Blob delivery is gate H1, so the input is staged on both devices. This
-//! receipt is about supervision, not about who moved the bytes.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -37,7 +17,6 @@ use std::collections::BTreeSet;
 use transport::IrohTransport;
 
 const MESH: [u8; 32] = [0x4d; 32];
-/// Long enough that the run cannot finish before the owner reclaims it.
 const UNITS: u64 = 40;
 const LEASE_MS: u64 = 600_000;
 const HEARTBEAT_MS: u64 = 60_000;
@@ -51,10 +30,6 @@ fn keypair(seed: u8) -> Ed25519Keypair {
         .unwrap()
 }
 
-/// A registry offering only the rehearsal resource. `unit_delay_ms` changes how
-/// long the run takes and nothing about what it produces — timing is not part
-/// of the resource's contract, which is why both hosts can use different values
-/// and still be the same `mesh.delayed/v1`.
 fn registry(unit_delay_ms: u64) -> ResourceRegistry {
     let mut registry = ResourceRegistry::new();
     registry
@@ -75,8 +50,6 @@ fn leased_spec() -> JobSpec {
     .leased(LeaseTerms::new(LEASE_MS, HEARTBEAT_MS))
 }
 
-/// A device that will not take this job at all, so the claim race has one
-/// entrant and the receipt is deterministic.
 fn abstaining() -> DevicePolicy {
     DevicePolicy {
         allowed_resources: BTreeSet::from([ResourceId::parse("mesh.echo/v1").unwrap()]),
@@ -134,8 +107,6 @@ async fn two_peers() -> (IrohOverlay, IrohOverlay) {
     (alice, bob)
 }
 
-/// One supervised device: its own store, sync session, blob space and
-/// conditions, sharing the ring's clock.
 async fn spawn_host(
     transport: &IrohOverlay,
     keypair: Ed25519Keypair,
@@ -162,8 +133,6 @@ async fn spawn_host(
     (MeshHost::new(synced, mesh::MeshAuthor::in_process(&keypair), config), conditions)
 }
 
-/// Tick both hosts until `done` holds over everything either has done. Ticking
-/// both each round is what lets sync make progress.
 async fn pump(
     alice: &mut Host,
     bob: &mut Host,
@@ -201,12 +170,8 @@ async fn a_reclaimed_host_stops_before_it_says_so_and_the_other_finishes() {
     let alice_me = alice_kp.public_key().to_bytes();
     let bob_me = bob_kp.public_key().to_bytes();
 
-    // Alice posts but abstains from working, so Bob is the only entrant. Her
-    // zero-delay registry is the same resource: it will produce the same bytes.
     let (mut alice, _alice_conditions) =
         spawn_host(&alice_t, alice_kp.clone(), clock.clone(), abstaining(), 0).await;
-    // Bob lends only while genuinely spare — `permissive()` would lend
-    // unconditionally, and a device that never withholds never reclaims.
     let (mut bob, bob_conditions) = spawn_host(
         &bob_t,
         bob_kp,
@@ -230,8 +195,6 @@ async fn a_reclaimed_host_stops_before_it_says_so_and_the_other_finishes() {
         .expect("alice posts a lendable job");
     let id = JobId(*posted.hash.as_bytes());
 
-    // 1. Bob claims, grants himself the lease, and starts — nobody authored a
-    //    lease event by hand.
     let (_, b) = pump(&mut alice, &mut bob, "bob starts the job", |_, b| {
         b.iter().any(|s| matches!(s, Step::Started { .. }))
     })
@@ -250,7 +213,6 @@ async fn a_reclaimed_host_stops_before_it_says_so_and_the_other_finishes() {
         "the lease is live"
     );
 
-    // 2. The run is off the decision loop: Bob keeps ticking while it advances.
     let mut moved = false;
     for _ in 0..60 {
         bob.tick().await.expect("bob ticks while working");
@@ -262,7 +224,6 @@ async fn a_reclaimed_host_stops_before_it_says_so_and_the_other_finishes() {
     }
     assert!(moved, "the supervisor kept ticking while the job ran");
 
-    // 3. A heartbeat carries what the run actually reported, not a constant.
     clock.advance(HEARTBEAT_MS + 1_000);
     let mut beat = None;
     for _ in 0..20 {
@@ -282,7 +243,6 @@ async fn a_reclaimed_host_stops_before_it_says_so_and_the_other_finishes() {
         "the heartbeat reported real progress: {beat:?}"
     );
 
-    // 4. The human comes back to Bob's keyboard.
     bob_conditions.in_use();
     let steps = bob.tick().await.expect("bob ticks");
     assert!(
@@ -294,8 +254,6 @@ async fn a_reclaimed_host_stops_before_it_says_so_and_the_other_finishes() {
         "no revoke while the run is still stopping — the board still shows it held"
     );
 
-    // 5. Only once the run lets go does the revoke go out, and it says how far
-    //    the work had got.
     let mut stopped_at = None;
     for _ in 0..60 {
         for step in bob.tick().await.expect("bob ticks") {
@@ -332,10 +290,6 @@ async fn a_reclaimed_host_stops_before_it_says_so_and_the_other_finishes() {
         "a device fact, not a failed worker"
     );
 
-    // 6. Alice's owner allows the resource. She is only let in once her *own*
-    //    board has the reclaim: a device that grants on a board which has not
-    //    caught up wins locally, loses to the real winner later, and throws the
-    //    work away — correct, but not what this receipt is measuring.
     clock.advance(1_000);
     let now = clock.now_ms();
     let mut caught_up = false;
@@ -361,7 +315,6 @@ async fn a_reclaimed_host_stops_before_it_says_so_and_the_other_finishes() {
         "alice took a fresh epoch rather than inheriting bob's lease: {a:#?}"
     );
 
-    // 7. Both boards converge on the same terminal state, under the new lease.
     let mut converged = false;
     for _ in 0..200 {
         alice.tick().await.expect("alice ticks");

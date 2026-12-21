@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The two limit profiles (decision-driver D15): a model-free run keeps
-//! the pre-P2 limits and is never given a reservation or a driver; a model
-//! run reserves exactly its cap at every proposing intent.
-
 use super::*;
 
 fn failed_turn(correlation: Correlation) -> Observation {
@@ -34,8 +24,6 @@ fn the_proposing_step_reserves_its_cap_at_intent_and_servitor_refuses_an_unaffor
         shop.observe(evaluate(zero).unwrap(), &Granted, 2)
             .await
             .unwrap();
-        // Every proposing attempt reserves the cap at intent, an interrupted
-        // one included: the interrupted attempt and its retry take all 64.
         shop.dispatch(1, &Granted, 3).await.unwrap();
         assert_eq!(shop.view(Some(1)).await.unwrap().usage.tokens, 32);
         shop.interrupt(1, 4).await.unwrap();
@@ -44,8 +32,6 @@ fn the_proposing_step_reserves_its_cap_at_intent_and_servitor_refuses_an_unaffor
         shop.observe(failed_turn(retry.correlation), &Granted, 6)
             .await
             .unwrap();
-        // The failure leaves a retry and a decision, but no tokens: Servitor
-        // refuses the third reservation and the run's budget is exhausted.
         let view = shop.view(Some(1)).await.unwrap();
         assert_eq!(view.phase, RunStatus::Ready(proposing(2)));
         assert_eq!((view.usage.decisions, view.usage.tokens), (3, 64));
@@ -104,7 +90,6 @@ fn a_run_begun_without_a_driver_is_never_given_reservations_or_a_driver() {
         let one = shop.dispatch(1, &Granted, 3).await.unwrap();
         assert_eq!(shop.view(Some(1)).await.unwrap().usage.tokens, 0);
 
-        // A driver's result or failure is refused on a model-free run.
         let driven = propose_with(&Scripted::new([brief(&[0, 1])]), one.clone(), 32).unwrap();
         assert_eq!(
             shop.observe(driven.observation, &Granted, 4).await,
@@ -116,7 +101,6 @@ fn a_run_begun_without_a_driver_is_never_given_reservations_or_a_driver() {
             Err(Error::Invalid("failed turn"))
         );
 
-        // A host with a decider will not resume it, and never asks its driver.
         shop.lifecycle(Control::Pause, &Granted, 5).await.unwrap();
         let counted = Counted::new([Ok(brief(&[0, 1]))]);
         let (mut host, _wake) = rig(&store, counted.clone(), 32);
@@ -134,7 +118,6 @@ fn a_run_begun_without_a_driver_is_never_given_reservations_or_a_driver() {
         ));
         assert_eq!(counted.calls(), 0);
 
-        // A reservation written into its journal is refused at load.
         tamper(&shop, &store, |run| {
             for entry in &mut run.entries {
                 if let Entry::Intent {
@@ -180,7 +163,6 @@ fn load_accepts_only_the_two_profiles_and_reservations_that_agree() {
         };
         let base = good.runs[0].clone();
 
-        // A cap the reservations disagree with: limit 128 says cap 64.
         let mut other = base.clone();
         other.limits = model_limits(64).unwrap();
         put(other).await;
@@ -188,7 +170,6 @@ fn load_accepts_only_the_two_profiles_and_reservations_that_agree() {
             shop.view(Some(1)).await,
             Err(Error::Invalid("token reservation"))
         );
-        // Neither profile: an odd token limit, or a model run's other limits.
         for limits in [
             Limits {
                 tokens: 65,

@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The resource adapter seam: what a mesh resource is, and how it is driven.
-//!
-//! An adapter supplies stable identities, the capability it needs, preparation
-//! through the restricted namespace, execution under a host-owned control
-//! handle, and the verification class its output may claim. It does **not**
-//! read the mesh store, inspect the OS, choose a device, or mutate the board —
-//! and it does not write its own output either: [`execute`](MeshResource::execute)
-//! returns bytes, and the runner commits them through the grant.
-//!
-//! Both phases are async on purpose. Blob access is async, so a synchronous
-//! seam would force a `block_on` inside an adapter; and a long-running resource
-//! arriving with the M3 scheduler must not require a breaking rewrite here.
-
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -27,38 +8,20 @@ use crate::namespace::{BoxFuture, JobNamespaceView, NamespaceError};
 use crate::spec::{ResourceRequirements, VerificationClass};
 use crate::{JobId, LeaseId};
 
-/// Who this resource is, what it needs, and what its output may claim.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceDescriptor {
-    /// The resource a job asks for.
     pub resource: ResourceId,
-    /// The build that answers it — the identity a verifier re-runs against.
     pub implementation: ImplementationId,
-    /// What this implementation needs from a host, independent of what a
-    /// poster guessed the job would need.
     pub requires: ResourceRequirements,
-    /// The strongest claim this implementation's output can carry. Earned by
-    /// receipt, not asserted (see the crate's lexical determinism test).
     pub verification: VerificationClass,
 }
 
-/// Mesh identity of one supervised resource run.
-///
-/// Most resources need only their granted namespace. A resident service such
-/// as remote compute also has to bind an external session to the exact run the
-/// host can cancel. The host supplies this context; the job never does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunContext {
-    /// Job whose granted namespace is being executed.
     pub job: JobId,
-    /// Live lease the host bound this run to, when the job is leased.
     pub lease: Option<LeaseId>,
 }
 
-/// Whatever an adapter carried from preparation into execution.
-///
-/// Opaque so the seam stays object-safe: the registry moves the box, only the
-/// adapter that made it looks inside.
 pub struct Prepared(Box<dyn Any + Send>);
 
 impl Prepared {
@@ -66,8 +29,6 @@ impl Prepared {
         Self(Box::new(value))
     }
 
-    /// Recover what [`new`](Self::new) stored. A mismatch means an adapter's
-    /// two halves disagree — a bug in the adapter, not in a job.
     pub fn take<T: Any + Send>(self) -> Result<T, ResourceError> {
         self.0
             .downcast::<T>()
@@ -82,19 +43,13 @@ impl std::fmt::Debug for Prepared {
     }
 }
 
-/// What the host is asking a running job to do. Escalating: once a run has been
-/// cancelled, a later checkpoint request cannot walk it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ControlSignal {
-    /// Keep going.
     Continue,
-    /// Reach a checkpoint boundary and stop there, reporting how far you got.
     Checkpoint,
-    /// Stop now. Nothing is preserved.
     Cancel,
 }
 
-/// Shared between the host's handle and the run's control.
 #[derive(Debug)]
 struct ControlState {
     signal: AtomicU8,
@@ -132,22 +87,16 @@ impl ControlState {
     }
 }
 
-/// The host's side of execution control: keep this, hand the [`JobControl`] to
-/// the run. Dropping the handle does not cancel — a lost host is an owner-reclaim
-/// problem, not something a worker should infer from a dropped value.
 #[derive(Clone, Debug)]
 pub struct JobControlHandle {
     state: Arc<ControlState>,
 }
 
 impl JobControlHandle {
-    /// Stop the run at its next cooperative point, preserving nothing.
     pub fn cancel(&self) {
         self.state.escalate(2);
     }
 
-    /// Ask the run to stop at a checkpoint boundary instead. Ignored if the run
-    /// has already been cancelled.
     pub fn request_checkpoint(&self) {
         self.state.escalate(1);
     }
@@ -156,21 +105,17 @@ impl JobControlHandle {
         self.state.signal()
     }
 
-    /// What the run last reported — the heartbeat's payload.
     pub fn progress(&self) -> LeaseProgress {
         self.state.progress()
     }
 }
 
-/// The run's side of execution control. Cooperative: an adapter calls
-/// [`check`](Self::check) or [`signal`](Self::signal) between units of work.
 #[derive(Clone, Debug)]
 pub struct JobControl {
     state: Arc<ControlState>,
 }
 
 impl JobControl {
-    /// A fresh handle/control pair. The host keeps the handle.
     pub fn new() -> (JobControlHandle, Self) {
         let state = Arc::new(ControlState {
             signal: AtomicU8::new(0),
@@ -195,9 +140,6 @@ impl JobControl {
         self.signal() == ControlSignal::Cancel
     }
 
-    /// The cooperative cancellation point, for a resource with nothing to
-    /// preserve. A checkpoint request is not an error here — a resource that
-    /// cannot checkpoint simply keeps going until cancelled.
     pub fn check(&self) -> Result<(), Cancelled> {
         if self.is_cancelled() {
             return Err(Cancelled);
@@ -205,14 +147,11 @@ impl JobControl {
         Ok(())
     }
 
-    /// Publish progress for the host to heartbeat.
     pub fn report(&self, done: u64, total: u64) {
         self.state.done.store(done, Ordering::SeqCst);
         self.state.total.store(total, Ordering::SeqCst);
     }
 
-    /// Say which phase this run is in. A device fetching a job's inputs is not
-    /// a device that has stalled, and only the run knows the difference.
     pub fn set_activity(&self, activity: LeaseActivity) {
         let code = match activity {
             LeaseActivity::Fetching => 0,
@@ -223,7 +162,6 @@ impl JobControl {
         self.state.activity.store(code, Ordering::SeqCst);
     }
 
-    /// Declare whether a resumable checkpoint now exists **on this device**.
     pub fn hold_checkpoint(&self, held: bool) {
         self.state.checkpoint_held.store(held, Ordering::SeqCst);
     }
@@ -233,14 +171,10 @@ impl JobControl {
     }
 }
 
-/// The run was asked to stop, with nothing preserved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("job was cancelled")]
 pub struct Cancelled;
 
-/// The run stopped at a checkpoint boundary it can name. The checkpoint itself
-/// is local to this device; another device still starts from nothing until a
-/// blob lane exists to carry it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("job stopped at checkpoint {completed_units}/{total_units}")]
 pub struct Checkpoint {
@@ -248,7 +182,6 @@ pub struct Checkpoint {
     pub total_units: u64,
 }
 
-/// Why an adapter could not produce a result.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ResourceError {
     #[error(transparent)]
@@ -274,38 +207,24 @@ impl ResourceError {
     }
 }
 
-/// One resource the mesh can run.
 pub trait MeshResource: Send + Sync {
     fn descriptor(&self) -> &ResourceDescriptor;
 
-    /// Host-side availability for this posted job, sampled during selection.
-    /// This never grants access or changes the board: execution and protocol
-    /// admission must still validate the current authority. Static resources
-    /// remain available; session resources can withdraw on lock or revocation.
     fn available_for(&self, _job: &crate::board::Job) -> bool {
         true
     }
 
-    /// Read and validate everything the run needs — through the namespace and
-    /// nowhere else.
     fn prepare<'a>(
         &'a self,
         namespace: &'a JobNamespaceView<'a>,
     ) -> BoxFuture<'a, Result<Prepared, ResourceError>>;
 
-    /// Compute the output bytes, yielding to `control` between units of work.
-    /// The runner commits the return value through the granted output slot.
     fn execute<'a>(
         &'a self,
         prepared: Prepared,
         control: &'a JobControl,
     ) -> BoxFuture<'a, Result<Vec<u8>, ResourceError>>;
 
-    /// Execute with the host-authored identity of this run.
-    ///
-    /// Ordinary adapters inherit the namespace-only behavior. Resources that
-    /// supervise an external session override this method so the session and
-    /// the host cancellation handle name the same job and lease.
     fn execute_for<'a>(
         &'a self,
         prepared: Prepared,
@@ -339,8 +258,6 @@ mod tests {
         handle.cancel();
         assert!(control.is_cancelled());
         assert_eq!(control.check(), Err(Cancelled));
-        // A clone of the control observes the same flag: the host cancels one
-        // run, not one copy of it.
         assert!(control.clone().is_cancelled());
     }
 

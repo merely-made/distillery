@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The vision encoder and its merger, in f32 (inkling-body P4, F22). One image
-//! at a time: its blocks become patches, each patch is embedded and given its
-//! sampled position, a class token goes in front, and the sequence runs
-//! through pre-norm layers with layer scale, axial rotary positions and exact
-//! GELU. The merger joins each token's `merge * merge` patch states and maps
-//! them to the text model's width. The class token is read by the layers and
-//! not kept.
-//!
-//! Attention is computed one head at a time and, inside a head, over chunks of
-//! queries sized so that a chunk's scores take at most `score_bytes`, so memory
-//! stays bounded however large the image is.
-
 use burn::tensor::activation::softmax;
 use burn::tensor::{Device, Tensor, TensorData};
 
@@ -25,11 +7,9 @@ use super::vision_position::{patch_cells, rotary, sampled};
 use super::{Checkpoint, VisionConfig};
 use crate::infer::InferError;
 
-/// The most bytes one tensor may take in the file.
 const TENSOR_LIMIT: usize = 1 << 30;
 
 struct Linear {
-    /// `[in, out]`.
     weight: Tensor<2>,
     bias: Option<Tensor<1>>,
 }
@@ -51,7 +31,6 @@ struct LayerNorm {
 }
 
 impl LayerNorm {
-    /// Mean and (biased) variance over the last dimension, as `nn.LayerNorm`.
     fn apply(&self, x: Tensor<2>) -> Tensor<2> {
         let centered = x.clone() - x.mean_dim(1);
         let scale = centered.clone().square().mean_dim(1).add_scalar(self.epsilon).sqrt().recip();
@@ -59,20 +38,16 @@ impl LayerNorm {
     }
 }
 
-/// Exact GELU, `x * Phi(x)`.
 fn gelu(x: Tensor<2>) -> Tensor<2> {
     x.clone().mul_scalar(0.5) * x.mul_scalar(std::f64::consts::FRAC_1_SQRT_2).erf().add_scalar(1.0)
 }
 
-/// Cosines and sines for each sequence position, `[positions, 1, head_dim]`.
 struct Rope {
     cos: Tensor<3>,
     sin: Tensor<3>,
 }
 
 impl Rope {
-    /// `x * cos + rotated(x) * sin`, where a channel pair `(a, b)` rotates to
-    /// `(-b, a)`. `x` is `[positions, heads, head_dim]`.
     fn apply(&self, x: Tensor<3>) -> Tensor<3> {
         let [positions, heads, width] = x.dims();
         let pairs = x.clone().reshape([positions, heads, width / 2, 2]);
@@ -99,15 +74,11 @@ struct Layer {
 pub(super) struct VisionEncoder {
     config: VisionConfig,
     score_bytes: usize,
-    /// The class token with its own position added, `[1, width]`.
     class: Tensor<2>,
-    /// `[3 * patch * patch, width]`.
     patch: Tensor<2>,
-    /// `[side * side, width]`, row-major, on the host.
     position: Vec<f32>,
     norm_in: LayerNorm,
     layers: Vec<Layer>,
-    /// `[merge * merge * width, hidden]` and `[hidden, text width]`.
     merge_in: Tensor<2>,
     merge_out: Tensor<2>,
     device: Device,
@@ -130,7 +101,6 @@ impl Reader<'_> {
         Ok(Tensor::from_data(TensorData::new(values, [length]), self.device))
     }
 
-    /// A stored `[out, in]` matrix held `[in, out]`.
     fn matrix(&mut self, name: &str) -> Result<Tensor<2>, InferError> {
         let (shape, values) = self.values(name)?;
         let rows = shape[0];
@@ -155,8 +125,6 @@ impl Reader<'_> {
 }
 
 impl VisionEncoder {
-    /// Read the encoder's weights from `checkpoint` onto `device`, as f32.
-    /// `score_bytes` bounds the attention scores held at once.
     pub(super) fn read(checkpoint: &mut Checkpoint, device: &Device, score_bytes: usize) -> Result<Self, InferError> {
         let config = checkpoint.config().vision_config.clone();
         let epsilon = config.layer_norm_eps;
@@ -199,8 +167,6 @@ impl VisionEncoder {
         })
     }
 
-    /// Each token's patches as rows of `[patch rows, patch columns, 3]` pixels,
-    /// the tokens' blocks in raster order and a block's patches in raster order.
     fn patch_pixels(&self, blocks: &[f32], tokens: usize) -> Vec<f32> {
         let v = &self.config;
         let (merge, patch, block) = (v.adapter_merge_size, v.native_patch_size, v.block_size());
@@ -218,8 +184,6 @@ impl VisionEncoder {
         out
     }
 
-    /// The text-width rows for `image`, one per image token, `[tokens, text
-    /// width]`, on this encoder's device.
     pub(super) fn encode(&self, image: &Image) -> Tensor<2> {
         let v = &self.config;
         let (merge, patch) = (v.adapter_merge_size, v.native_patch_size);

@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The Inkling checkpoint as layer-library pieces (inkling-body D60).
-//!
-//! `plan MODEL_DIR`: each D52 stage's pieces and bytes, from the headers.
-//! `import MODEL_DIR LIBRARY_REDB`: save every piece, one at a time, then
-//! the piece list.
-//! `verify MODEL_DIR LIBRARY_REDB`: compare every stored byte, reading the
-//! piece list from the library.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;

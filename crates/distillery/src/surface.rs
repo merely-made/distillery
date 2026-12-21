@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Read-only Cambium projection of installed Distillery authority.
-//!
-//! The surface retains a projection supplied by the installed bootstrap and
-//! resident observer. It never opens a vault, runs a tick, changes retention,
-//! or reconstructs a board. Its role is exactly the same as a contributed
-//! product session: render product-owned facts through Cambium while the host
-//! owns placement, input routing, accessibility, and lifecycle.
-
 use std::path::PathBuf;
 
 use cambium::{
@@ -24,41 +10,27 @@ use muniment::Backend;
 
 use crate::{InstalledAuthority, ResidentAuthority, ResidentReceipt, ResidentSettings};
 
-/// Styling required by the installed authority surface.
 pub const DISTILLERY_INSTALLED_CSS: &str = ".distillery-installed { display: flex; flex-direction: column; gap: 8px; } .distillery-installed-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .distillery-installed-item { white-space: pre-wrap; overflow-wrap: anywhere; }";
 
 const SURFACE_ID: &str = "distillery.installed.v1";
 
-/// Snapshot of resident facts that already have one owner-selected value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DistilleryResidentSnapshotV1 {
-    /// The exact settings projected into the resident process.
     pub settings: ResidentSettings,
 }
 
-/// Read-only facts selected by the installed bootstrap for one mesh surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DistilleryInstalledSnapshotV1 {
-    /// Personae profile selected in Distillery's persisted product settings.
     pub profile: String,
-    /// Personae's own description of the profile's at-rest protection.
     pub protection: String,
-    /// The mesh this surface projects.
     pub mesh_id: [u8; 32],
-    /// The product-private root that contains this mesh's durable state.
     pub mesh_root: PathBuf,
-    /// The mesh-policy owner's redb store location.
     pub mesh_store_path: PathBuf,
-    /// The resident blob-store location.
     pub blob_store_root: PathBuf,
-    /// Settings from a bound resident, absent before the resident is composed.
     pub resident: Option<DistilleryResidentSnapshotV1>,
 }
 
 impl DistilleryInstalledSnapshotV1 {
-    /// Project the exact profile and private paths selected by installed
-    /// authority. This does not unlock anything beyond the authority already
-    /// opened by the caller.
     pub fn from_installed(authority: &InstalledAuthority, mesh_id: [u8; 32]) -> Self {
         let paths = authority.paths(mesh_id);
         Self {
@@ -73,14 +45,12 @@ impl DistilleryInstalledSnapshotV1 {
     }
 }
 
-/// Retained product state for the read-only installed authority surface.
 pub struct DistilleryInstalledSurfaceState {
     snapshot: DistilleryInstalledSnapshotV1,
     latest_receipt: Option<ResidentReceipt>,
 }
 
 impl DistilleryInstalledSurfaceState {
-    /// Start with the installed bootstrap facts for one selected mesh.
     pub fn new(snapshot: DistilleryInstalledSnapshotV1) -> Self {
         Self {
             snapshot,
@@ -88,20 +58,14 @@ impl DistilleryInstalledSurfaceState {
         }
     }
 
-    /// The current product-owned projection.
     pub fn snapshot(&self) -> &DistilleryInstalledSnapshotV1 {
         &self.snapshot
     }
 
-    /// The latest exact resident receipt supplied by the resident observer.
     pub fn latest_receipt(&self) -> Option<&ResidentReceipt> {
         self.latest_receipt.as_ref()
     }
 
-    /// Copy the settings from the actual resident bound for this mesh.
-    ///
-    /// The type parameter stays entirely within Distillery. Cambium sees only
-    /// the copied settings and never the mesh backend or authority handle.
     pub fn observe_resident<B>(&mut self, resident: &ResidentAuthority<B>)
     where
         B: Backend + Clone + Send + Sync + 'static,
@@ -111,21 +75,14 @@ impl DistilleryInstalledSurfaceState {
         });
     }
 
-    /// Record an exact receipt delivered by [`ResidentAuthority::run_until`].
-    ///
-    /// This is a projection update, not another resident log or scheduler. A
-    /// caller passes the same receipt it was already given in its run observer.
     pub fn observe_receipt(&mut self, receipt: ResidentReceipt) {
         self.latest_receipt = Some(receipt);
     }
 }
 
-/// The concrete state/view pair rendered by the retained session.
 pub type DistilleryInstalledView =
     Box<dyn AnyView<DistilleryInstalledSurfaceState, (), GenetCtx, GenetElement>>;
 
-/// Render the installed profile, storage boundary, resident settings, and last
-/// observed receipt. There are deliberately no buttons or mutable controls.
 pub fn distillery_installed_view(
     state: &DistilleryInstalledSurfaceState,
 ) -> DistilleryInstalledView {
@@ -178,7 +135,6 @@ pub fn distillery_installed_view(
     )
 }
 
-/// Stable data-only descriptor for the installed Distillery surface.
 pub fn distillery_installed_descriptor() -> SurfaceDescriptor {
     SurfaceDescriptor {
         provider_id: ProviderId::from("distillery"),
@@ -188,8 +144,6 @@ pub fn distillery_installed_descriptor() -> SurfaceDescriptor {
     }
 }
 
-/// Erase the concrete read-only state behind Cambium's shared retained-session
-/// contract, ready for a contributed-port host.
 pub fn distillery_installed_surface(
     dom: DomHandle,
     state: DistilleryInstalledSurfaceState,
@@ -251,8 +205,6 @@ mod tests {
 
     const MESH: [u8; 32] = [0xD5; 32];
 
-    /// An installed authority over keys released for the lane's salts, as
-    /// djinn releases them; the master never reaches Distillery.
     fn authority(root: &std::path::Path) -> InstalledAuthority {
         let profile = ProfileId("research".into());
         InstalledAuthority::configure(root, profile).unwrap();

@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The text decoder's weights other than the experts, read from a
-//! [`Checkpoint`] into f32 tensors. A projection is held transposed
-//! (`[in, out]`), so a row of tokens multiplies it from the left.
-
 use burn::tensor::{Device, Tensor, TensorData};
 
 use super::held::{Embedding, OrdinaryHold, Weight, f16_bytes};
@@ -16,16 +6,10 @@ use super::config::TextConfig;
 use super::{Checkpoint, bad_weights};
 use crate::infer::InferError;
 
-/// The most bytes one tensor may take in the file (the embedding of the
-/// published model is 0.93 GB).
 const TENSOR_LIMIT: usize = 2 << 30;
 
-/// The convolution on a layer's keys or values.
 pub(super) enum KeyValueConv {
-    /// `[taps, channels]`, the last row weighting the current token.
     Fixed(Tensor<2>),
-    /// Full-attention layers: `[taps, channels]` by reach, plus a projection
-    /// of the layer input, `[hidden, heads * taps]`.
     Varying { fixed: Tensor<2>, project: Weight },
 }
 
@@ -34,7 +18,6 @@ pub(super) struct Attention {
     pub heads: usize,
     pub kv_heads: usize,
     pub width: usize,
-    /// Backward distances that carry a position bias.
     pub extent: usize,
     pub query: Weight,
     pub key: Weight,
@@ -43,36 +26,26 @@ pub(super) struct Attention {
     pub gate: Weight,
     pub sink: Weight,
     pub relative: Weight,
-    /// `[1, heads, width]`.
     pub query_scale: Tensor<3>,
-    /// `[1, heads, d_rel]`.
     pub relative_scale: Tensor<3>,
-    /// `[d_rel, extent]`.
     pub relative_profiles: Tensor<2>,
     pub key_conv: KeyValueConv,
     pub value_conv: KeyValueConv,
 }
 
-/// The norms on the attention inputs: one shared, or one each.
 pub(super) enum InputNorms {
     Shared(Tensor<1>),
     Each { query: Tensor<1>, key: Tensor<1>, value: Tensor<1> },
 }
 
-/// How a loop layer admits a message from the previous pass.
 pub(super) struct MessageGate {
-    /// `[2 * hidden, rank]`.
     pub down: Weight,
-    /// `[rank, hidden]`.
     pub forget: Weight,
     pub gain: Weight,
 }
 
 pub(super) struct Layer {
     pub boundary: bool,
-    /// The queries that build the attention input from saved layer inputs:
-    /// `[1, hidden]`, or `[3, hidden]` in a full-attention layer. Layer 0 has
-    /// none.
     pub attention_queries: Option<Tensor<2>>,
     pub mlp_query: Tensor<2>,
     pub input_norms: InputNorms,
@@ -80,31 +53,21 @@ pub(super) struct Layer {
     pub attention: Attention,
     pub attention_conv: Tensor<2>,
     pub mlp_conv: Tensor<2>,
-    /// `[hidden, experts]`.
     pub router: Weight,
     pub router_bias: Vec<f32>,
-    /// Query, key, value and MLP gates, in a loop layer.
     pub gates: Option<[MessageGate; 4]>,
 }
 
-/// What the body keeps beside its layers: the embeddings.
 pub(super) struct Weights {
-    /// `[vocab, hidden]`, bf16 in host memory.
     pub embed: Embedding,
     pub embed_norm: Tensor<1>,
-    /// `[hidden, unpadded vocab]`.
     pub unembed: Weight,
 }
 
-/// The weights of a run of layers `range` (all of them, or a stage's).
 pub(super) struct Span {
     pub range: std::ops::Range<usize>,
-    /// Layer `range.start` first.
     pub layers: Vec<Layer>,
-    /// `[4, hidden]` per loop layer: query, key, value, MLP; empty when the
-    /// loop is outside `range`.
     pub message_queries: Vec<Tensor<2>>,
-    /// The output query and the final norm, when `range` ends the model.
     pub output: Option<(Tensor<2>, Tensor<1>)>,
 }
 
@@ -127,7 +90,6 @@ impl Reader<'_> {
         Ok(Tensor::from_data(TensorData::new(values, [length]), self.device))
     }
 
-    /// A tensor as `[first dimension, the rest]`.
     fn matrix(&mut self, name: &str) -> Result<Tensor<2>, InferError> {
         let (shape, values) = self.values(name)?;
         let rows = if shape.len() == 1 { 1 } else { shape[0] };
@@ -135,7 +97,6 @@ impl Reader<'_> {
         Ok(Tensor::from_data(TensorData::new(values, [rows, columns]), self.device))
     }
 
-    /// A projection held `[in, out]`.
     fn weight(&mut self, name: &str) -> Result<Weight, InferError> {
         let (shape, values) = self.values(name)?;
         let rows = if shape.len() == 1 { 1 } else { shape[0] };
@@ -148,18 +109,15 @@ impl Reader<'_> {
     }
 }
 
-/// Rows read from the file at a time, to bound host memory.
 const ROW_CHUNK: usize = 16_384;
 
 impl Reader<'_> {
-    /// The output embedding without its padding rows, `[hidden, vocab]`.
     fn unembed(&mut self, rows: usize, hidden: usize) -> Result<Weight, InferError> {
         let name = format!("{TEXT}unembed.weight");
         if self.hold == OrdinaryHold::F32 {
             let values = self.checkpoint.read_rows_f32(&name, 0, rows)?;
             return Weight::new(values, rows, hidden, self.hold, self.device);
         }
-        // Converted a chunk at a time and uploaded once, as half floats.
         let mut bytes = Vec::with_capacity(rows * hidden * 2);
         for first in (0..rows).step_by(ROW_CHUNK) {
             let part = self.checkpoint.read_rows_f32(&name, first, ROW_CHUNK.min(rows - first))?;
@@ -168,7 +126,6 @@ impl Reader<'_> {
         Weight::from_f16_bytes(bytes, rows, hidden, self.device)
     }
 
-    /// The input embedding, all `rows` of it, kept as stored.
     fn embedding(&mut self, rows: usize, hidden: usize) -> Result<Embedding, InferError> {
         let name = format!("{TEXT}embed.weight");
         let mut values = Vec::with_capacity(rows * hidden);
@@ -187,7 +144,6 @@ impl Reader<'_> {
         let (heads, kv_heads, width, extent) = config.attention_shape(layer);
         let key_value_conv = |r: &mut Reader, side: &str| -> Result<KeyValueConv, InferError> {
             if sliding {
-                // Stored `[channels, 1, taps]`.
                 return Ok(KeyValueConv::Fixed(r.transposed(&format!("{p}attn.{side}_sconv.weight"))?));
             }
             Ok(KeyValueConv::Varying {
@@ -238,7 +194,6 @@ impl Reader<'_> {
         let (_, router_bias) = r.values(&format!("{p}mlp.gate.bias"))?;
         Ok(Layer {
             boundary: config.is_block_boundary(layer),
-            // Query `i` in the file belongs to layer `i + 1`.
             attention_queries: match layer {
                 0 => None,
                 _ => Some(r.matrix(&format!("attn_res.attn_queries.{}", layer - 1))?),
@@ -255,8 +210,6 @@ impl Reader<'_> {
         })
     }
 
-    /// The file holds each loop layer's query and MLP queries in one tensor
-    /// and its key and value queries in another.
     fn message_queries(&mut self, config: &TextConfig) -> Result<Vec<Tensor<2>>, InferError> {
         let hidden = config.hidden_size;
         let (_, outer) = self.values("middle_cycle_cross_pass_queries")?;
@@ -292,8 +245,6 @@ impl Weights {
 }
 
 impl Span {
-    /// Layers `range`, with the loop's message queries when the loop is in
-    /// it and the output weights when it ends the model.
     pub(super) fn read(
         checkpoint: &mut Checkpoint,
         device: &Device,

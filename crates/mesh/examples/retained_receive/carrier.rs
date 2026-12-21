@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Finite local QUIC handoff; the mesh callback remains the admission owner.
-
 use crate::{Result, campaign, hex, peer, require};
 use mesh::MeshStore;
 use muniment::RedbBackend;
@@ -113,7 +105,6 @@ impl Carrier {
         .map_err(|_| "transport setup deadline expired")?
     }
 
-    // &mut self serializes this finite host's attempts; production queues remain unbounded.
     fn reserve(&mut self, frame_octets: usize) -> Result<usize> {
         require(
             Instant::now() < self.deadline,
@@ -194,7 +185,6 @@ impl Carrier {
             "peer_and_alpn_checked_before_object_read":true,"receiver_owner_callback_calls":1,
             "receiver_owner_result":owner,"sender_received_ack":sender_ack,"ack_octets":ack_octets,
             "ack_written_after_owner_result":true,"active_paths_after_io":paths});
-        // Hold both connection-backed streams until active-path observation is complete.
         drop((sender_stream, received.stream));
         Ok((owner.clone(), evidence))
     }
@@ -291,7 +281,6 @@ impl Carrier {
             })
             .await
             .map_err(|_| "raw frame write deadline expired")??;
-            // Oversize and stalled send halves stay open while the receiver applies its gate.
             return Ok((stream, None));
         }
         write_object(&mut stream, bytes, object_limits).await?;
@@ -336,7 +325,6 @@ impl Carrier {
                 });
             },
         };
-        // All normal and malformed traffic uses this same framing gate before the owner.
         let owner = campaign::admit_received(store, &bytes).await?;
         let ack = json!({"schema":"mere.retained-receive-ack/v1",
             "record_blake3":blake3::hash(&bytes).to_hex().as_str(),
@@ -374,7 +362,6 @@ impl Carrier {
         let mut last = Value::Null;
         let observed = timeout_at(deadline, async {
             loop {
-                // remote_info is an actor snapshot, not a connection watcher.
                 let (sender, receiver) = tokio::join!(
                     self.sender.peer_paths(self.receiver.local_peer_id()),
                     self.receiver.peer_paths(self.sender.local_peer_id()));
@@ -396,7 +383,6 @@ impl Carrier {
                 if sender.iter().any(|path| path.active) && receiver.iter().any(|path| path.active) {
                     return Ok::<_, crate::Error>(());
                 }
-                // Only absent active state can be retried; never hide an out-of-scope route.
                 tokio::time::sleep(Duration::from_millis(PATH_POLL_MILLIS)).await;
             }
         }).await;

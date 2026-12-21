@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::Counters;
 use std::io;
 use std::pin::Pin;
@@ -11,8 +5,6 @@ use std::sync::atomic::Ordering;
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-/// Count all actual I/O, including partial/refused/timed-out frames. Independent
-/// read/write caps bound the whole call, not just each individually framed body.
 pub(super) struct BudgetStream<'a, S> {
     inner: S,
     counters: &'a Counters,

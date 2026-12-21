@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Mesh-owned native-drop privacy and priority mapping.
-//!
-//! Replication owns selection mechanics. This module gives mesh events their
-//! meaning for catch-up, archive, and radio profiles without teaching the
-//! generic exporter about jobs or checkpoints.
-
 use std::collections::BTreeMap;
 
 use p2panda_core::Operation;
@@ -25,14 +13,12 @@ pub enum MeshDropProfile {
     Radio,
 }
 
-/// Privacy settings applied at the current mesh event-body granularity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeshDropPrivacy {
     pub include_job_inputs: bool,
     pub include_job_results: bool,
 }
 
-/// Settings-derived ordering. Higher values are selected first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeshDropPriorities {
     pub retention_checkpoint: u32,
@@ -52,7 +38,6 @@ enum MeshDropScope {
     Radio,
 }
 
-/// Concrete mesh policy for the shared native-drop exporter.
 #[derive(Clone, Debug)]
 pub struct MeshDropSelector {
     profile: MeshDropProfile,
@@ -62,7 +47,6 @@ pub struct MeshDropSelector {
 }
 
 impl MeshDropSelector {
-    /// Select the latest accepted retention checkpoint plus its replay tail.
     pub fn catch_up(
         checkpoint: Option<&StoredCheckpoint>,
         privacy: MeshDropPrivacy,
@@ -85,7 +69,6 @@ impl MeshDropSelector {
         }
     }
 
-    /// Select every locally retained, privacy-permitted mesh event.
     pub fn archive(privacy: MeshDropPrivacy, priorities: MeshDropPriorities) -> Self {
         Self {
             profile: MeshDropProfile::Archive,
@@ -95,8 +78,6 @@ impl MeshDropSelector {
         }
     }
 
-    /// Select privacy-permitted events in radio priority order. The caller
-    /// supplies the radio byte budget to `stickleback` separately.
     pub fn radio(privacy: MeshDropPrivacy, priorities: MeshDropPriorities) -> Self {
         Self {
             profile: MeshDropProfile::Radio,
@@ -112,16 +93,12 @@ impl MeshDropSelector {
 
     fn privacy_permits(&self, event: &MeshEvent) -> bool {
         match event {
-            // A V2 spec carries addresses rather than bytes, but naming a blob
-            // is enough to fetch it. It counts as an input for privacy.
             MeshEvent::JobPosted { .. } | MeshEvent::JobPostedV2 { .. } => {
                 self.privacy.include_job_inputs
             },
             MeshEvent::JobDone { .. }
             | MeshEvent::JobDoneV2 { .. }
             | MeshEvent::JobCompletedUnderLease { .. } => self.privacy.include_job_results,
-            // Lease lifecycle names devices and times, not inputs or results.
-            // It travels with the claims it belongs to.
             MeshEvent::LeaseGranted { .. }
             | MeshEvent::LeaseHeartbeat { .. }
             | MeshEvent::LeaseReleased { .. }
@@ -140,9 +117,6 @@ impl MeshDropSelector {
                 (self.privacy.include_job_inputs || !contains_inputs)
                     && (self.privacy.include_job_results || !contains_results)
             },
-            // A device saying which master key it answers to carries no job
-            // content at all — and a catch-up without it cannot resolve who to
-            // fetch blobs from, so it always travels.
             MeshEvent::DeviceAttested { .. }
             | MeshEvent::DevicePresented { .. }
             | MeshEvent::JobClaimed { .. }
@@ -152,7 +126,6 @@ impl MeshDropSelector {
 
     fn priority(&self, event: &MeshEvent) -> u32 {
         match event {
-            // Nothing else can be acted on without knowing who the authors are.
             MeshEvent::DeviceAttested { .. } | MeshEvent::DevicePresented { .. } => {
                 self.priorities.retention_checkpoint
             },
@@ -161,7 +134,6 @@ impl MeshDropSelector {
             MeshEvent::JobDone { .. }
             | MeshEvent::JobDoneV2 { .. }
             | MeshEvent::JobCompletedUnderLease { .. } => self.priorities.job_done,
-            // A lease fact is only useful next to the claim it settles.
             MeshEvent::JobClaimed { .. }
             | MeshEvent::LeaseGranted { .. }
             | MeshEvent::LeaseHeartbeat { .. }
@@ -193,8 +165,6 @@ impl MeshDropSelector {
 impl DropExportSelector<MeshExt> for MeshDropSelector {
     fn select(&self, operation: &Operation<MeshExt>) -> DropExportDecision {
         let Ok((_, event)) = from_operation(operation) else {
-            // Mesh admission needs the event body. A bodyless or malformed
-            // operation is not an importable archive record.
             return DropExportDecision::Omit;
         };
         if !self.privacy_permits(&event) || !self.in_scope(operation, &event) {

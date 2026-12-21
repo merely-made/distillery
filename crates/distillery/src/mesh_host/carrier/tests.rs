@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use mesh::persona_fixtures::{CREATED, Seeds, persona};
 use mesh::{JobBoard, MESH_AUTHOR_SALT, MeshAuthor, MeshEvent, to_operation};
 use personae::{IdentityProvider, InMemoryProvider};
@@ -47,13 +41,11 @@ fn an_attested_author_is_its_own_carrier_and_a_listed_one_is_not() {
     );
     let devices = board.devices();
 
-    // Positive control: the attested device answers at its author key.
     let attested_key = attested.public_key();
     let at = PeerID::from_bytes(&attested_key).unwrap();
     assert_eq!(carrier_of(devices, &attested_key), Some(at));
     assert_eq!(author_at(devices, &at), Some(attested_key));
 
-    // The listed device answers at its carrier key, never its author key.
     let author = listed.author_key();
     let carrier = PeerID::from_bytes(&listed.carrier).unwrap();
     assert_ne!(author, listed.carrier);
@@ -63,8 +55,6 @@ fn an_attested_author_is_its_own_carrier_and_a_listed_one_is_not() {
     assert!(is_carrier(devices, &author, &carrier));
     assert!(!is_carrier(devices, &author, &PeerID::from_bytes(&author).unwrap()));
 
-    // The board's own answer agrees, so admission in `mesh` and routing
-    // here read one rule.
     for key in [attested_key, author] {
         assert_eq!(
             carrier_of(devices, &key).map(|peer| peer.to_bytes()),
@@ -78,11 +68,9 @@ fn an_author_no_document_lists_has_no_carrier() {
     let listed = persona(70, CREATED, &[seeds("bbbbbbbbbbbbbbbb", 71)])
         .pop()
         .unwrap();
-    // Positive control: presented, the device has a carrier.
     let presented = JobBoard::fold(MESH, [&introduce(&listed.author, listed.presented())]);
     assert!(carrier_of(presented.devices(), &listed.author_key()).is_some());
 
-    // Its operations alone, without the documents, give it none.
     let unpresented = JobBoard::fold(
         MESH,
         [&introduce(

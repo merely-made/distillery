@@ -1,26 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-"""The published Inkling 2 Mini checkpoint run by the reference on prompts
-with images (inkling-body P4, D15, D28), in float32 on the CPU.
-
-The model is run as `reference_inkling_scores.py` runs it (the reference's
-expert module replaced by one that reads each expert from the file; nothing
-else changed), and the reference's own processor makes the prompt: the
-checkpoint's chat template with the generation prompt, and the reference
-image processor, which expands each placeholder to its image's tokens.
-
-The images are drawn here by formulas (no files, no randomness beyond a fixed
-integer hash) and stored in the fixture as hex bytes, so Rust rebuilds them
-exactly. `VARIANT` changes the picture's content, never the model.
-
-    python -I reference_inkling_image_scores.py MODEL_DIR OUTPUT_JSON [VARIANT]
-
-Made with torch 2.15.0, transformers 5.25.1, torchvision 0.29.2, pillow 13.0.0.
-"""
-
 import json
 import sys
 import time
@@ -35,8 +12,6 @@ from transformers import AutoTokenizer
 from transformers.models.inkling2.image_processing_inkling2 import Inkling2ImageProcessor
 from transformers.models.inkling2.processing_inkling2 import Inkling2Processor
 
-# The text script's expert paging and row recording, taken from its source
-# without running its `main`.
 _text_script = Path(__file__).with_name("reference_inkling_scores.py")
 _names = {"__file__": str(_text_script)}
 exec(compile(_text_script.read_text(encoding="utf-8").rsplit("\nmain()", 1)[0], str(_text_script), "exec"), _names)
@@ -50,7 +25,6 @@ def checker(h, w, period):
 
 
 def picture(kind, h, w, variant):
-    """Smooth gradients, a disc, a bar and text-like blocks; integer maths."""
     y, x = np.mgrid[0:h, 0:w].astype(np.int64)
     r = (x * 255 // max(w - 1, 1) + 37 * variant) % 256
     g = (y * 255 // max(h - 1, 1) + 91 * variant) % 256
@@ -61,7 +35,6 @@ def picture(kind, h, w, variant):
     pixels[disc] = (255 - 60 * (variant % 3), 40 + 50 * (variant % 4), 30)
     bar = (y >= h * 3 // 4) & (y < h * 7 // 8)
     pixels[bar] = (20 + 30 * (variant % 5), 20, 160)
-    # Text-like blocks: short dark strokes of varying length on a light band.
     band = (y >= h // 8) & (y < h // 8 + max(h // 6, 3))
     pixels[band] = 235
     for line in range(3):
@@ -73,8 +46,6 @@ def picture(kind, h, w, variant):
             pixels[top:top + max(h // 40, 1), left:right] = 25
             left = right + max(w // 40, 2)
     if kind == "rgba":
-        # Fully opaque, fully clear and everything between: a diagonal ramp,
-        # with a clear corner and an opaque disc.
         alpha = ((x * 2 + y * 3) * 255 // (2 * w + 3 * h)).astype(np.int64)
         alpha[:h // 5, :w // 5] = 0
         alpha[disc] = 255
@@ -82,9 +53,6 @@ def picture(kind, h, w, variant):
     return pixels.astype(np.uint8)
 
 
-# (name, question, [(format, height, width)]). Blocks are 40 pixels: 120x160
-# is 3 by 4 tokens, 70x95 is 2 by 3 (padded on both sides), 80x80 and 40x120
-# are 2 by 2 and 1 by 3.
 CASES = [
     ("rgb 3x4 tokens", "What does this picture show?", [("rgb", 120, 160)]),
     ("rgba 2x3 tokens, padded", "Describe the shapes in this image.", [("rgba", 70, 95)]),

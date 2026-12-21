@@ -1,36 +1,22 @@
-// Copyright 2026 The Watershed contributors; changes copyright 2026 Mark Alan Boykin
-// Ported from Watershed (https://github.com/edarbieto/watershed, 1046832), MIT OR
-// Apache-2.0, taken under MIT; NOTICE.md in this directory carries its notices.
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Model parameters, named as in the checkpoint's `.yaml`.
-
 use std::path::Path;
 
 use serde::Deserialize;
 
-/// What the checkpoint's weights do not say by themselves.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub dim: usize,
     pub depth: usize,
     pub num_stems: usize,
-    /// Names of the output buffers, in checkpoint order.
     pub stem_names: Vec<String>,
     pub heads: usize,
     pub dim_head: usize,
     pub time_transformer_depth: usize,
     pub freq_transformer_depth: usize,
-    /// STFT bins per band, for one channel.
     pub freqs_per_bands: Vec<usize>,
     pub mask_estimator_depth: usize,
     pub mlp_expansion_factor: usize,
     pub stft_n_fft: usize,
     pub stft_hop_length: usize,
-    /// Frames of audio the model takes at a time.
     pub chunk_size: usize,
     pub num_overlap: usize,
     pub sample_rate: u32,
@@ -48,8 +34,6 @@ pub enum ConfigError {
     StemNames { names: usize, stems: usize },
 }
 
-/// The parts of the `.yaml` that matter here. Its `audio.hop_length` and `audio.dim_t`
-/// are not used by the model; see `model.stft_hop_length`.
 #[derive(Deserialize)]
 struct YamlFile {
     audio: YamlAudio,
@@ -71,7 +55,6 @@ struct YamlAudio {
 
 #[derive(Deserialize)]
 struct YamlInference {
-    /// Overrides `audio.chunk_size`, as in MSST's `demix`.
     chunk_size: Option<usize>,
     num_overlap: usize,
 }
@@ -84,7 +67,6 @@ const fn four() -> usize {
     4
 }
 
-/// Options without a value in the `.yaml` take the model's defaults.
 #[derive(Deserialize)]
 struct YamlModel {
     dim: usize,
@@ -114,22 +96,10 @@ struct YamlModel {
 }
 
 impl Config {
-    /// Reads a checkpoint's `.yaml`.
-    ///
-    /// # Errors
-    ///
-    /// If the file cannot be read, or as [`Self::from_yaml`].
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
         Self::from_yaml(&std::fs::read_to_string(path)?)
     }
 
-    /// Fails on options the model here does not implement, instead of loading a model
-    /// that would compute something else.
-    ///
-    /// # Errors
-    ///
-    /// If the YAML is malformed, requests an unsupported option, or lists the
-    /// wrong number of instruments.
     pub fn from_yaml(yaml: &str) -> Result<Self, ConfigError> {
         let YamlFile {
             audio,
@@ -181,7 +151,6 @@ impl Config {
         })
     }
 
-    /// Size of each band in the model's input: complex values of both channels.
     pub(crate) fn band_sizes(&self) -> Vec<usize> {
         self.freqs_per_bands.iter().map(|f| f * 2 * 2).collect()
     }
@@ -191,7 +160,6 @@ impl Config {
 mod tests {
     use super::*;
 
-    /// The real file's layout: a tuple tag, a hop that must not be used, other sections.
     const YAML: &str = "
 audio:
   chunk_size: 588800 #882000

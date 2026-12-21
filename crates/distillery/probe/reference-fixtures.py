@@ -1,11 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-
-"""Emit independent PyTorch/Transformers references for the D2c model matrix."""
-
 from __future__ import annotations
 
 import argparse
@@ -24,9 +16,6 @@ MANIFEST_SCHEMA = "esp.meaning-model/v1"
 
 
 def resolve_row(row: dict, mere_root: Path) -> dict:
-    """A row naming a manifest takes its pin from that file, the one copy of
-    it: ESP's pinned Meaning model (dynamics grammar plan, F89). The row keeps
-    its own fetch path and reference."""
     if "manifest" not in row:
         return row
     pin = json.loads((mere_root / row["manifest"]).read_text(encoding="utf-8"))

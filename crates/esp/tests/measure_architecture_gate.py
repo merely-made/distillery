@@ -1,13 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-"""Run one native architecture gate and retain compact memory measurements.
-
-Usage: python measure_architecture_gate.py OUTPUT_STEM EXECUTABLE [ARG ...]
-Requires psutil. NVIDIA readings cover the whole GPU, including other apps.
-"""
 import hashlib
 import json
 import os

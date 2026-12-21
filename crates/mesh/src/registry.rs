@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The one registry, and the one route from a job to its committed output.
-//!
-//! [`ResourceRegistry`] maps a [`ResourceId`] to the adapter that answers it.
-//! It lives above wire/store/sync and below the host actor: the board never
-//! learns that adapters exist, and adding a resource touches neither `wire.rs`
-//! nor `JobBoard::fold`.
-//!
-//! [`run_job`] is the whole execution path — validate, match, grant a
-//! namespace, prepare, execute under cancellation, commit through the grant.
-//! [`run_legacy`] routes M1's inline-payload jobs through that same path over
-//! an ephemeral one-input namespace, so the executors have one route rather
-//! than two.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -29,7 +10,6 @@ use crate::spec::{
 };
 use crate::wire::JobKind;
 
-/// Which resources this device can run.
 #[derive(Clone, Default)]
 pub struct ResourceRegistry {
     adapters: BTreeMap<ResourceId, Arc<dyn MeshResource>>,
@@ -40,15 +20,12 @@ impl ResourceRegistry {
         Self::default()
     }
 
-    /// The registry a device ships with: the two M1 kinds behind adapters, plus
-    /// the lexical embedding resource.
     pub fn builtin() -> Self {
         let mut registry = Self::new();
         register_builtin(&mut registry).expect("built-in adapters register cleanly");
         registry
     }
 
-    /// Register one adapter under the resource id it declares.
     pub fn register(&mut self, adapter: Arc<dyn MeshResource>) -> Result<(), RegistryError> {
         let descriptor = adapter.descriptor();
         descriptor.resource.validate()?;
@@ -65,7 +42,6 @@ impl ResourceRegistry {
         self.adapters.get(resource)
     }
 
-    /// Every registered resource, in id order.
     pub fn resources(&self) -> impl Iterator<Item = &ResourceId> {
         self.adapters.keys()
     }
@@ -78,9 +54,6 @@ impl ResourceRegistry {
         self.adapters.is_empty()
     }
 
-    /// Whether this device would take the job: it has the adapter, the host
-    /// satisfies both the poster's stated requirement and the adapter's own,
-    /// and the adapter's verification class is at least what was asked for.
     pub fn offers(&self, spec: &JobSpec, facts: &HostFacts) -> bool {
         let Some(adapter) = self.get(&spec.resource) else {
             return false;
@@ -92,7 +65,6 @@ impl ResourceRegistry {
     }
 }
 
-/// Why an adapter could not be registered.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RegistryError {
     #[error("adapter identity: {0}")]
@@ -101,7 +73,6 @@ pub enum RegistryError {
     Duplicate(ResourceId),
 }
 
-/// Why a run did not produce a committed output.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RunError {
     #[error(transparent)]
@@ -121,10 +92,6 @@ pub enum RunError {
     Output(#[from] OutputError),
 }
 
-/// Run one V2 job and commit its output through the granted slot.
-///
-/// The caller is the host: constructing the namespace here *is* the grant, so
-/// authorization must already have been resolved.
 pub async fn run_job(
     registry: &ResourceRegistry,
     spec: &JobSpec,
@@ -135,11 +102,6 @@ pub async fn run_job(
     run_job_inner(registry, spec, source, sink, control, None).await
 }
 
-/// Run one V2 job with the identity assigned by its supervising host.
-///
-/// The extra context is authority, not job input. It lets a resource bind an
-/// external session to the exact run the host can cancel without widening the
-/// resource's namespace.
 pub async fn run_job_for(
     registry: &ResourceRegistry,
     context: RunContext,
@@ -191,38 +153,17 @@ async fn run_job_inner(
     Ok(output)
 }
 
-/// What a local re-run says about a committed output.
-///
-/// Both byte outcomes name the implementation that did the re-running, because
-/// a `ResourceId` is an interoperable algorithm (see [`crate::ident`]): the
-/// interesting fact is not *that* bytes matched but *which two builds* agreed
-/// or disagreed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// This device reproduced the committed bytes exactly.
     Reproduced { by: ImplementationId },
-    /// This device produced different bytes under an exact claim. Under the
-    /// resource-id contract that is a conformance failure in one of the two
-    /// implementations, not a tolerable difference — hence both are named.
     Diverged {
         rerun: proofs::BlobRef,
         by: ImplementationId,
     },
-    /// The declared class makes no byte-level claim. A tolerant comparison
-    /// needs a resource-supplied decoder; the first resource that cannot claim
-    /// [`VerificationClass::ExactBytes`] brings one.
     NotCheckable { class: DeterminismClass },
-    /// This device has no adapter for the resource, so it cannot judge the
-    /// result at all. Not a divergence: nothing was compared.
     Unavailable { resource: ResourceId },
 }
 
-/// Re-run a job locally and judge its committed output under the class the
-/// producing resource declared.
-///
-/// A device without the resource returns [`Verdict::Unavailable`] rather than
-/// an error: "I cannot check this here" is a verdict, and conflating it with a
-/// failed check is how a verifier starts lying.
 pub async fn verify_output(
     registry: &ResourceRegistry,
     spec: &JobSpec,
@@ -254,12 +195,6 @@ pub async fn verify_output(
     }
 }
 
-/// Run an M1 inline-payload job through the V2 route.
-///
-/// The payload becomes the single input of an ephemeral, device-local
-/// namespace; the committed output is read back out and returned inline so the
-/// legacy `JobDone` wire is unchanged. Nothing about this path reaches the
-/// device's real blob space.
 pub async fn run_legacy(
     registry: &ResourceRegistry,
     kind: JobKind,
@@ -292,8 +227,6 @@ mod tests {
     use crate::spec::{ComputeClass, ResourceRequirements};
     use proofs::BlobRef;
 
-    /// A resource that exists only in this test file — the "adding a resource
-    /// changes neither wire.rs nor the fold" receipt.
     struct ReverseResource {
         descriptor: ResourceDescriptor,
     }
@@ -337,7 +270,6 @@ mod tests {
         }
     }
 
-    /// A resource that never yields a cross-device claim.
     struct ObservedResource {
         descriptor: ResourceDescriptor,
     }
@@ -436,9 +368,6 @@ mod tests {
             Err(RunError::UnknownResource(_))
         ));
 
-        // Verification, though, is not an error: a device that cannot run the
-        // resource has nothing to say about the result, and saying so is not
-        // the same as saying the result is wrong.
         let output = JobOutput {
             name: "result".to_string(),
             blob: BlobRef::blake3(b"whatever"),
@@ -456,8 +385,6 @@ mod tests {
         );
     }
 
-    /// The resource-id contract: a second implementation of the same exact
-    /// resource must agree byte for byte, and a disagreement is attributable.
     #[tokio::test]
     async fn a_second_implementation_of_an_exact_resource_must_agree() {
         struct WrongReverse(ResourceDescriptor);
@@ -479,8 +406,6 @@ mod tests {
                 prepared: Prepared,
                 _control: &'a JobControl,
             ) -> BoxFuture<'a, Result<Vec<u8>, ResourceError>> {
-                // Same resource id, same exact claim — different bytes (it
-                // forgets to reverse). Under the contract this build is wrong.
                 Box::pin(async move { prepared.take::<Vec<u8>>() })
             }
         }

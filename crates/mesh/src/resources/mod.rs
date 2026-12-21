@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The adapters this crate ships.
-//!
-//! Nothing here is privileged: a built-in adapter registers through the same
-//! [`ResourceRegistry::register`](crate::registry::ResourceRegistry::register)
-//! a host or test uses, and adding one touches neither `wire.rs` nor
-//! `JobBoard::fold`.
-
 pub mod delayed;
 pub mod legacy;
 pub mod lexical;
@@ -27,8 +14,6 @@ use crate::ident::ResourceId;
 use crate::registry::{RegistryError, ResourceRegistry};
 use crate::wire::JobKind;
 
-/// The resource id an M1 [`JobKind`] maps onto. Legacy asks and V2 asks reach
-/// the same adapter.
 pub fn legacy_resource_id(kind: JobKind) -> ResourceId {
     let raw = match kind {
         JobKind::Echo => "mesh.echo/v1",
@@ -37,13 +22,6 @@ pub fn legacy_resource_id(kind: JobKind) -> ResourceId {
     ResourceId::parse(raw).expect("built-in resource id is well formed")
 }
 
-/// Register everything this crate ships.
-///
-/// [`DelayedResource`] is included deliberately: the lease plan gates any
-/// long-running GPU or remote adapter behind a real owner-reclaim receipt, and
-/// this is the resource that receipt runs against. Its cost is bounded by the
-/// posted spec, and a device that does not want to offer it says so through
-/// [`DevicePolicy::allowed_resources`](crate::policy::DevicePolicy).
 pub fn register_builtin(registry: &mut ResourceRegistry) -> Result<(), RegistryError> {
     registry.register(Arc::new(EchoResource::new()))?;
     registry.register(Arc::new(Blake3Resource::new()))?;

@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Decision-driver P2: a driver at the proposing step, run through the host
-//! driver and its worker. Every driver here is deterministic.
-
 use super::*;
 use crate::alembic::workshop::ModelTurn;
 use crate::decision::{Decision, DecisionDriver, DecisionError, Scripted, Turn};
@@ -66,7 +57,6 @@ fn inputs() -> Vec<Passage> {
         .collect()
 }
 
-/// A scripted driver that counts how often it is asked and reports usage.
 struct Counted {
     script: Mutex<VecDeque<Result<Value, DecisionError>>>,
     calls: AtomicUsize,
@@ -103,7 +93,6 @@ impl DecisionDriver for Counted {
     }
 }
 
-/// A turn that runs until it is cancelled, as a model mid-generation does.
 struct Blocking {
     entered: Mutex<mpsc::Sender<()>>,
     saw_cancel: AtomicBool,
@@ -145,7 +134,6 @@ fn rig(
     (host, receive)
 }
 
-/// One observation through the host driver.
 async fn next(
     host: &mut Driver<MemoryBackend>,
     wake: &Receiver<()>,
@@ -159,7 +147,6 @@ async fn next(
     }
 }
 
-/// Poll until the host driver stops: a stop state, a pause or an error.
 async fn settle(
     host: &mut Driver<MemoryBackend>,
     wake: &Receiver<()>,
@@ -184,7 +171,6 @@ fn proposing(attempt: u64) -> Correlation {
     }
 }
 
-/// Rewrite the stored run, as a corrupted or forged journal would.
 async fn tamper(
     shop: &Workshop<MemoryBackend>,
     store: &MemoryBackend,
@@ -212,7 +198,6 @@ fn a_scripted_driver_runs_to_review_through_the_host_driver_and_the_same_reducer
         let view = settle(&mut host, &wake, &clock).await.unwrap();
         assert_eq!(view.phase, RunStatus::Completed);
         assert_eq!(view.review, Some(Review::AwaitingReview));
-        // A host with a decider begins a model run: limit twice the cap.
         assert_eq!(view.limits, model_limits(64));
         let all = inputs();
         assert_eq!(
@@ -254,8 +239,6 @@ fn a_recorded_proposing_step_is_never_asked_again_after_reopen_or_interruption()
             .await
             .unwrap();
         next(&mut host, &wake, &clock).await.unwrap();
-        // Step 1 is recorded, then a source is withdrawn before step 2's
-        // intent (three passages: the gate's 7th call): the run pauses.
         let gate_calls = AtomicUsize::new(0);
         let gate = |_: &Passage| gate_calls.fetch_add(1, Ordering::SeqCst) < 6;
         let stopped = loop {
@@ -276,7 +259,6 @@ fn a_recorded_proposing_step_is_never_asked_again_after_reopen_or_interruption()
         assert_eq!(counted.calls(), 1);
         drop(host);
 
-        // Reopened and resumed, the run goes on from step 2.
         let (mut reopened, wake) = rig(&store, counted.clone(), 32);
         reopened.open(SUBJECT).await.unwrap();
         reopened
@@ -287,7 +269,6 @@ fn a_recorded_proposing_step_is_never_asked_again_after_reopen_or_interruption()
         assert_eq!(view.phase, RunStatus::Completed);
         assert_eq!(counted.calls(), 1, "the recorded step was asked again");
 
-        // A cold reopen shows the model's identity and actual usage (D12).
         let cold_shop = Workshop::new(store.clone(), owner(), ID);
         let cold = cold_shop.view(Some(1)).await.unwrap();
         assert_eq!(cold.usage.tokens, 32);
@@ -303,7 +284,6 @@ fn a_recorded_proposing_step_is_never_asked_again_after_reopen_or_interruption()
             }]
         );
 
-        // A schema-2 model result recorded before binding has no session field.
         tamper(&cold_shop, &store, |run| {
             for entry in &mut run.entries {
                 if let Entry::Result {
@@ -324,7 +304,6 @@ fn a_recorded_proposing_step_is_never_asked_again_after_reopen_or_interruption()
         assert_eq!(legacy.proposal, cold.proposal);
         assert_eq!(counted.calls(), 1);
 
-        // Interrupted: step 2 is in flight when the host goes away.
         let store = MemoryBackend::new();
         let counted = Counted::new([Ok(brief(&[1, 2]))]);
         let (mut host, wake) = rig(&store, counted.clone(), 32);
@@ -353,8 +332,6 @@ fn a_recorded_proposing_step_is_never_asked_again_after_reopen_or_interruption()
                 ..proposing(0)
             })
         );
-        // Retrying step 2 would be its third tool call, over the run's two:
-        // Servitor refuses the intent. The driver is still not asked again.
         assert_eq!(
             reopened
                 .control(Control::Resume, &Granted, &clock, &|_| true)
@@ -387,7 +364,6 @@ fn a_failed_turn_is_journalled_and_retried_once() {
         let view = settle(&mut host, &wake, &clock).await.unwrap();
         assert_eq!(view.phase, RunStatus::Completed);
         assert_eq!(counted.calls(), 2);
-        // Each attempt counts against the decision budget and reserves.
         assert_eq!(
             (
                 view.usage.decisions,
@@ -431,7 +407,6 @@ fn a_refused_decision_and_a_second_failure_end_the_run_as_failed() {
         let store = MemoryBackend::new();
         let time = AtomicU64::new(1);
         let clock = ticking(&time);
-        // A repeated passage is outside the offered choice: a refused turn.
         let counted = Counted::new([
             Ok(brief(&[0, 0])),
             Err(DecisionError::Failed("no answer".into())),
@@ -459,7 +434,6 @@ fn a_refused_decision_and_a_second_failure_end_the_run_as_failed() {
                 .starts_with("Invalid(")
         );
         assert!(view.controls.contains(&Control::Run));
-        // The journal survives a cold reopen with the same disposition.
         let cold = Workshop::new(store, owner(), ID)
             .view(Some(1))
             .await
@@ -497,7 +471,6 @@ fn cancelling_the_run_stops_an_in_flight_turn() {
         assert!(blocking.saw_cancel.load(Ordering::SeqCst));
         assert_eq!(view.phase, RunStatus::Cancelled);
         assert!(!host.busy());
-        // The stopped turn is not an observation: nothing is journalled.
         assert!(view.turns.is_empty());
         assert!(view.proposal.is_none());
     });
@@ -516,8 +489,6 @@ fn a_brief_not_rebuildable_from_the_owners_passages_is_refused() {
             .await
             .unwrap();
         next(&mut host, &wake, &clock).await.unwrap();
-        // While step 1 is in flight the stored selection no longer holds the
-        // passage the brief will cite.
         tamper(&host.workshop, &store, |run| {
             run.inputs[1] = passage("D", "1", "Elsewhere", "A passage the brief never saw.");
         })
@@ -546,7 +517,6 @@ fn a_confirmed_brief_that_differs_from_the_recorded_candidate_is_refused() {
             .unwrap();
         next(&mut host, &wake, &clock).await.unwrap();
         next(&mut host, &wake, &clock).await.unwrap();
-        // Step 2 is confirming the recorded [2, 0]; the record now says [0, 1].
         tamper(&host.workshop, &store, |run| {
             run.candidate = Some(proposal(ID, 1, &run.inputs[..2]).unwrap());
         })

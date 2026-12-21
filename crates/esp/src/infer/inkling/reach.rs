@@ -1,20 +1,8 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Which keys a read's tokens reach in the text decoder's attention.
-
 use burn::tensor::{Bool, Device, Int, Tensor, TensorData};
 
-/// Which keys each new token reaches, for one kind of layer.
 pub(super) struct Reach {
-    /// The backward distance, held inside the bias table: `[1, tokens, keys]`.
     pub distance: Tensor<3, Int>,
-    /// Outside the bias table.
     pub unbiased: Tensor<3, Bool>,
-    /// Ahead of the token, or behind the window.
     pub hidden: Tensor<3, Bool>,
 }
 

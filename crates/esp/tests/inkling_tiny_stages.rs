@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The small Inkling model split into two or three stages (inkling-body P6,
-//! D52 to D55), in this process on the CPU, every hop crossing the v2 wire:
-//! every row's scores, the provider's tokens greedy and seeded, rewinds within
-//! the depth and drafts with the head on agree with the whole body.
-
 use std::cell::Cell;
 use std::path::PathBuf;
 
@@ -23,9 +12,7 @@ use tokenizers::Tokenizer;
 
 const TOLERANCE: f32 = 1e-5;
 const BLOCK: usize = 8;
-/// Bytes one frame may take.
 const LIMIT: usize = 1 << 20;
-/// Every way D52 allows the small model to be cut.
 const SPLITS: [&[usize]; 3] = [&[0, 6, 24], &[0, 18, 24], &[0, 6, 18, 24]];
 
 fn directory() -> PathBuf {
@@ -61,7 +48,6 @@ fn staged(draft: DraftPlacement, cuts: &[usize]) -> InklingModel {
     model
 }
 
-/// The reference prompt then its greedy continuation, 52 tokens.
 fn tokens() -> Vec<i64> {
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(directory().join("reference.json")).unwrap()).unwrap();
     let ids = |key: &str| -> Vec<i64> { serde_json::from_value(json[key].clone()).unwrap() };
@@ -106,7 +92,6 @@ fn every_row_agrees_with_the_whole_body_for_each_split() {
     for cuts in SPLITS {
         let model = staged(DraftPlacement::Cpu, cuts);
         let (mut a, mut b) = (reference.new_state(), model.new_state());
-        // A prompt read in one pass (all rows), then rows, then single tokens.
         let mut worst = 0f32;
         for part in [&all[..40], &all[40..44]] {
             let theirs = rows(reference.read_rows(ids(part), &mut a).unwrap());
@@ -115,7 +100,6 @@ fn every_row_agrees_with_the_whole_body_for_each_split() {
             worst = worst.max(apart(&ours, &theirs));
         }
         worst = worst.max(apart(&read_singly(&model, &mut b, &all[44..]), &read_singly(&reference, &mut a, &all[44..])));
-        // The head's states came back: the drafts agree.
         let anchor = 5;
         let (ours, theirs) = (model.draft(&b, anchor).unwrap(), reference.draft(&a, anchor).unwrap());
         assert_eq!(ours.tokens, theirs.tokens, "{cuts:?}");
@@ -125,10 +109,6 @@ fn every_row_agrees_with_the_whole_body_for_each_split() {
     }
 }
 
-/// As `inkling_tiny_rewind.rs`, without cloning a staged state (its rows are
-/// in the stages): read `n`, a block of 8, rewind to `n + k`, draft, read on
-/// singly; beside the whole body doing the same and one that never read the
-/// dropped tokens.
 #[test]
 fn a_rewind_within_the_depth_reads_on_and_drafts_as_if_never_read() {
     let all = tokens();
@@ -186,7 +166,6 @@ fn words(ids: &[u32]) -> String {
     ids.iter().map(|id| format!("t{id}")).collect::<Vec<_>>().join(" ")
 }
 
-/// Words `t0` to `t36`, one per id the model scores.
 fn tokenizer() -> Tokenizer {
     let vocab: Vec<String> = (0..37).map(|i| format!("\"t{i}\": {i}")).collect();
     let json = format!(
@@ -222,8 +201,6 @@ fn pause(provider: &DecoderProvider<InklingModel>, request: &GenerationRequest, 
     provider.generate_checkpointed(request, None, &mut commit, &mut || n.get() >= at).unwrap()
 }
 
-/// The staged provider, with the head on, commits what the whole body with
-/// it off commits, whole and resumed from every pause boundary.
 #[test]
 fn the_provider_commits_the_same_tokens_greedy_and_seeded() {
     let off = provider(whole(DraftPlacement::Off));
@@ -260,8 +237,6 @@ fn cuts_inside_a_block_or_the_loop_are_refused() {
     assert!(LocalStages::new(gap, LIMIT).is_err(), "a gap");
 }
 
-/// A stage holds one run: a read from another run, or at another position,
-/// is refused until a read at 0; a frame over its limit is refused.
 #[test]
 fn a_stage_refuses_another_runs_reads_and_oversized_frames() {
     let stage = stages(&[0, 6]).remove(0);

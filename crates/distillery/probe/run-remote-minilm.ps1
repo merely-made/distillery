@@ -1,9 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-
 param(
     [string]$ModelDir = $env:ESP_MINILM_DIR,
     [string]$Text = 'query: Mere keeps a model local.',
@@ -53,9 +47,6 @@ function Build-DiagnosticFixture {
         [string]$Features
     )
 
-    # Reuse the stable target for the two diagnostic feature sets. Separate Cargo
-    # invocations do not unify features; preserve each resulting executable before the next build
-    # overwrites it so the row still names and runs one exact feature graph.
     $profileTarget = $TargetDir
     $env:CARGO_TARGET_DIR = $profileTarget
     $env:CARGO_BUILD_BUILD_DIR = $profileTarget
@@ -123,8 +114,6 @@ function Invoke-FixtureRow {
     }
 }
 
-# Run from outside the checkout so its gitignored local Cargo redirects do not
-# apply. The graph resolves fresh; no lock is tracked.
 Push-Location ([System.IO.Path]::GetTempPath())
 try {
     if (-not $Matrix) {

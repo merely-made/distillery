@@ -1,24 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! A model's own chat template, rendered as transformers renders it
-//! (decision-driver D8).
-//!
-//! Opt-in per model; the inert `PromptTemplate` stays the default. A chat
-//! template is a Jinja program from the model's repository. It runs in
-//! minijinja with no loader, no filesystem, network or clock, and a fuel
-//! limit. Its source bytes are what a model session binds by hash
-//! (`BoundModelSession::prepare`), exactly as for an inert template.
 use super::InferError;
 use minijinja::{Environment, Error, ErrorKind, Value};
 use serde::{Deserialize, Serialize};
 
-/// Instruction budget for one render: far above any published template's
-/// need for a bounded conversation, far below a runaway loop.
 const FUEL: u64 = 2_000_000;
 
-/// One turn, in the role/content shape Hugging Face templates read. Roles
-/// are the template's own vocabulary (`system`, `user`, `assistant`, `tool`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatMessage {
@@ -26,8 +11,6 @@ pub struct ChatMessage {
     pub content: Content,
 }
 
-/// A message's content: one string, or a list of parts (inkling-body D35). A
-/// string reads and writes as plain JSON text, as it always did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Content {
@@ -35,9 +18,6 @@ pub enum Content {
     Parts(Vec<Part>),
 }
 
-/// One part of a message: text, or the place of an image. An image part
-/// carries no pixels; they ride in the generation request's `images`, in the
-/// order the image parts appear.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Part {
@@ -46,7 +26,6 @@ pub enum Part {
 }
 
 impl Content {
-    /// Image parts in this content.
     pub fn image_count(&self) -> usize {
         match self {
             Self::Text(_) => 0,
@@ -63,7 +42,6 @@ impl ChatMessage {
         }
     }
 
-    /// A message of text and image parts.
     pub fn with_parts(role: impl Into<String>, parts: Vec<Part>) -> Self {
         Self {
             role: role.into(),
@@ -72,7 +50,6 @@ impl ChatMessage {
     }
 }
 
-/// A chat template and the special tokens it may name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatTemplate {
     source: String,
@@ -84,7 +61,6 @@ fn invalid(detail: impl std::fmt::Display) -> InferError {
     InferError::InvalidConfig(format!("chat template: {detail}"))
 }
 
-/// Special tokens appear as plain strings or as `{"content": ...}` objects.
 fn token(value: &serde_json::Value) -> String {
     value
         .as_str()
@@ -93,11 +69,6 @@ fn token(value: &serde_json::Value) -> String {
         .to_owned()
 }
 
-/// `source` as minijinja can parse it. transformers adds a statement pair,
-/// `generation` / `endgeneration`, that marks the assistant's text for
-/// training masks and changes no output; minijinja has a fixed statement
-/// list. Each becomes `if true` / `endif` in place, so the tag's whitespace
-/// control is kept (inkling-body D23). The session still binds `source`.
 fn parseable(source: &str) -> std::borrow::Cow<'_, str> {
     if !source.contains("generation") {
         return source.into();
@@ -125,10 +96,6 @@ fn parseable(source: &str) -> std::borrow::Cow<'_, str> {
 }
 
 impl ChatTemplate {
-    /// From template source and the special tokens it may reference.
-    ///
-    /// # Errors
-    /// When the source is empty or does not parse.
     pub fn from_source(source: &str, bos: &str, eos: &str) -> Result<Self, InferError> {
         if source.trim().is_empty() {
             return Err(invalid("empty source"));
@@ -145,10 +112,6 @@ impl ChatTemplate {
         Ok(template)
     }
 
-    /// From a model's `tokenizer_config.json`.
-    ///
-    /// # Errors
-    /// When the file does not parse or carries no single chat template.
     pub fn from_tokenizer_config(bytes: &[u8]) -> Result<Self, InferError> {
         let config: serde_json::Value = serde_json::from_slice(bytes).map_err(invalid)?;
         let source = config["chat_template"]
@@ -157,12 +120,10 @@ impl ChatTemplate {
         Self::from_source(source, &token(&config["bos_token"]), &token(&config["eos_token"]))
     }
 
-    /// The exact bytes a model session binds by hash.
     pub fn source_bytes(&self) -> &[u8] {
         self.source.as_bytes()
     }
 
-    /// The end-of-turn token the template's model emits.
     pub fn eos(&self) -> &str {
         &self.eos
     }
@@ -170,7 +131,6 @@ impl ChatTemplate {
     fn environment(&self) -> Environment<'static> {
         let mut environment = Environment::new();
         environment.set_fuel(Some(FUEL));
-        // Templates call Python string methods (`startswith`, `split`, ...).
         environment.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
         environment.add_function("raise_exception", |message: String| -> Result<Value, Error> {
             Err(Error::new(ErrorKind::InvalidOperation, message))
@@ -178,13 +138,6 @@ impl ChatTemplate {
         environment
     }
 
-    /// Render `messages` and open the assistant's turn. `variables` is a JSON
-    /// object of template switches (`{"enable_thinking": false}`); it cannot
-    /// replace the names the renderer sets.
-    ///
-    /// # Errors
-    /// When `variables` is not an object or names a reserved variable, or the
-    /// template refuses the conversation or exhausts its budget.
     pub fn render(
         &self,
         messages: &[ChatMessage],
@@ -230,8 +183,6 @@ mod tests {
     }
     use serde_json::json;
 
-    /// ChatML in the shape of Qwen's template: a default system turn, Python
-    /// string methods, a thinking switch and a refusal.
     const CHATML: &str = "{%- if messages[0].role != 'system' %}{{- '<|im_start|>system\\nBe brief.<|im_end|>\\n' }}{%- endif %}\
         {%- for message in messages %}\
         {%- if message.role not in ['system', 'user', 'assistant', 'tool'] %}{{- raise_exception('unknown role ' + message.role) }}{%- endif %}\
@@ -278,7 +229,6 @@ mod tests {
         assert_eq!(json, r#"{"role":"user","content":[{"type":"image"},{"type":"text","text":"what?"}]}"#);
         assert_eq!(serde_json::from_str::<ChatMessage>(&json).unwrap(), mixed);
         assert_eq!((plain.content.image_count(), mixed.content.image_count()), (0, 1));
-        // An image part carries no pixels, and an unknown part is refused.
         assert!(serde_json::from_str::<ChatMessage>(r#"{"role":"user","content":[{"type":"image","data":"x"}]}"#).is_err());
         assert!(serde_json::from_str::<ChatMessage>(r#"{"role":"user","content":[{"type":"audio"}]}"#).is_err());
     }
@@ -297,7 +247,6 @@ mod tests {
     #[test]
     fn content_is_data_and_the_template_cannot_be_steered_or_run_away() {
         let template = chatml();
-        // Template syntax inside content is text, never evaluated.
         let hostile = [ChatMessage::new("user", "{{ 7 * 7 }}{% for x in y %}")];
         assert!(template.render(&hostile, &json!({})).unwrap().contains("{{ 7 * 7 }}{% for x in y %}"));
         for (messages, variables, word) in [
@@ -332,7 +281,6 @@ mod tests {
         }
     }
 
-    /// The real Qwen3 template against the rendering the decision tests used.
     #[test]
     #[ignore = "needs a Qwen3 tokenizer_config.json (ESP_QWEN3_DIR)"]
     fn qwen3s_own_template_renders_its_chatml() {

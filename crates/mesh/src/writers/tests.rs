@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use std::sync::Arc;
 
 use identity::{IdentityProvider, InMemoryProvider};
@@ -32,7 +26,6 @@ fn seeds(tag: &'static str, base: u8) -> Seeds {
     }
 }
 
-/// Join `store` ungated on a loopback overlay of its own.
 async fn joined(
     store: MeshStore<muniment::MemoryBackend>,
 ) -> (IrohOverlay, SyncedMesh<muniment::MemoryBackend>) {
@@ -56,7 +49,6 @@ fn posted(nonce: u64) -> MeshEvent {
     }
 }
 
-/// Accept `device`'s presentation at log position `seq`.
 async fn present(
     store: &MeshStore<muniment::MemoryBackend>,
     device: &ListedDevice,
@@ -68,9 +60,6 @@ async fn present(
     *op.hash.as_bytes()
 }
 
-/// D68: the handle answers as the board's directory does, for a listed
-/// author and an attested one; an author no document lists, named persona
-/// or not, answers nobody.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_listed_and_an_attested_author_answer_and_a_stranger_does_not() {
     let store = MeshStore::in_memory();
@@ -115,9 +104,6 @@ async fn a_listed_and_an_attested_author_answer_and_a_stranger_does_not() {
     overlay.close().await.unwrap();
 }
 
-/// D68, D70: what the store accepts after the join moves the handle before
-/// the accept returns: a presentation adds a device, and a newer persona
-/// document that drops it stops the handle answering for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_device_a_newer_document_drops_stops_answering() {
     let (overlay, synced) = joined(MeshStore::in_memory()).await;
@@ -134,7 +120,6 @@ async fn a_device_a_newer_document_drops_stops_answering() {
     assert_eq!(writers.persona_of(&alice.author_key()), Some(public(P)));
     assert_eq!(writers.persona_of(&bob.author_key()), Some(public(P)));
 
-    // An operation that changes no one refolds nothing.
     let bob_key = p2panda_core::VerifyingKey::from_bytes(&bob.author_key()).unwrap();
     let prev = synced.store().latest(&bob_key, MESH).await.unwrap();
     let back = prev.map(|op| *op.hash.as_bytes());

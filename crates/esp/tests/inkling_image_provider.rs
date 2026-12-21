@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Images through the provider on the small Inkling model (inkling-body P4,
-//! D25, D30, D32, D34): a request with pixels runs, a record keeps size and
-//! hash, and a resume or replay needs matching pixels back. The reference's
-//! greedy continuation is in `fixtures/inkling_tiny/reference_image.json`.
-
 use std::cell::Cell;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
@@ -19,7 +8,6 @@ use esp::infer::inkling::{Checkpoint, Image, InklingConfig, InklingModel, Inklin
 use esp::infer::{GenerationRequest, InferError, InferenceProvider};
 use tokenizers::Tokenizer;
 
-/// The reference's prompt with each image's run of placeholders (`t36`) as one.
 const PROMPT: &str = "t13 t23 t0 t32 t7 t1 t11 t5 t36 t35 t0 t20 t21 t28 t36 t35 t13 t0 t30 t33 t2 t16";
 
 fn reference() -> serde_json::Value {
@@ -44,7 +32,6 @@ fn continuation() -> Vec<u32> {
     serde_json::from_value(reference()["continuation"].clone()).unwrap()
 }
 
-/// Words `t0` to `t36`; `t36` is the placeholder.
 fn tokenizer() -> Tokenizer {
     let vocab: Vec<String> = (0..37).map(|i| format!("\"t{i}\": {i}")).collect();
     let json = format!(
@@ -144,11 +131,9 @@ fn a_resume_without_the_matching_images_is_refused() {
     assert_eq!(resume(&request).unwrap(), continuation());
 
     let [first, second] = <[Image; 2]>::try_from(images()).unwrap();
-    // The same size with one byte changed.
     let mut bytes = first.bytes().to_vec();
     bytes[0] ^= 1;
     let nudged = Image::new(first.width(), first.height(), first.format(), bytes).unwrap();
-    // A different size.
     let wider = Image::new(21, 12, PixelFormat::Rgb, vec![9; 21 * 12 * 3]).unwrap();
     for supplied in [
         vec![nudged, second.clone()],
@@ -160,7 +145,6 @@ fn a_resume_without_the_matching_images_is_refused() {
         let error = message(resume(&self::request(supplied, 0.0)).unwrap_err());
         assert!(error.contains("differs from supplied request"), "{error}");
     }
-    // Equal records without pixels: the record matches and the pixels are missing.
     let bare = self::request(images().iter().map(Image::record).collect(), 0.0);
     let error = message(resume(&bare).unwrap_err());
     assert!(error.contains("hold no pixels"), "{error}");
@@ -172,7 +156,6 @@ fn a_checkpoint_written_as_json_holds_no_pixels_and_round_trips() {
     let request = request(images(), 0.0);
     let paused = provider.generate_checkpointed(&request, None, &mut |_| Ok(()), &mut || true).unwrap();
     let json = serde_json::to_string(&paused).unwrap();
-    // 21 + ... bytes of pixels would take over a kilobyte as numbers.
     assert!(json.len() < 4096, "{} bytes", json.len());
     let pixels = images()[0].bytes()[..16].iter().map(u8::to_string).collect::<Vec<_>>().join(",");
     assert!(!json.contains(&pixels), "pixel bytes in the record");

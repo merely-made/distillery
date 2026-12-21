@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Burn tensors built from the checkpoint's own codes and scales, beside the same matrix requantized.
-
 use std::time::Instant;
 
 use burn::tensor::quantization::{QuantScheme, QuantStore};
@@ -16,9 +8,6 @@ use esp::infer::inkling::quant::e4m3;
 
 use super::{BATCH, Orient, Rng, SAMPLE_EXPERTS, attempt, burn_decode, burn_quantize, dot, ms, mxfp8, nvfp4, read, rel_rms, unit_rows};
 
-/// Burn tensor data built straight from the checkpoint's codes and scales:
-/// no requantizing. Returns it with the seconds spent unpacking the codes
-/// and the seconds for the whole build.
 fn from_stored(s: &StoredMatrix, rows: usize, cols: usize, nv: bool) -> (TensorData, f64, f64) {
     let started = Instant::now();
     let (values, scales, scheme, global): (Vec<i8>, Vec<f32>, QuantScheme, Option<f32>) = if nv {
@@ -34,12 +23,8 @@ fn from_stored(s: &StoredMatrix, rows: usize, cols: usize, nv: bool) -> (TensorD
     (data, unpacked, started.elapsed().as_secs_f64())
 }
 
-/// One route's numbers for one matrix: bytes, unpack s, build s, move s,
-/// weight rms error, weight max abs error, output error.
 type Route = [f64; 7];
 
-/// Move `data` to the device, multiply `xg` by it, and measure it against
-/// `down` (its f32 decoding) and `want` (the f32 product).
 fn run_route(
     data: TensorData,
     (unpack, build): (f64, f64),
@@ -60,8 +45,6 @@ fn run_route(
     [bytes as f64, unpack, build, moved, rel_rms(decoded, down), f64::from(max_abs), rel_rms(&got, want)]
 }
 
-/// The down matrix (`w2_weight`) built from stored codes and scales, against
-/// the same matrix requantized by Burn from the f32 decoding.
 pub fn stored_rows(checkpoint: &mut Checkpoint, device: &Device, hidden: usize, inter: usize) {
     println!("\nBurn PackedU32 tensors for w2_weight (the down matrix [{hidden}, {inter}]), mean over {} experts", SAMPLE_EXPERTS.len());
     println!("from stored = checkpoint codes and scales into TensorData::quantized (unpack to one i8 each, Burn repacks); requantized = quantize_dynamic of the f32 decoding");

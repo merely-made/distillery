@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Where a token's time goes on the laptop GPU (inkling-body F18's open
-//! question). Reads the body's `probe` counters; measures nothing else about
-//! correctness.
-//!
-//! `ESP_INKLING_DIR=/path/to/Inkling-2-Mini ESP_INKLING_PROFILE_SYNC=1 cargo test --release -p esp --features inkling,decoder-flex,decoder-wgpu --test inkling_gpu_profile -- --ignored --nocapture`
-//!
-//! `ESP_INKLING_PROFILE_SYNC` is 1 (sync the device at every span edge, so
-//! each category's time is real) or 0 (no extra syncs: the total only).
-//! `ESP_INKLING_PROFILE_TOKENS` is how many tokens to decode (20 by default),
-//! `ESP_INKLING_EXPERT_CACHE_GB` the device expert budget (3),
-//! `ESP_INKLING_HOST_CACHE_GB` the host tier of built experts (0, off).
-
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -24,7 +6,6 @@ use esp::infer::decoder::Body;
 use esp::infer::inkling::{Checkpoint, InklingConfig, InklingModel, InklingSettings, probe};
 use serde::Deserialize;
 
-/// Tokens before the average starts: the cache and kernels are still warming.
 const SKIP: usize = 3;
 
 #[derive(Deserialize)]
@@ -41,7 +22,6 @@ fn env_number(name: &str, default: usize) -> usize {
     std::env::var(name).map_or(default, |value| value.parse().expect("a whole number"))
 }
 
-/// Seconds in the category `name` of a probe table.
 fn seconds_in(table: &[(&str, u64, f64)], name: &str) -> f64 {
     table.iter().find(|row| row.0 == name).map_or(0.0, |row| row.2)
 }
@@ -73,7 +53,6 @@ fn where_a_gpu_token_goes() {
     let model = InklingModel::load(checkpoint, &InklingSettings::gpu(gigabytes << 30, host_gigabytes << 30), &device).unwrap();
     println!("sync per span: {sync}, {tokens} tokens, {gigabytes} GiB of experts on the device, {host_gigabytes} GiB on the host");
 
-    // The prompt, with the counters on so its misses count toward the distinct set.
     probe::enable(&device, sync);
     let started = Instant::now();
     let mut state = model.new_state();
@@ -155,9 +134,6 @@ fn where_a_gpu_token_goes() {
     println!("  distinct (layer, expert) pairs touched, prompt and tokens: {}", probe::distinct_experts());
 }
 
-/// A row times a matrix plus its sum, held as f32, and times one held as half floats and
-/// cast at the multiply, at the sizes the body uses; each read back. The
-/// difference is the cast's cost in use.
 #[test]
 #[ignore = "needs the laptop GPU"]
 fn a_widen_in_isolation() {

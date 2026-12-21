@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Persistent, owner-scoped evidence briefs. The owner supplies retained bytes,
-//! current authority and time. Servitor alone reduces the recorded run events;
-//! this module supplies neither a scheduler nor destination-write authority.
-//!
-//! A returned dispatch is recorded intent, not dispatch permission. After each
-//! await the embedding owner must recheck its source/custody gate before handing
-//! the captured bytes to a worker. Destination adapters must atomically join
-//! the acceptance operation ledger to their actual product mutation and return
-//! a durable receipt. This module deliberately cannot turn a handoff into one.
-
 use crate::alembic::workshop::*;
 use muniment::{Backend, WriteOp};
 use serde::{Deserialize, Serialize};
@@ -23,16 +7,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-/// The brief artifact's shape.
 const SCHEMA: u32 = 1;
-/// The persisted installation record's shape. 2: the journal keeps token
-/// reservations, a driver's identity and usage, and failed turns.
 const RECORD_SCHEMA: u32 = 2;
 const MAX_RECORD: usize = 1024 * 1024;
 const MAX_RUNS: usize = 32;
 const DEADLINE: u64 = 30_000;
-/// A run without a decision driver: three steps, no tokens, no failures.
-/// A run with one gets [`model_limits`] instead (decision-driver D15).
 pub const LIMITS: Limits = Limits {
     decisions: 3,
     tool_calls: 2,
@@ -41,10 +20,6 @@ pub const LIMITS: Limits = Limits {
     consecutive_failures: 0,
 };
 
-/// A run whose proposing step is a decision driver's turn, capped at
-/// `max_tokens` (decision-driver D12, D13, D15): one retry of that step, each
-/// attempt counting as a decision and reserving the cap, so the token limit
-/// is twice the cap. `None` when the cap is zero or the limit overflows.
 pub fn model_limits(max_tokens: u64) -> Option<Limits> {
     Some(Limits {
         decisions: 4,
@@ -98,8 +73,6 @@ pub fn definition() -> Digest {
     hash(b"mere.alembic.evidence-brief.v1/retained-djot/three-steps")
 }
 
-/// The adapter must first authorize this exact retained version and classify
-/// its bytes. This function checks UTF-8 selectors, not the owner's authority.
 pub fn capture(source: Source, retained: &str, public: bool) -> Result<Passage, Error> {
     if !public {
         return Err(Error::Invalid("private storage is not qualified"));
@@ -107,8 +80,6 @@ pub fn capture(source: Source, retained: &str, public: bool) -> Result<Passage, 
     capture_classified(source, retained, public)
 }
 
-/// Private capture is explicit and requires the owner's live protected store.
-/// This is not source admission: the host still authorizes the exact version.
 #[cfg(feature = "workshop-sealed")]
 pub fn capture_private(
     source: Source,
@@ -184,8 +155,6 @@ fn validate_shape(owner: &Owner, passages: &[Passage]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Versioned semantic operation scopes. Their hashes identify exact arguments;
-/// they do not grant themselves. The host supplies the AuthorityProvider.
 pub fn read_cap(source: &Source) -> Cap {
     Cap::scope(&format!(
         "alembic/v1/{}/sources/{}",
@@ -211,11 +180,6 @@ pub fn destination_cap(destination: &Destination) -> Cap {
     .expect("hex scope is valid")
 }
 
-/// Necessary checks immediately before the owner dispatches acceptance,
-/// including after persistence awaits. The destination still checks its live
-/// graph revision and custody policy and owns the atomic operation ledger.
-/// Expiry never hides an already committed receipt; reconciliation may query
-/// that ledger after the dispatch deadline.
 pub fn revalidate_acceptance(
     acceptance: &Acceptance,
     human: [u8; 32],
@@ -246,7 +210,6 @@ fn requirements(owner: &Owner, id: [u8; 16], sources: &[Passage]) -> Vec<(Cap, M
 }
 
 fn title_text(text: &str) -> String {
-    // Preserve labels as literal inline text, including newlines and punctuation.
     text.chars()
         .flat_map(|c| {
             if c == '\n' || c == '\r' {
@@ -268,8 +231,6 @@ pub(crate) fn proposal(id: [u8; 16], run: u64, sources: &[Passage]) -> Result<Pr
             index + 1,
             title_text(&passage.source.title)
         ));
-        // A literal code block inside the quotation prevents retained Djot from
-        // injecting links/structure; a longer fence handles embedded backticks.
         let fence = "`".repeat(
             3.max(
                 passage
@@ -307,9 +268,6 @@ pub(crate) fn proposal(id: [u8; 16], run: u64, sources: &[Passage]) -> Result<Pr
     Ok(value)
 }
 
-/// A brief `proposal` builds from at least two distinct passages of `inputs`,
-/// in any order (decision-driver D11): a body may choose and order what the
-/// owner selected, never add to it or alter the text.
 fn drawn_from(candidate: &Proposal, id: [u8; 16], run: u64, inputs: &[Passage]) -> bool {
     let sources = &candidate.sources;
     (2..=inputs.len()).contains(&sources.len())
@@ -320,9 +278,6 @@ fn drawn_from(candidate: &Proposal, id: [u8; 16], run: u64, inputs: &[Passage]) 
         && proposal(id, run, sources).is_ok_and(|built| &built == candidate)
 }
 
-/// Resolve only references contained in this immutable proposal. The source
-/// owner must authorize and open this exact version; there is no latest-version
-/// fallback and this function never acquires content.
 pub fn citation_source(proposed: &Proposal, reference: &str) -> Result<Source, Error> {
     if proposed != &proposal(proposed.installation, proposed.run, &proposed.sources)? {
         return Err(Error::Invalid("proposal integrity"));
@@ -338,8 +293,6 @@ pub fn citation_source(proposed: &Proposal, reference: &str) -> Result<Source, E
         .ok_or(Error::Invalid("citation route"))
 }
 
-/// Validate the exact immutable public proposal before a product owner admits
-/// its acceptance. Integrity does not supply read or destination authority.
 pub fn validate_proposal(proposed: &Proposal) -> Result<(), Error> {
     let owner = &proposed
         .sources
@@ -354,8 +307,6 @@ pub fn validate_proposal(proposed: &Proposal) -> Result<(), Error> {
     Ok(())
 }
 
-/// Validate a mixed/private immutable proposal; storage and disclosure still
-/// require the owner's qualified protection and live source/custody gates.
 #[cfg(feature = "workshop-sealed")]
 pub fn validate_private_proposal(proposed: &Proposal) -> Result<(), Error> {
     if proposed.sources.iter().all(|passage| passage.public) {
@@ -410,18 +361,14 @@ enum Entry {
     Intent {
         correlation: Correlation,
         at: u64,
-        /// Tokens charged at intent; nonzero only at the proposing step (D12).
         reserved: u64,
     },
     Result {
         correlation: Correlation,
         at: u64,
         completed: bool,
-        /// The decision driver behind a proposing step's result, if any.
         model: Option<turn::ModelUse>,
     },
-    /// A decision-driver turn that failed or was refused (D13). Whether the
-    /// reducer reads it as retryable follows from the run's failure limit.
     Failed {
         correlation: Correlation,
         at: u64,
@@ -484,9 +431,7 @@ impl Run {
                 required: requirements(owner, self.admitted.id, &self.inputs),
             },
         })?;
-        // A model run's per-turn cap, or none for a model-free run (D15).
         let cap = turn::cap(&self.limits)?;
-        // The reservation of the intent a result answers (D12).
         let mut reserved = 0;
         for entry in &self.entries {
             let since = |at: u64| at.checked_sub(reducer.last_at_ms()).ok_or(Error::Stale);
@@ -535,8 +480,6 @@ impl Run {
                         } else {
                             servitor::ResultKind::Progress
                         },
-                        // Tokens were charged in full at intent; the actual
-                        // count is kept in the entry, never charged twice.
                         usage: servitor::Usage {
                             elapsed_ms: since(*at)?,
                             ..Default::default()
@@ -594,9 +537,6 @@ impl Record {
                     size += proposal_size;
                 }
             }
-            // Reserve the bounded acceptance/receipt envelope while review is
-            // unresolved. Filling the store with new work cannot consume the
-            // space needed to record an existing operation's resolution.
             if active
                 || matches!(
                     run.review,
@@ -610,8 +550,6 @@ impl Record {
     }
 }
 
-/// One installation in one owner's transactional store. Reopening this handle
-/// reads persisted state; no in-memory cache is an authority or a durability ack.
 pub struct Workshop<B> {
     backend: B,
     owner: Owner,
@@ -620,8 +558,6 @@ pub struct Workshop<B> {
     protection: Option<Arc<dyn crate::workshop_seal::Protection>>,
 }
 
-/// Native transactional futures require a shared backend; browser backends
-/// retain Muniment's `?Send` contract and stay on their owning event loop.
 #[cfg(not(target_arch = "wasm32"))]
 pub trait WorkshopBackend: Backend + Sync {}
 #[cfg(not(target_arch = "wasm32"))]
@@ -632,7 +568,6 @@ pub trait WorkshopBackend: Backend {}
 impl<B: Backend> WorkshopBackend for B {}
 
 impl<B: WorkshopBackend> Workshop<B> {
-    /// Refuse a caller that names a different subject for this installation.
     pub async fn validate_installed_subject(&self, subject: [u8; 32]) -> Result<(), Error> {
         let (_, record) = self.load().await?;
         if record.binding.subject != subject {
@@ -641,8 +576,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         Ok(())
     }
 
-    /// Return the installed run's bounded captured inputs to its owning driver.
-    /// This does not authorize source disclosure; the caller rechecks its gate.
     pub async fn run_inputs(&self, id: u64) -> Result<Vec<Passage>, Error> {
         let (_, record) = self.load().await?;
         Ok(record
@@ -654,8 +587,6 @@ impl<B: WorkshopBackend> Workshop<B> {
             .clone())
     }
 
-    /// Recheck the binding and authority after intent persistence and before
-    /// handing captured bytes to the worker. This observes no new effect.
     pub async fn dispatch_authorized(
         &self,
         dispatch: &Dispatch,
@@ -705,8 +636,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         }
     }
 
-    /// A separate sealed namespace never upgrades or reinterprets a legacy
-    /// plaintext journal. The owner supplies protection with live epoch checks.
     #[cfg(feature = "workshop-sealed")]
     pub fn new_sealed(
         backend: B,
@@ -765,7 +694,6 @@ impl<B: WorkshopBackend> Workshop<B> {
                 return Err(Error::Invalid("selected definition"));
             }
             self.validate_inputs(&run.inputs)?;
-            // Exactly the model-free or a model-run profile (D15).
             turn::cap(&run.limits)?;
             let reducer = run.replay(&self.owner)?;
             if run
@@ -792,7 +720,6 @@ impl<B: WorkshopBackend> Workshop<B> {
                 _ => (None, None),
             };
             if let Some(a) = acceptance {
-                // An acceptance names the brief that was reviewed.
                 let Some(reviewed) = run.proposal.as_ref() else {
                     return Err(Error::Invalid("acceptance integrity"));
                 };
@@ -864,8 +791,6 @@ impl<B: WorkshopBackend> Workshop<B> {
                 {
                     return vec![];
                 }
-                // Read errors refuse the comparison. They never select an absent
-                // record or fall back to a nontransactional write.
                 if reader.get(&key).ok().as_ref() != Some(&before) {
                     return vec![];
                 }
@@ -879,8 +804,6 @@ impl<B: WorkshopBackend> Workshop<B> {
             .as_ref()
             .is_some_and(|p| p.epoch() != protection_epoch)
         {
-            // The write may be durable: callers must retain uncertainty and
-            // reconcile under fresh custody, never retry as an absent effect.
             return Err(Error::Unauthorized);
         }
         if committed.load(Ordering::Acquire) {
@@ -913,7 +836,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         .await
     }
 
-    /// Begin a model-free run under [`LIMITS`].
     pub async fn begin(
         &self,
         id: u64,
@@ -924,12 +846,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         self.begin_under(id, inputs, authority, now, LIMITS).await
     }
 
-    /// Begin a run whose proposing step is a decision driver's turn capped at
-    /// `max_tokens`, under [`model_limits`] (decision-driver D15). Each of its
-    /// proposing intents reserves exactly that cap.
-    ///
-    /// # Errors
-    /// As [`Self::begin`], and `Invalid` for a zero or overflowing cap.
     pub async fn begin_model(
         &self,
         id: u64,
@@ -951,8 +867,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         limits: Limits,
     ) -> Result<(), Error> {
         self.validate_inputs(&inputs)?;
-        // Check the prospective artifact before installing an actionable run;
-        // an unrenderable selection must not poison its persisted record.
         proposal(self.id, id, &inputs)?;
         let (before, mut record) = self.load().await?;
         if record.dissolved {
@@ -990,12 +904,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         self.save(Some(before), record).await
     }
 
-    /// Persist one accepted intent before the owner can dispatch its bytes.
-    /// Source availability/custody still belongs to the owner's action gate.
-    ///
-    /// A model run's proposing intent reserves its cap against the run's token
-    /// limit (decision-driver D12). Servitor refuses an intent the run cannot
-    /// afford, and the run then ends with its budget exhausted.
     pub async fn dispatch(
         &self,
         id: u64,
@@ -1021,8 +929,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         if c.step > 2 {
             return Err(Error::Invalid("workflow step"));
         }
-        // The reducer checks every other limit at intent; the deadline is
-        // checked here so that a step never starts at the deadline itself.
         let intent = Entry::Intent {
             correlation: wire(c),
             at: now,
@@ -1062,9 +968,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         Ok(dispatch)
     }
 
-    /// Revalidate after worker awaits, then atomically persist the proposal and
-    /// Completed event. Wrong-generation, duplicate and delayed observations
-    /// cannot change a terminal run or a rejected proposal.
     pub async fn observe(
         &self,
         observation: Observation,
@@ -1075,8 +978,6 @@ impl<B: WorkshopBackend> Workshop<B> {
             .await
     }
 
-    /// Recheck the exact stored source selection and sample time after loading
-    /// the run. The owner serializes policy changes with the subsequent write.
     pub async fn observe_guarded(
         &self,
         observation: Observation,
@@ -1131,7 +1032,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         }
         let model = match observation.turn {
             Some(turn::Outcome::Failed(reason)) => {
-                // A failed or refused turn is journalled, never a brief (D13).
                 if c.step != 1 || observation.proposal.is_some() {
                     return Err(Error::Invalid("worker proposal"));
                 }
@@ -1152,7 +1052,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         let accepted = match (c.step, observation.proposal.as_ref()) {
             (0, None) => true,
             (1, Some(p)) => drawn(p),
-            // The confirmed brief is the candidate recorded at step 1.
             (2, Some(p)) => run.candidate.as_ref() == Some(p) && drawn(p),
             _ => false,
         };
@@ -1178,8 +1077,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         self.save(Some(before), record).await
     }
 
-    /// Close an expired generation, including an intent whose worker produced
-    /// no observation. The journal's deadline governs recovery too.
     #[cfg(all(feature = "workshop-worker", not(target_arch = "wasm32")))]
     pub(crate) async fn expire(&self, id: u64, now: u64) -> Result<bool, Error> {
         let (before, mut record) = self.load().await?;
@@ -1209,8 +1106,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         Ok(true)
     }
 
-    /// Explicit recovery records lost read-only work; it never executes it.
-    /// A resumed run is still constrained by the original decision/time budget.
     pub async fn interrupt(&self, id: u64, now: u64) -> Result<(), Error> {
         let (before, mut record) = self.load().await?;
         record
@@ -1222,8 +1117,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         self.save(Some(before), record).await
     }
 
-    /// Pause/revoke/dissolve are owner lifecycle decisions, persisted before
-    /// cancelling/joining the separate worker. They never roll back a brief.
     pub async fn lifecycle(
         &self,
         control: Control,
@@ -1305,9 +1198,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         self.save(Some(before), record).await
     }
 
-    /// Assign one operation/destination. A concurrent duplicate may report
-    /// Conflict; reloading/repeating returns the winner's identical assignment.
-    /// This method performs no destination effect.
     pub async fn accept(
         &self,
         id: u64,
@@ -1381,8 +1271,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         Ok(acceptance)
     }
 
-    /// An uncertain target write stays uncertain until that owner's ledger is
-    /// queried. A new operation ID or a regenerated note is never allocated.
     pub async fn uncertain(&self, id: u64) -> Result<(), Error> {
         let (before, mut record) = self.load().await?;
         let run = record
@@ -1398,8 +1286,6 @@ impl<B: WorkshopBackend> Workshop<B> {
         self.save(Some(before), record).await
     }
 
-    /// Call only after the authenticated destination reports its durable
-    /// ledger receipt. Acceptance never appends to the terminal run reducer.
     pub async fn acknowledge(&self, id: u64, receipt: Receipt) -> Result<(), Error> {
         let (before, mut record) = self.load().await?;
         let run = record
@@ -1537,7 +1423,6 @@ pub struct Dispatch {
     candidate: Option<Proposal>,
 }
 impl Dispatch {
-    /// Fixed original run deadline; persistence waits do not extend it.
     pub fn deadline_at_ms(&self) -> u64 {
         self.deadline_at_ms
     }
@@ -1550,13 +1435,9 @@ impl Dispatch {
 pub struct Observation {
     pub correlation: Correlation,
     pub proposal: Option<Proposal>,
-    /// The decision driver's part in this result, if one ran. Only this
-    /// crate's proposing path sets it.
     turn: Option<turn::Outcome>,
 }
 
-/// The same deterministic worker body for every host. It sees captured public
-/// bytes and correlation, with no authority provider, store or destination.
 pub fn evaluate(dispatch: Dispatch) -> Result<Observation, Error> {
     let c = dispatch.correlation;
     let owner = &dispatch
@@ -1592,8 +1473,6 @@ pub fn evaluate(dispatch: Dispatch) -> Result<Observation, Error> {
 
 #[cfg(all(feature = "workshop-worker", not(target_arch = "wasm32")))]
 pub mod worker {
-    //! Execution transport only. The owner persists lifecycle changes, requests
-    //! cancellation, and observes `join`; none of those proves an external effect.
     use super::*;
     use std::sync::{
         atomic::{AtomicBool, AtomicU8},
@@ -1642,9 +1521,6 @@ pub mod worker {
             Self::spawn_with(wake, None)
         }
 
-        /// With a decider, the proposing step is its turn (decision-driver
-        /// D11); every other step, and every step without one, is `evaluate`.
-        /// Cancellation reaches an in-flight turn at its next token boundary.
         pub fn spawn_with(wake: armillary::Wake, decider: Option<Decider>) -> Self {
             let cancelled = Arc::new(AtomicBool::new(false));
             let stop = cancelled.clone();
@@ -1691,12 +1567,9 @@ pub mod worker {
         pub(crate) fn exited(&self) -> bool {
             self.completion.load(Ordering::Acquire) & EXITED != 0
         }
-        /// Register a nonblocking owner wait. After registering, the owner
-        /// checks `exited` in case the worker was already done.
         pub(crate) fn wake_on_exit(&self) {
             self.completion.fetch_or(WAKE_ON_EXIT, Ordering::AcqRel);
         }
-        /// Arm once for the run, independently of host event-loop polling.
         pub(crate) fn arm_deadline(
             &mut self,
             remaining: Duration,

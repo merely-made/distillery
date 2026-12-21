@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One Inkling stage as a host holds it: its layers, their experts and one
-//! run's state; and a chain of such stages in this process.
-
 use std::sync::Mutex;
 
 use burn::tensor::Device;
@@ -20,17 +11,13 @@ use super::{InklingStages, StagePass, decode_pass, encode_pass, validate_range};
 use crate::infer::InferError;
 use crate::infer::decoder::stage::{LayerRange, ServedStage, WireCall};
 
-/// One run's state in a stage.
 struct Run {
     id: Option<u64>,
     position: usize,
     slots: Vec<Slot>,
-    /// A read or cut that stopped part way; only a read at 0 clears it.
     failed: bool,
 }
 
-/// The layers of one range and nothing else of the model: no embeddings,
-/// output embedding, vision encoder or draft head.
 pub struct InklingStage {
     stack: Stack,
     experts: Experts,
@@ -48,9 +35,6 @@ fn mismatch() -> InferError {
 }
 
 impl InklingStage {
-    /// Read layers `range` (refused unless cut where [`validate_range`]
-    /// allows) from `checkpoint`; experts are read on first use, as the
-    /// whole body reads them. Rewinds reach as far as the body's do.
     pub fn load(
         mut checkpoint: Checkpoint,
         settings: &InklingSettings,
@@ -84,7 +68,6 @@ impl InklingStage {
         &self.stack.device
     }
 
-    /// Read `pass` through this stage's layers.
     pub fn forward(&self, call: WireCall, pass: StagePass) -> Result<StagePass, InferError> {
         let text = &self.stack.config.text_config;
         let [tokens, width] = pass.hidden.dims();
@@ -115,7 +98,6 @@ impl InklingStage {
         Ok(out)
     }
 
-    /// Drop positions after `to`, within the rewind depth; 0 empties the run.
     pub fn rewind(&self, call: WireCall, to: usize) -> Result<(), InferError> {
         let mut run = self.run.lock().map_err(|_| InferError::Backend("inkling stage poisoned".into()))?;
         if run.failed || run.id != Some(call.run) || run.position != call.start || to > call.start {
@@ -161,8 +143,6 @@ impl ServedStage for InklingStage {
     }
 }
 
-/// Stages held in this process, run in order; every hop crosses the v2 wire,
-/// as it would between hosts.
 #[derive(Debug)]
 pub struct LocalStages {
     stages: Vec<InklingStage>,
@@ -170,8 +150,6 @@ pub struct LocalStages {
 }
 
 impl LocalStages {
-    /// `stages` must cover the model's layers once, in order. `limit` bounds
-    /// each frame in bytes.
     pub fn new(stages: Vec<InklingStage>, limit: usize) -> Result<Self, InferError> {
         let layers = stages.first().map(|stage| stage.config().text_config.num_hidden_layers);
         let mut end = 0;

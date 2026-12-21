@@ -14,8 +14,6 @@ path = "src/lib.rs"
 
 [features]
 admitted-ingress = ["dep:transport", "dep:notochord", "dep:serde_json", "tokio/io-util", "tokio/sync", "tokio/macros"]
-# Test personas with signed persona and device documents, for other crates'
-# tests (`persona_fixtures`). Off by default; enabled only in dev-dependencies.
 fixtures = ["dep:serde_json"]
 
 [dependencies]
@@ -23,44 +21,20 @@ murm-sync.workspace = true
 transport = { workspace = true, features = ["notochord"], optional = true }
 notochord = { workspace = true, features = ["tokio"], optional = true }
 serde_json = { version = "1", optional = true }
-# `document`: the persona and device documents a device presents on the
-# board, held in insigne's directory (persona document D44, D53).
 insigne = { workspace = true, features = ["verify", "document"] }
-# The operation/signing substrate the job ops ride (the same signed
-# Operation<Ext> wire as Standing and Murm posts; mirrors Gemot's pin).
 p2panda-core = { package = "p2mere-core", version = ">=0.13.0" }
-# Persona-derived signing keys (the same identity flow Standing's wire uses).
 identity = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 blake3 = "1.5"
 proofs.workspace = true
-# The three sync traits LogSync reconciles against (`LogStore` + `TopicStore`,
-# plus `OperationStore`). Default features off: the mesh brings muniment through
-# `stickleback`'s `MunimentStore`, not p2panda-store's bundled SQLite
-# backend. (This said "the mooting adapter" until 2026-07-26; mooting stopped
-# being a mesh dependency when the shared store moved to stickleback.)
 p2panda-store = { package = "p2mere-store", version = ">=0.13.0", default-features = false }
-# Shared validated operation store; live sync belongs to murm-sync.
-# `directory`: the lookup of an operation's persona through that directory (D55).
 stickleback = { workspace = true, features = ["directory"] }
 muniment = { workspace = true, features = ["redb"] }
-# The sync lane uses murm-sync's JoinedSpace over the domain store and
-# host-injected CarrierHandle/Gossip handles. It creates no endpoint and declares
-# no overlay features. `rt` runs sessions; `time` bounds manual resync.
 tokio = { version = "1", features = ["rt", "sync", "time"] }
-# The embedding behaviour behind `esp.embed.lexical/v1`. Default features: the
-# lexical provider is pure Rust, so the mesh pulls in no Burn, GPU, weights, or
-# tokenizer assets to ship its first useful resource.
 esp = { workspace = true }
 
 [dev-dependencies]
-# `transport` builds the real iroh peers for
-# the two-peer convergence test and the `mesh-peer` example bin. `macros` +
-# `rt-multi-thread` run the async tests; `io-std`/`io-util` read pasted peer
-# tickets in the example; tempfile backs the file-store reopen test.
-# `test-identity`: tests and examples bind throwaway identities (vault lock
-# plan, ruling 96).
 transport = { workspace = true, features = ["test-identity"] }
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "time", "io-std", "io-util", "process", "test-util"] }
 tempfile = "3"

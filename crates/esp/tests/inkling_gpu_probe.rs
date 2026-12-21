@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! What the Inkling 2 Mini text decoder would ask of the laptop GPU. Two
-//! measurements on the discrete GPU: experts held as the checkpoint stores them
-//! (Burn `PackedU32`) with f32 and F16 activations, and ordinary weights held as
-//! F16. It measures error and time; it decides nothing.
-//!
-//! `ESP_INKLING_DIR=/path/to/Inkling-2-Mini cargo test --release -p esp --features inkling,decoder-flex,decoder-wgpu --test inkling_gpu_probe -- --ignored --nocapture`
-
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -39,7 +26,6 @@ impl Rng {
     }
 }
 
-/// `rows` of width `width`, each scaled to unit root mean square.
 pub fn unit_rows(rng: &mut Rng, rows: usize, width: usize) -> Vec<f32> {
     let mut out: Vec<f32> = (0..rows * width).map(|_| rng.gaussian()).collect();
     for row in out.chunks_mut(width) {
@@ -67,7 +53,6 @@ pub fn read(t: Tensor<2>) -> Vec<f32> {
     t.into_data().convert::<f32>().try_to_vec::<f32>().unwrap()
 }
 
-/// Run `f`; a panic comes back as its message.
 pub fn attempt<T>(f: impl FnOnce() -> T) -> Result<T, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|p| {
         let m = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()));
@@ -90,8 +75,6 @@ fn mxfp8() -> QuantScheme {
         .per_block([32], ScaleDtype::UE8M0)
 }
 
-/// Regroup rows stored alternating (gate, up, gate, up, ...) into every gate
-/// row, then every up row. `bytes` holds `rows` rows of `row_bytes` each.
 fn regroup(bytes: &[u8], rows: usize, row_bytes: usize) -> Vec<u8> {
     let half = rows / 2;
     let mut out = vec![0u8; bytes.len()];
@@ -102,7 +85,6 @@ fn regroup(bytes: &[u8], rows: usize, row_bytes: usize) -> Vec<u8> {
     out
 }
 
-/// Seconds spent on each step of building one matrix.
 #[derive(Default, Clone, Copy)]
 struct Steps {
     regroup: f64,
@@ -118,8 +100,6 @@ impl Steps {
     }
 }
 
-/// Burn tensor data from the checkpoint's codes and scales; `regrouped` puts
-/// gate rows before up rows on the host first (codes and scales alike).
 fn data_of(s: &StoredMatrix, rows: usize, cols: usize, nv: bool, regrouped: bool) -> (TensorData, Steps) {
     let started = Instant::now();
     let (code_row, scale_row) = if nv { (cols / 2, cols / 16) } else { (cols, cols / 32) };
@@ -143,7 +123,6 @@ fn data_of(s: &StoredMatrix, rows: usize, cols: usize, nv: bool, regrouped: bool
     (data, Steps { regroup: regroup_s, build, upload: 0.0 })
 }
 
-/// The matrix on the device as `[in, out]`, with the seconds it took.
 fn upload(data: TensorData, device: &Device) -> (Tensor<2>, f64) {
     let started = Instant::now();
     let dtype = data.dtype();
@@ -163,8 +142,6 @@ struct Facts {
     bytes: usize,
 }
 
-/// One whole expert on the device from the stored bytes; also returns the
-/// host-side data for checking.
 fn build(checkpoint: &mut Checkpoint, layer: usize, index: usize, nv: bool, hidden: usize, inter: usize, device: &Device) -> (Held, Facts) {
     let started = Instant::now();
     let w13 = checkpoint.stored_matrix(layer, index, "w13_weight").unwrap();
@@ -184,7 +161,6 @@ fn softcap(x: f32, cap: f32) -> f32 {
     cap * (x / cap).tanh()
 }
 
-/// The expert on the CPU in f32 (`experts_of` in the model, one expert).
 fn cpu_expert(x: &[f32], e: &Expert, hidden: usize, inter: usize, caps: (f32, f32)) -> Vec<f32> {
     let mut out = vec![0.0; x.len()];
     let mut inner = vec![0.0; inter];
@@ -201,8 +177,6 @@ fn cpu_expert(x: &[f32], e: &Expert, hidden: usize, inter: usize, caps: (f32, f3
     out
 }
 
-/// The expert on the device. The products run in `act`; the gating between
-/// them runs in f32.
 fn gpu_expert(x: &Tensor<2>, held: &Held, inter: usize, caps: (f64, f64), act: DType) -> Tensor<2> {
     let rows = x.dims()[0];
     let both = x.clone().matmul(held.gate_up.clone()).cast(DType::F32);
@@ -217,7 +191,6 @@ fn input(data: &[f32], hidden: usize, act: DType, device: &Device) -> Tensor<2> 
     Tensor::<2>::from_data(TensorData::new(data.to_vec(), [data.len() / hidden, hidden]), device).cast(act)
 }
 
-/// Burn's dequantizing of the host data, against the checkpoint's f32 decoding.
 fn matrix_error(data: TensorData, want: &[f32]) -> f64 {
     let dtype = data.dtype();
     let got = Tensor::<2>::from_data(data, (&Device::flex(), dtype)).dequantize().into_data().convert::<f32>().try_to_vec::<f32>().unwrap();
@@ -251,7 +224,6 @@ fn experts(checkpoint: &mut Checkpoint, device: &Device, hidden: usize, inter: u
     let mut error_rows = Vec::new();
     let mut time_rows = Vec::new();
     for (nv, layer, family) in [(true, 0usize, "NVFP4"), (false, 20, "MXFP8")] {
-        // Matrix check against the checkpoint's f32 decoding.
         let e = checkpoint.expert(layer, 0).unwrap();
         let w13 = checkpoint.stored_matrix(layer, 0, "w13_weight").unwrap();
         let w2 = checkpoint.stored_matrix(layer, 0, "w2_weight").unwrap();
@@ -264,8 +236,6 @@ fn experts(checkpoint: &mut Checkpoint, device: &Device, hidden: usize, inter: u
         let want32 = cpu_expert(&x, &e, hidden, inter, (caps.0 as f32, caps.1 as f32));
         drop(e);
 
-        // Build facts: the mean of three whole-expert builds after one discarded
-        // build (the first upload of a kind pays one-time device setup).
         drop(build(checkpoint, layer, 4, nv, hidden, inter, device));
         let mut all = Vec::new();
         for index in [1usize, 2, 3] {
@@ -284,7 +254,6 @@ fn experts(checkpoint: &mut Checkpoint, device: &Device, hidden: usize, inter: u
             ms(mean(|f| f.steps.regroup + f.steps.build + f.steps.upload)),
         ));
 
-        // Eight experts held, one layer application.
         let held: Vec<Held> = (0..8).map(|i| build(checkpoint, layer, i, nv, hidden, inter, device).0).collect();
         for (act, name) in [(DType::F32, "f32"), (DType::F16, "F16")] {
             let mut errs = [f64::NAN; 2];
@@ -300,7 +269,6 @@ fn experts(checkpoint: &mut Checkpoint, device: &Device, hidden: usize, inter: u
                     read(sum)
                 };
                 let result = attempt(|| {
-                    // Accuracy from one expert; time from eight.
                     let one = read(gpu_expert(&xs, &held[0], inter, caps, act));
                     let err = rel_rms(&one, if rows == 1 { &want1 } else { &want32 });
                     for _ in 0..WARMUP {

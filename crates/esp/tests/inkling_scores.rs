@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The published Inkling 2 Mini checkpoint beside the reference on fixed
-//! prompts (inkling-body P2, D15). `reference_inkling_scores.py` makes the
-//! fixture by running the reference in float32.
-//!
-//! `ESP_INKLING_DIR=/path/to/Inkling-2-Mini cargo test --release -p esp --features inkling,decoder-flex --test inkling_scores -- --ignored --nocapture`
-//!
-//! `ESP_INKLING_EXPERT_CACHE_GB` sets how many gigabytes of experts stay in
-//! memory (8 by default on the CPU, beside the 8 GB of other weights; 3 on
-//! the GPU). `ESP_INKLING_DEVICE=gpu` runs on the discrete GPU with the GPU
-//! settings (feature `decoder-wgpu`): half-float ordinary weights, experts as
-//! stored. `ESP_INKLING_HOST_CACHE_GB` sets the host tier of built experts on
-//! the GPU (0 by default, off).
-
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -26,7 +7,6 @@ use esp::infer::decoder::Body;
 use esp::infer::inkling::{Checkpoint, InklingConfig, InklingModel, InklingSettings};
 use serde::Deserialize;
 
-/// Measured 3.8e-5 at most (inkling-body F15); scores are capped at 30.
 const TOLERANCE: f32 = 1e-3;
 
 #[derive(Deserialize)]
@@ -54,7 +34,6 @@ struct Reference {
     cases: Vec<Case>,
 }
 
-/// How far `ours` is from the reference's row at the columns it recorded.
 fn apart(ours: &[f32], theirs: &Row, sampled: &[usize]) -> f32 {
     let top = theirs.top_ids.iter().zip(&theirs.top_scores);
     let fixed = sampled.iter().zip(&theirs.sampled);

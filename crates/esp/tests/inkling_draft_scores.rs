@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The published prediction head beside the separate PyTorch transcription
-//! of vLLM's drafter (inkling-body P5, D38): `inkling2_mini_draft.json` holds,
-//! for four prompts, the four main-model states of the last prompt token at
-//! sampled columns, then for a draft from the anchor the tokens, the top five
-//! and sampled columns of the base and final scores at each of the 7
-//! positions, and each position's choice margin.
-//!
-//! `ESP_INKLING_DIR=/path/to/Inkling-2-Mini cargo test --release -p esp --features inkling,decoder-flex --test inkling_draft_scores -- --ignored --nocapture`
-//!
-//! `ESP_INKLING_DEVICE` is cpu (default) or gpu (feature `decoder-wgpu`, the
-//! GPU settings with `ESP_INKLING_EXPERT_CACHE_GB` of experts, 3 by default);
-//! `ESP_INKLING_DRAFT` places the head, cpu (default) or body.
-
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -55,14 +36,12 @@ struct Reference {
     cases: Vec<Case>,
 }
 
-/// How far `ours` is from the reference's row at the columns it recorded.
 fn apart(ours: &[f32], theirs: &Row, sampled: &[usize]) -> f32 {
     let top = theirs.top_ids.iter().zip(&theirs.top_scores);
     let fixed = sampled.iter().zip(&theirs.sampled);
     top.chain(fixed).map(|(&column, score)| (ours[column] - score).abs()).fold(0.0, f32::max)
 }
 
-/// Ids of the five highest scores, highest first.
 fn top_five(row: &[f32]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..row.len()).collect();
     order.sort_by(|&a, &b| row[b].total_cmp(&row[a]).then(a.cmp(&b)));
@@ -158,10 +137,6 @@ fn the_published_head_drafts_as_the_transcription_drafts() {
         let at = |rows: &[Vec<f32>], theirs: &[Row], j: usize| apart(&rows[j], &theirs[j], &reference.sampled_columns);
         let base_apart: Vec<f32> = (0..7).map(|j| at(&base, &case.base_logits, j)).collect();
         let logits_apart: Vec<f32> = (0..7).map(|j| at(&logits, &case.logits, j)).collect();
-        // A later position reads the chosen token, so after a differing
-        // choice its scores are not comparable; the first difference is
-        // allowed only where the margin does not cover twice the measured
-        // difference of the two top scores.
         let first_different = draft.tokens.iter().zip(&case.drafts).position(|(a, b)| a != b);
         let compared = first_different.map_or(7, |j| j + 1);
         let largest = |values: &[f32]| values[..compared].iter().copied().fold(0f32, f32::max);

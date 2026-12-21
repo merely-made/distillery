@@ -1,37 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Grouped-query attention with rotary position encoding.
-//!
-//! The one llama-family piece burn-nn does not hand us whole: q/k/v/o
-//! projections (bias-free), RoPE on q and k, key/value heads shared
-//! across query-head groups, causal mask, softmax-weighted values. GQA
-//! wiring informed by tracel-ai/models' llama-burn (MIT OR Apache-2.0),
-//! rebuilt here on burn-nn primitives against the workspace burn pin.
-//!
-//! Weight convention matches `embed::bert`: `Linear` weights arrive as
-//! `[in_features, out_features]`, already transposed from HF's
-//! `[out, in]` at the extraction boundary.
-//!
-//! Prefill and cached single-token or multi-token blocks share one
-//! implementation. The causal mask accounts for the cached prefix; block and
-//! single-token decoding are checked against the same full recompute.
-
 use burn::nn::{Linear, RmsNorm};
 use burn::tensor::activation::softmax;
 use burn::tensor::{Bool, Device, Tensor, TensorData};
 
 use super::config::DecoderConfig;
 
-/// Llama's split-half rotary layout.
-///
-/// Burn's general `RotaryEncoding` rotates adjacent pairs (`x[0]` with
-/// `x[1]`). Llama-family checkpoints are trained with `rotate_half`, pairing
-/// the first half of a head with the second (`x[0]` with `x[d/2]`). The two
-/// layouts are not interchangeable for released weights.
 #[derive(Debug)]
 pub struct LlamaRotaryEncoding {
     cos: Tensor<2>,
@@ -39,8 +11,6 @@ pub struct LlamaRotaryEncoding {
 }
 
 impl LlamaRotaryEncoding {
-    /// Precompute Llama rotary frequencies through the configured context
-    /// window.
     pub fn new(max_sequence_length: usize, head_dim: usize, theta: f32, device: &Device) -> Self {
         Self::with_scaling(max_sequence_length, head_dim, theta, None, device)
     }
@@ -94,8 +64,6 @@ impl LlamaRotaryEncoding {
         }
     }
 
-    /// Rotate `[batch, heads, sequence, head_dim]` queries or keys beginning
-    /// at the supplied absolute token position.
     pub fn apply(&self, input: Tensor<4>, start: usize) -> Tensor<4> {
         let [batch, heads, sequence, head_dim] = input.dims();
         let dtype = input.dtype();
@@ -123,8 +91,6 @@ impl LlamaRotaryEncoding {
     }
 }
 
-/// Per-layer key/value cache: `[batch, kv_heads, seq_so_far, head_dim]`,
-/// stored pre-GQA-expansion (memory-optimal; expansion happens per step).
 #[derive(Debug, Default)]
 pub struct LayerKvCache {
     k: Option<Tensor<4>>,
@@ -132,7 +98,6 @@ pub struct LayerKvCache {
 }
 
 impl LayerKvCache {
-    /// Append this step's keys/values; returns the full cached pair.
     fn append(&mut self, k_new: Tensor<4>, v_new: Tensor<4>) -> (Tensor<4>, Tensor<4>) {
         let k = match self.k.take() {
             Some(prev) => Tensor::cat(vec![prev, k_new], 2),
@@ -151,7 +116,6 @@ impl LayerKvCache {
         self.k.as_ref().map(|k| k.dims()[2]).unwrap_or(0)
     }
 
-    /// Keep the first `len` cached positions.
     pub(super) fn truncate(&mut self, len: usize) {
         if len == 0 {
             (self.k, self.v) = (None, None);
@@ -166,21 +130,13 @@ impl LayerKvCache {
     }
 }
 
-/// Build a bias-free `Linear` from a pre-loaded `[in, out]` weight.
-///
-/// The weight is adopted as-is with [`adopt_param`], never re-marked a
-/// tracked leaf; see that function for why.
 pub(crate) fn linear_no_bias_from_loaded(weight: Tensor<2>, _device: &Device) -> Linear {
-    // Adopt directly: random initialization followed by replacement would
-    // allocate throwaway matrices on every streamed layer load.
     Linear {
         weight: adopt_param(weight),
         bias: None,
     }
 }
 
-/// Additional attention tensors are declared by the config, never inferred
-/// from an unread checkpoint. Their absence/presence is checked by the loader.
 #[derive(Clone, Default)]
 pub struct LoadedAttentionOptions {
     pub q_bias: Option<Tensor<1>>,
@@ -192,27 +148,10 @@ pub struct LoadedAttentionOptions {
     pub layer_index: usize,
 }
 
-/// Wrap an already-materialized tensor as a module parameter **without**
-/// asserting that it is a tracked autodiff leaf.
-///
-/// `Param::from_tensor` calls `require_grad()`, and burn's autodiff panics
-/// (`Can't convert a non leaf tensor into a tracked tensor`) when that lands
-/// on a tensor that is already the result of an operation. The v1 LoRA
-/// trainer builds its decoder from composed weights — `base + A^T B^T` — so
-/// every projection it hands here is exactly such a non-leaf. Adopting the
-/// tensor unchanged keeps that graph edge intact, which is what lets the loss
-/// backpropagate into the factors.
-///
-/// Nothing in ESP optimizes a `DecoderModel` in place: the base weights are
-/// inference-only and the trainer owns its factors as separate parameters.
-/// The gradient requirement of these tensors is therefore whatever the caller
-/// built them with, which is the honest answer, and on a non-autodiff device
-/// (every inference path) the distinction does not exist at all.
 pub(crate) fn adopt_param<const D: usize>(value: Tensor<D>) -> burn::module::Param<Tensor<D>> {
     burn::module::Param::initialized(burn::module::ParamId::new(), value)
 }
 
-/// One attention block of the decoder.
 #[derive(Debug)]
 pub struct DecoderAttention {
     q_proj: Linear,
@@ -228,8 +167,6 @@ pub struct DecoderAttention {
 }
 
 impl DecoderAttention {
-    /// Assemble from pre-loaded projection weights (`[in, out]`):
-    /// `q/o: [hidden, hidden]`, `k/v: [hidden, kv_heads * head_dim]`.
     pub fn from_loaded(
         config: &DecoderConfig,
         q_w: Tensor<2>,
@@ -277,18 +214,10 @@ impl DecoderAttention {
         }
     }
 
-    /// Full-sequence causal forward (prefill without retaining a cache).
-    /// `x: [batch, seq, hidden]`; `rope` is the model-owned rotary table
-    /// (one per model, shared by all layers); `start` is the absolute
-    /// position of `x`'s first token.
     pub fn forward(&self, x: Tensor<3>, rope: &LlamaRotaryEncoding, start: usize) -> Tensor<3> {
         self.forward_cached(x, rope, &mut LayerKvCache::default(), start)
     }
 
-    /// Cached causal forward: appends this step's keys/values to `cache`
-    /// and attends the query block over everything cached. The rectangular
-    /// causal mask admits the cached prefix and only earlier positions of a
-    /// new block, including grammar-forced spans over a warm cache.
     pub fn forward_cached(
         &self,
         x: Tensor<3>,
@@ -301,8 +230,6 @@ impl DecoderAttention {
             .expect("resident attention forward")
     }
 
-    /// Bound the attention score allocation to `query_chunk` query positions.
-    /// Keys and values are projected once and retained in the ordinary cache.
     pub fn forward_cached_chunked(
         &self,
         x: Tensor<3>,
@@ -316,7 +243,6 @@ impl DecoderAttention {
         let past = cache.cached_len();
         let device = x.device();
 
-        // Project and split heads: [b, s, n*hd] -> [b, n, s, hd].
         let split = |t: Tensor<3>, n: usize| -> Tensor<4> {
             t.reshape([batch, seq, n, self.head_dim]).swap_dims(1, 2)
         };
@@ -332,18 +258,12 @@ impl DecoderAttention {
             .as_ref()
             .map_or_else(|| k.clone(), |norm| norm.forward(k.clone()));
 
-        // Rotate q and this step's k by absolute position; cached keys
-        // were rotated when they were appended.
         let q = rope.apply(q, start);
         let k = rope.apply(k, start);
 
         let (k_all, v_all) = cache.append(k, v);
         let total = past + seq;
 
-        // GQA: each kv head serves a contiguous group of query heads
-        // (HF convention: q head i reads kv head i / group). Tile each kv
-        // head `group` times along a fresh axis, then fold into the head
-        // axis.
         let group = self.n_heads / self.n_kv_heads;
         let expand_kv = |t: Tensor<4>| -> Tensor<4> {
             if group == 1 {
@@ -356,9 +276,6 @@ impl DecoderAttention {
         let k_all = expand_kv(k_all);
         let v_all = expand_kv(v_all);
 
-        // Scaled dot-product; causal mask only when the query block has
-        // more than one position (a single decode step attends its whole
-        // past by construction).
         let keys = k_all.swap_dims(2, 3);
         let mut chunks = Vec::new();
         for first in (0..seq).step_by(query_chunk) {
@@ -395,12 +312,7 @@ impl DecoderAttention {
                 .matmul(v_all.clone())
                 .swap_dims(1, 2)
                 .reshape([batch, count, self.n_heads * self.head_dim]);
-            // Force each chunk before building the next. Lazy GPU graphs must
-            // not retain a score allocation for every query chunk at once.
             if query_chunk < seq {
-                // Device::sync drains Burn's fusion stream before waiting for
-                // the backend. Keep the bounded chunk on-device without a
-                // host copy of private hidden states.
                 device.sync().map_err(|error| {
                     crate::infer::InferError::Backend(format!(
                         "drain attention query chunk: {error}"
@@ -422,8 +334,6 @@ impl DecoderAttention {
 mod tests {
     use super::super::test_support::{t2, tiny_config};
     use super::*;
-
-    // backend chosen per call site via Device
 
     fn rope(config: &DecoderConfig) -> LlamaRotaryEncoding {
         LlamaRotaryEncoding::new(
@@ -528,9 +438,6 @@ mod tests {
         );
     }
 
-    /// The causal-mask probe: perturbing the LAST token must not change
-    /// any earlier position's output. Catches both a missing mask and an
-    /// inverted one.
     #[test]
     fn causal_mask_blocks_future_positions() {
         let config = tiny_config();
@@ -585,13 +492,10 @@ mod tests {
             .unwrap()
     }
 
-    /// GQA equivalence: a GQA attention (kv_heads < heads) must equal a
-    /// plain MHA attention whose k/v weights duplicate each kv head's
-    /// block once per group. Locks in the grouping convention.
     #[test]
     fn gqa_matches_mha_with_duplicated_kv_blocks() {
         let dev = Device::flex();
-        let mut gqa_cfg = tiny_config(); // hidden 8, 4 heads -> head_dim 2
+        let mut gqa_cfg = tiny_config();
         gqa_cfg.num_key_value_heads = Some(2);
         let mut mha_cfg = gqa_cfg.clone();
         mha_cfg.num_key_value_heads = Some(4);
@@ -600,8 +504,6 @@ mod tests {
         let hd = gqa_cfg.head_dim();
         let kv_w_gqa = t2(h, 2 * hd, 21, &dev);
         let kv_v_gqa = t2(h, 2 * hd, 22, &dev);
-        // Duplicate each kv head's [h, hd] column-block group-fold times:
-        // kv0 kv0 kv1 kv1.
         let dup = |t: &Tensor<2>| -> Tensor<2> {
             let b0 = t.clone().slice([0..h, 0..hd]);
             let b1 = t.clone().slice([0..h, hd..2 * hd]);

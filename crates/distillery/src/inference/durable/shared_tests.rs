@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One persona's devices share a run journal (persona document D57, D64,
-//! D67 to D70): each signs with its own mesh author, the mesh board says
-//! who writes for the persona, and the journal's space is joined behind
-//! the mesh's own gate. In process, over loopback iroh.
-
 use super::tests::paused;
 use super::*;
 use mesh::gate::attestation_proof;
@@ -23,7 +12,6 @@ use transport::{IrohTransport, PeerID};
 const MESH: [u8; 32] = [0x4d; 32];
 const SPACE: [u8; 32] = [0x4e; 32];
 const DATA: [u8; 32] = [9; 32];
-/// Persona P lists Alice and Bob; persona Q lists Quinn.
 const P: u8 = 120;
 const Q: u8 = 130;
 const ALICE: &str = "aaaaaaaaaaaaaaaa";
@@ -42,8 +30,6 @@ fn seeds(tag: &'static str, base: u8) -> Seeds {
     }
 }
 
-/// Writers that list the author of seed `author` under a persona other
-/// than any journal here names.
 pub(super) fn writers_listing_under_another_persona(author: u8) -> Writers {
     let other = &persona(
         Q,
@@ -59,8 +45,6 @@ pub(super) fn writers_listing_under_another_persona(author: u8) -> Writers {
     Writers::from_board(&JobBoard::fold(MESH, [&op]))
 }
 
-/// One device: its overlay, its gated mesh, and its journal behind the
-/// mesh's gate, following the mesh's judging.
 struct Device {
     overlay: IrohOverlay,
     mesh: SyncedMesh<MemoryBackend>,
@@ -108,7 +92,6 @@ async fn device(
     }
 }
 
-/// A listed device of `listed`, accepting `accepted`.
 async fn listed(device_of: &ListedDevice, carrier: u8, accepted: &Accepted, name: &str) -> Device {
     let offer = Offered::Documents(Presented {
         persona: device_of.persona_document.clone(),
@@ -141,14 +124,12 @@ async fn introduce(a: &Device, b: &Device) {
     }
 }
 
-/// Append a run named `run` to `device`'s journal.
 fn append(device: &Device, run: &str) {
     let mut record = paused();
     record.view.run = run.into();
     device.journal.append(&record).unwrap();
 }
 
-/// Whether `device`'s journal reads `run` within `wait`.
 async fn reads(device: &Device, run: &str, wait: Duration) -> bool {
     tokio::time::timeout(wait, async {
         while !device
@@ -178,8 +159,6 @@ fn journal_closed(device: &Device) -> u64 {
         .map_or(0, |joined| joined.sync_status().closed_by_rejudge)
 }
 
-/// a: two devices of one persona, each with its own author key, write one
-/// journal space and each reads the other's run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_devices_of_one_persona_read_each_others_runs() {
     let ring = persona(P, CREATED, &[seeds(ALICE, 121), seeds(BOB, 124)]);
@@ -207,8 +186,6 @@ async fn two_devices_of_one_persona_read_each_others_runs() {
     leave(vec![alice, bob]).await;
 }
 
-/// b: an attested writer (D58) and a listed writer of one persona read
-/// each other.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_attested_writer_and_a_listed_writer_read_each_other() {
     let ring = persona(P, CREATED, &[seeds(ALICE, 121)]);
@@ -248,9 +225,6 @@ async fn an_attested_writer_and_a_listed_writer_read_each_other() {
     leave(vec![alice, seeded]).await;
 }
 
-/// c: a writer of another persona, admitted to nothing, gets no session;
-/// with the gate out of the picture its operation is refused as
-/// `wrong-persona`, before the board lists it and after.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_writer_of_another_persona_gets_no_session_and_is_refused() {
     let ring = persona(P, CREATED, &[seeds(ALICE, 121)]);
@@ -277,8 +251,6 @@ async fn a_writer_of_another_persona_gets_no_session_and_is_refused() {
     let op = pollster::block_on(quinn.journal.operations())
         .unwrap()
         .remove(0);
-    // Its header names persona Q: refused before any lookup, and again once
-    // the board lists it under Q.
     let refused = alice.journal.accept(&op).await.unwrap_err();
     assert!(refused.contains("wrong-persona"), "{refused}");
     assert!(alice.mesh.store().accept(MESH, &presented).await.unwrap());
@@ -291,8 +263,6 @@ async fn a_writer_of_another_persona_gets_no_session_and_is_refused() {
     leave(vec![alice, quinn]).await;
 }
 
-/// d: a run by an author no document lists yet is refused as unlisted and
-/// admitted once the documents arrive, with no restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unlisted_writer_is_admitted_once_its_documents_arrive() {
     let ring = persona(P, CREATED, &[seeds(ALICE, 121), seeds(BOB, 124)]);
@@ -327,8 +297,6 @@ async fn an_unlisted_writer_is_admitted_once_its_documents_arrive() {
     leave(vec![alice, bob]).await;
 }
 
-/// e: a device its persona drops loses its journal session when it loses
-/// its mesh session (D67, D70). Positive control: a run crossed first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dropped_device_loses_its_journal_session_with_its_mesh_session() {
     let ring = persona(P, CREATED, &[seeds(ALICE, 121), seeds(BOB, 124)]);

@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 #![cfg(feature = "inference-stages")]
 use esp_test_support::decoder as fixture;
 
@@ -225,8 +219,6 @@ async fn real_smollm2_f16_stages_match_and_recover_under_supervised_leases() {
                 candidate.to_string(),
                 receipt["candidate_model"].as_str().unwrap()
             );
-            // Replicate the previously qualified immutable index and model,
-            // rather than creating another measurement or qualification.
             let copied = pollster::block_on(eidetic::typed::save_typed(
                 &mut store,
                 &index,
@@ -517,8 +509,6 @@ async fn exercise(
         .map(|id| id.master_keypair().public_key().to_bytes())
         .collect();
     let roots = Arc::new(std::sync::RwLock::new(roots));
-    // Root checks below use the exact verified directory roots; the live bit
-    // models the graph key owner retiring a seat, not transport reachability.
     let mut services = Vec::new();
     for i in 1..3 {
         let keyed = keyed.clone();

@@ -1,20 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-
-"""Offline I6 preparation and independent float32 Transformers reference.
-
-reference_layer_streaming.py prepare SNAPSHOT CONVERTED_DIR TEMPLATE_JSON
-reference_layer_streaming.py reference CONVERTED_DIR TEMPLATE_JSON OUTPUT_JSON
-
-The snapshot must be openlm-research/open_llama_3b_v2 at the revision below.
-Preparation uses torch's restricted weights-only reader and memory mapping,
-then writes ordinary safetensors shards without changing tensor values.
-Neither command downloads files or executes model-supplied Python.
-"""
-
 import hashlib
 import json
 from pathlib import Path
@@ -27,6 +10,17 @@ import transformers
 import psutil
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from safetensors.torch import save_file
+
+USAGE_TEXT = """Offline I6 preparation and independent float32 Transformers reference.
+
+reference_layer_streaming.py prepare SNAPSHOT CONVERTED_DIR TEMPLATE_JSON
+reference_layer_streaming.py reference CONVERTED_DIR TEMPLATE_JSON OUTPUT_JSON
+
+The snapshot must be openlm-research/open_llama_3b_v2 at the revision below.
+Preparation uses torch's restricted weights-only reader and memory mapping,
+then writes ordinary safetensors shards without changing tensor values.
+Neither command downloads files or executes model-supplied Python.
+"""
 
 MODEL = "openlm-research/open_llama_3b_v2"
 REVISION = "bce5d60d3b0c68318862270ec4e794d83308d80a"
@@ -57,8 +51,6 @@ def prepare(source, destination, template_path):
                                         trust_remote_code=False, use_fast=False, legacy=True)
     fast = AutoTokenizer.from_pretrained(source, local_files_only=True,
                                         trust_remote_code=False, use_fast=True, legacy=True)
-    # OpenLlama documents legacy tokenizer differences. Do not compare two
-    # model executions with different input IDs for these receipt prompts.
     for question in QUESTIONS:
         text = prompt(template, question)
         assert fast.encode(text, add_special_tokens=False) == slow.encode(text, add_special_tokens=False)
@@ -138,4 +130,4 @@ if __name__ == "__main__":
     elif mode == "reference" and len(arguments) == 3:
         reference(*map(Path, arguments))
     else:
-        raise SystemExit(__doc__)
+        raise SystemExit(USAGE_TEXT)

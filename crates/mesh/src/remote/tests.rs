@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 use crate::persona_fixtures::{CREATED, ListedDevice, Seeds, persona};
 use crate::{DeterminismClass, LeaseTerms, MESH_AUTHOR_SALT, MeshEvent, ResourceId, to_operation};
@@ -14,8 +8,6 @@ const MESH: [u8; 32] = [0x6d; 32];
 const NOW: u64 = 5_000;
 const EXACT: LeasePolicy = LeasePolicy { max_skew_ms: 0 };
 
-/// A device on the mesh: attested (its carrier is its author key) or listed
-/// in its persona's documents (its carrier is its own key).
 struct Device {
     author: MeshAuthor,
     carrier: [u8; 32],
@@ -57,13 +49,10 @@ impl Device {
         self.author.public_key()
     }
 
-    /// The transport address: the author key when attested (ruling 92),
-    /// the carrier key when listed (D53).
     fn peer_id(&self) -> [u8; 32] {
         self.carrier
     }
 
-    /// The address transports used before ruling 92.
     fn master_id(&self) -> [u8; 32] {
         self.master
     }
@@ -97,8 +86,6 @@ impl Fixture {
         Self::with(Device::new(1), Device::new(2), Device::new(3))
     }
 
-    /// Poster and server are two devices of one persona, the stranger a
-    /// device of another; each listed with its own author and carrier key.
     fn listed() -> Self {
         let seeds = |tag, base| Seeds {
             tag,
@@ -295,9 +282,6 @@ fn authenticated_client_and_server_transport_identities_are_bound() {
     );
 }
 
-/// Ruling 92's control: a device is addressed by its author key, so one
-/// answering as its master, the address transports used before, is
-/// refused on either side.
 #[test]
 fn a_device_answering_as_its_master_is_refused() {
     let fixture = Fixture::new();
@@ -426,8 +410,6 @@ fn tampering_and_unbounded_credentials_are_refused() {
     );
 }
 
-/// The twin of the test above for a listed device: it is addressed by its
-/// carrier key, so one answering as its author key is refused on either side.
 #[test]
 fn a_listed_device_answering_as_its_author_is_refused() {
     let fixture = Fixture::listed();

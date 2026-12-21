@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::{
     CONTROL_BYTES, INVENTORY_ACTION, IngressError, OBJECT_BYTES, RESULT_BYTES, SUBMIT_ACTION,
     SubmitResult, inventory_request, requested_action,
@@ -32,8 +26,6 @@ async fn admit<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
-/// Read one complete exact snapshot after its distinct inventory permission is
-/// admitted. The caller binds the hello to the actual dialed carrier connection.
 pub async fn read_exact_inventory<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     hello: &SessionHello,
@@ -56,9 +48,6 @@ pub async fn read_exact_inventory<S: AsyncRead + AsyncWrite + Unpin>(
     }).await.map_err(|_| IngressError::Protocol("inventory call deadline"))?
 }
 
-/// Submit unchanged original bytes and obtain an advisory remote owner result.
-/// This result does not become another local admission marker. A lost result is
-/// ambiguous; retry the same original signed bytes and operation identity.
 pub async fn submit_original<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     hello: &SessionHello,

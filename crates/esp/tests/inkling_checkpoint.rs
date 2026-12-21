@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The published Inkling 2 Mini checkpoint read beside the reference
-//! (inkling-body P1). The fixture is made by `reference_inkling.py`.
-//!
-//! `ESP_INKLING_DIR=/path/to/Inkling-2-Mini cargo test --release -p esp --features inkling --test inkling_checkpoint -- --ignored --nocapture`
-
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -19,7 +8,6 @@ fn hex(digest: impl AsRef<[u8]>) -> String {
     digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The hash of `values` rounded to bf16, as the reference stores them.
 fn bf16_sha256(values: &[f32]) -> String {
     let mut digest = Sha256::new();
     for chunk in values.chunks(1 << 16) {
@@ -46,7 +34,6 @@ fn the_published_checkpoint_reads_as_the_reference_reads_it() {
     let (directory, reference, mut checkpoint) = open();
     assert_eq!(checkpoint.tensors().count() as u64, reference["tensors"].as_u64().unwrap());
 
-    // Experts: the reference's own decoding, bit for bit once rounded to bf16.
     for sample in reference["experts"].as_array().unwrap() {
         let (layer, index) = (sample["layer"].as_u64().unwrap() as usize, sample["expert"].as_u64().unwrap() as usize);
         let expert = checkpoint.expert(layer, index).unwrap();
@@ -59,7 +46,6 @@ fn the_published_checkpoint_reads_as_the_reference_reads_it() {
         println!("layer {layer} expert {index} ({:?}): identical", checkpoint.expert_format(layer).unwrap());
     }
 
-    // The tokenizer file loads here and encodes and decodes as the reference.
     let tokenizer_bytes = std::fs::read(directory.join("tokenizer.json")).unwrap();
     assert_eq!(hex(Sha256::digest(&tokenizer_bytes)), reference["artifacts"]["tokenizer.json"]);
     let tokenizer = tokenizers::Tokenizer::from_bytes(&tokenizer_bytes).unwrap();
@@ -99,8 +85,6 @@ fn every_tensor_of_the_published_checkpoint_is_read() {
     let expert_tensors = checkpoint.tensors().filter(|(name, _, _)| name.contains(".mlp.experts.")).count();
     assert_eq!((tensors + expert_tensors) as u64, reference["tensors"].as_u64().unwrap());
     let file = directory.join(reference["weight_file"].as_str().unwrap());
-    // Each byte is read at least once: the per-layer NVFP4 denominator is
-    // read once an expert, everything else exactly once.
     let length = std::fs::metadata(file).unwrap().len();
     assert!(checkpoint.bytes_read() >= length, "{} of {length} bytes read", checkpoint.bytes_read());
     println!(

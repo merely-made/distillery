@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! M3's owner-reclaim and lapse receipts.
-//!
-//! Two workers, one job, a real registry running a real adapter with real
-//! cooperative cancellation — and an explicit clock. Every lease timestamp here
-//! is an *authored* value; the adapter's delay runs under Tokio's paused clock,
-//! so there is no wall-clock wait. Re-running produces the same board. That is
-//! the whole point of keeping "now" out of the fold.
-//!
-//! An integration test on purpose: it may only touch the crate's public API, so
-//! it also checks that a host can actually drive a lease without reaching into
-//! the crate's internals.
-
 use std::sync::Arc;
 
 use identity::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
@@ -31,11 +13,9 @@ use p2panda_core::Operation;
 use proofs::BlobRef;
 
 const MESH: [u8; 32] = [0x4d; 32];
-/// Long enough that expiry never fires accidentally in the reclaim receipt.
 const LEASE_MS: u64 = 60_000;
 const HEARTBEAT_MS: u64 = 10_000;
 
-/// One device's chained log, so a receipt reads as a sequence of events.
 struct Device {
     keypair: Ed25519Keypair,
     seq: u32,
@@ -92,9 +72,6 @@ fn offer<'a>(
         .with_lease_policy(exact_policy())
 }
 
-/// The plan's receipt, steps 1-5: two workers race, one wins the lease and makes
-/// observable progress, its owner takes the device back mid-run, and the other
-/// worker picks the job up under a fresh epoch and finishes it.
 #[tokio::test(start_paused = true)]
 async fn owner_reclaim_hands_the_job_to_a_second_worker() {
     let mut asker = Device::new(1);
@@ -103,7 +80,6 @@ async fn owner_reclaim_hands_the_job_to_a_second_worker() {
     let registry = ResourceRegistry::builtin();
     let permissive = DevicePolicy::permissive();
 
-    // The job is posted with a lease envelope; both devices propose themselves.
     let post = asker.author(&MeshEvent::JobPostedV2 {
         spec: Box::new(leased_spec()),
         nonce: 0,
@@ -120,8 +96,6 @@ async fn owner_reclaim_hands_the_job_to_a_second_worker() {
     });
     let mut log: Vec<Operation<MeshExt>> = vec![post, claim_a.clone(), claim_b.clone()];
 
-    // 1. Exactly one of them is the winner, and every device computes the same
-    //    one from the claim set alone.
     let board = JobBoard::fold(MESH, log.iter());
     let (winner, loser) = if claim_a.hash.as_bytes() < claim_b.hash.as_bytes() {
         (&mut first, &mut second)
@@ -154,7 +128,6 @@ async fn owner_reclaim_hands_the_job_to_a_second_worker() {
         .lease()
         .expect("epoch 0 is granted");
 
-    // 2. The winner starts work and heartbeats observable progress.
     let space = MemoryBlobSpace::in_memory();
     space.put(b"seed").await.unwrap();
     let spec = board.job(id).unwrap().spec.clone().unwrap();
@@ -172,8 +145,6 @@ async fn owner_reclaim_hands_the_job_to_a_second_worker() {
             run_job(&registry, &spec, &*running_space, &*running_space, &control).await
         })
     };
-    // Advance 50ms of paused time; 16 ten-ms units cannot finish before
-    // cancellation.
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let progress = control_handle.progress();
     assert!(
@@ -196,8 +167,6 @@ async fn owner_reclaim_hands_the_job_to_a_second_worker() {
         "the lease is live and fed"
     );
 
-    // 3. The owner comes back to the keyboard. The scheduler, not the job, says
-    //    what happens next.
     let conservative = DevicePolicy::conservative();
     let running = [id];
     let reclaiming = offer(&registry, &conservative, 6_000)
@@ -213,7 +182,6 @@ async fn owner_reclaim_hands_the_job_to_a_second_worker() {
         "owner reclaim outranks the heartbeat that is also due"
     );
 
-    // 4. Execution stops on request, and the revoke is a clean, signed fact.
     control_handle.cancel();
     assert!(
         run.await.unwrap().is_err(),
@@ -237,7 +205,6 @@ async fn owner_reclaim_hands_the_job_to_a_second_worker() {
         "the board says the device was reclaimed, not that the worker failed"
     );
 
-    // 5. The other device re-claims after the revoke and finishes the job.
     log.push(loser.author(&MeshEvent::JobClaimed {
         job: id.0,
         at_ms: 7_000,
@@ -304,9 +271,6 @@ async fn owner_reclaim_hands_the_job_to_a_second_worker() {
     );
 }
 
-/// The plan's receipt, steps 6-7: the *same* opening history, continued two
-/// ways. One device is reclaimed by its owner; the other simply goes quiet. The
-/// board tells them apart, and only one of the two is even an observation.
 #[test]
 fn owner_revoke_and_heartbeat_silence_are_distinguishable_histories() {
     let mut asker = Device::new(1);
@@ -336,7 +300,6 @@ fn owner_revoke_and_heartbeat_silence_are_distinguishable_histories() {
         .lease()
         .unwrap();
 
-    // History A: the owner takes the device back, and says so.
     let mut revoked = holder;
     let revoke = revoked.author(&MeshEvent::LeaseRevokedByOwner {
         job: id.0,
@@ -347,11 +310,8 @@ fn owner_revoke_and_heartbeat_silence_are_distinguishable_histories() {
     let with_revoke: Vec<_> = opening.iter().chain([&revoke]).collect();
     let board_a = JobBoard::fold(MESH, with_revoke);
 
-    // History B: the same opening, then nothing at all.
     let board_b = JobBoard::fold(MESH, opening.iter());
 
-    // Immediately after the revoke the two boards already disagree, and they
-    // disagree about *why*.
     assert!(matches!(
         board_a.job(id).unwrap().lease_at(5_500, &exact_policy()),
         LeasePhase::Reclaimed {
@@ -368,8 +328,6 @@ fn owner_revoke_and_heartbeat_silence_are_distinguishable_histories() {
         "silence is not yet evidence of anything"
     );
 
-    // Only once the allowed silence has run out does history B lapse — and it
-    // lapses as an observation about contact, never as a device reclaim.
     let silent_from = 2_000 + HEARTBEAT_MS * 3;
     assert!(matches!(
         board_b
@@ -381,7 +339,6 @@ fn owner_revoke_and_heartbeat_silence_are_distinguishable_histories() {
             ..
         }
     ));
-    // And past the signed window it lapses for a different, harder reason.
     assert!(matches!(
         board_b
             .job(id)
@@ -393,8 +350,6 @@ fn owner_revoke_and_heartbeat_silence_are_distinguishable_histories() {
         }
     ));
 
-    // Both histories reopen the job at the next epoch, which is the point: a
-    // reclaimed device and a silent one both free the work.
     assert_eq!(
         board_a
             .job(id)
@@ -413,8 +368,6 @@ fn owner_revoke_and_heartbeat_silence_are_distinguishable_histories() {
     );
 }
 
-/// The fold is clock-free: the same operations produce the same board however
-/// they arrive, and only the observation time moves the phase.
 #[test]
 fn lease_facts_fold_identically_in_every_order() {
     let mut asker = Device::new(1);
@@ -457,7 +410,6 @@ fn lease_facts_fold_identically_in_every_order() {
         assert_eq!(JobBoard::fold(MESH, rotated), expected, "rotation {shift}");
     }
 
-    // Same facts; the phase moves only because the clock did.
     let job = expected.job(id).unwrap();
     assert!(job.lease_at(25_000, &exact_policy()).held_by(&holder.me()));
     assert!(matches!(

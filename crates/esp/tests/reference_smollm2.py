@@ -1,14 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-
-"""Independent I2 receipt. Run in a CPU torch/transformers environment.
-
-python reference_smollm2.py MODEL_SNAPSHOT OUTPUT_JSON
-Uses local artifacts only; never downloads or executes model-supplied code.
-"""
 import hashlib
 import json
 from pathlib import Path

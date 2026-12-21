@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! `BertModel` — embeddings + encoder + sentence pooling.
-//!
-//! For sentence-transformers compatibility this model produces sentence
-//! embeddings via **mean-pooling** over the sequence dimension, optionally
-//! followed by L2 normalisation. (The original HF BERT pre-trains with
-//! `[CLS]` pooling; sentence-transformers retrains with mean-pooling, and
-//! it's the form that matches `all-MiniLM-L6-v2`.)
-
 use burn::module::Module;
 use burn::tensor::{Device, Int, Tensor};
 
@@ -19,12 +5,9 @@ use super::config::BertConfig;
 use super::embeddings::BertEmbeddings;
 use super::encoder::BertEncoder;
 
-/// Sentence-pooling strategy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pooling {
-    /// Mean-pool along the sequence dimension. Used by sentence-transformers.
     Mean,
-    /// Take the first token (`[CLS]`) representation. Used by classic BERT.
     Cls,
 }
 
@@ -42,9 +25,6 @@ impl BertModel {
         }
     }
 
-    /// Construct from a [`super::loaded::LoadedBert`] bundle. This is the
-    /// canonical "I have weights, build me a model" entry point used by
-    /// [`super::loader::load_into_model`].
     pub fn from_loaded(loaded: &super::loaded::LoadedBert, device: &Device) -> Self {
         Self {
             embeddings: BertEmbeddings::from_loaded(&loaded.config, &loaded.embeddings, device),
@@ -52,7 +32,6 @@ impl BertModel {
         }
     }
 
-    /// Token-level forward: `[B, S]` int → `[B, S, hidden]` float.
     pub fn forward_tokens(&self, input_ids: Tensor<2, Int>) -> Tensor<3> {
         let embedded = self.embeddings.forward(input_ids);
         self.encoder.forward(embedded)
@@ -103,8 +82,6 @@ impl BertModel {
         self.embeddings.weights()
     }
 
-    /// Sentence-level forward: `[B, S]` int → `[B, hidden]` float.
-    /// Pools across the sequence dimension; optionally L2-normalises.
     pub fn forward_sentence(
         &self,
         input_ids: Tensor<2, Int>,
@@ -124,13 +101,11 @@ impl BertModel {
     }
 }
 
-/// Mean-pool along the sequence (dim 1). `[B, S, H]` → `[B, H]`.
 fn mean_pool(token_repr: Tensor<3>) -> Tensor<2> {
     let [batch, _, hidden] = token_repr.dims();
     token_repr.mean_dim(1).reshape([batch, hidden])
 }
 
-/// Take the first token's representation. `[B, S, H]` → `[B, H]`.
 fn cls_pool(token_repr: Tensor<3>) -> Tensor<2> {
     let [batch, _, hidden] = token_repr.dims();
     token_repr
@@ -138,7 +113,6 @@ fn cls_pool(token_repr: Tensor<3>) -> Tensor<2> {
         .reshape([batch, hidden])
 }
 
-/// L2-normalise along the last dim. `[B, H]` rows → unit norm.
 fn l2_normalize_rows(rows: Tensor<2>) -> Tensor<2> {
     let squared = rows.clone() * rows.clone();
     let sum = squared.sum_dim(1);
@@ -150,8 +124,6 @@ fn l2_normalize_rows(rows: Tensor<2>) -> Tensor<2> {
 mod tests {
     use super::*;
     use crate::embed::bert::config::MINILM_L6_V2;
-
-    // backend chosen per call site via Device
 
     fn config() -> BertConfig {
         let mut c = MINILM_L6_V2.clone();

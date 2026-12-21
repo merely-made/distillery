@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! BERT encoder — a stack of [`BertLayer`]s.
-//!
-//! Mirrors HF's `BertEncoder` shape so safetensors `encoder.layer.{i}.…`
-//! keys map to `layers[i]` directly when the loader slice lands.
-
 use burn::module::Module;
 use burn::tensor::{Device, Tensor};
 
@@ -40,12 +29,10 @@ impl BertEncoder {
         Self { layers }
     }
 
-    /// Number of stacked layers.
     pub fn num_layers(&self) -> usize {
         self.layers.len()
     }
 
-    /// Forward through the full stack. Input/output shape `[B, S, hidden]`.
     pub fn forward(&self, hidden: Tensor<3>) -> Tensor<3> {
         self.layers
             .iter()
@@ -57,8 +44,6 @@ impl BertEncoder {
 mod tests {
     use super::*;
     use crate::embed::bert::config::MINILM_L6_V2;
-
-    // backend chosen per call site via Device
 
     fn config() -> BertConfig {
         let mut c = MINILM_L6_V2.clone();

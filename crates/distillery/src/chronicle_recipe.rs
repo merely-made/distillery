@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Chronicle's authored projection recipe: the one definition its Distillery
-//! and Djinn inputs share. The caller supplies source locators and
-//! authority-emitted generations; this authoring seam never acquires either
-//! authority. It lived in Graphshell's projection editor until the editor
-//! became a stack crate, because the recipe is Distillery's.
-
 use std::collections::BTreeMap;
 
 use scenograph::{
@@ -18,15 +6,9 @@ use scenograph::{
     PublicSourceRevision, Reading, RevisionEvidence,
 };
 
-/// Chronicle's stable authored definition id.
 pub const CHRONICLE_DEFINITION_ID: &str = "distillery.chronicle";
-/// The arrangement-owned guide toggle used by Chronicle.
 pub const CHRONICLE_ERA_BANDS_OPTION: &str = "era_bands";
 
-/// Build the one Chronicle recipe used for its named Distillery and Djinn
-/// inputs. The caller supplies source locators and authority-emitted
-/// generations; this authoring seam never acquires either authority.
-// Until Graphshell's recipe grows its next slot, every field is named here.
 #[allow(clippy::needless_update)]
 pub fn chronicle_definition(
     sources: BTreeMap<String, ProjectionInputBinding>,
@@ -70,13 +52,10 @@ pub fn chronicle_definition(
             note: "One read-only job-board recipe; source bindings carry authority generation expectations."
                 .to_owned(),
         },
-        // Slots added to the recipe later take their defaults.
         ..Default::default()
     }
 }
 
-/// The Chronicle variant that hides lease-epoch guide bands while preserving
-/// the base definition and every non-arrangement field.
 pub fn chronicle_era_bands_off_variant() -> ProjectionVariant {
     ProjectionVariant {
         dynamics: None,

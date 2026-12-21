@@ -1,23 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Fixed-corpus receipt for ESP token n-gram lexical recall and the existing
-//! Eidetic BM25/vector fusion seam.
-//!
-//! The target records and held-out queries model five application surfaces:
-//! browsing actions, page titles, URLs, named entities, and commands. Each
-//! phrase-sensitive target competes with a shorter record containing the same
-//! unigrams in a different order. Five controls cover ordinary unigram or
-//! order-insensitive recall. Nothing is trained; every configuration sees the
-//! same documents and queries through the existing `SemanticSearch` and dense
-//! `VectorIndex` derived-index boundary. A second receipt projects those same
-//! records into a real `TrailIndex`, then compares BM25, each vector ranking,
-//! and reciprocal-rank fusion. The cross-crate dependency is test-only: the
-//! caller continues to bring both rankings to Eidetic's engine-agnostic seam.
-
 #[cfg(feature = "bert")]
 use std::fmt::Write as _;
 use std::hint::black_box;
@@ -392,8 +372,6 @@ fn held_out_phrase_ranking_improves_without_control_regressions() {
         );
     }
 
-    // Trigrams are exercised but earn no ranking win over bigrams on this
-    // corpus. That distinction belongs in the receipt rather than a default.
     assert_eq!(bigram_tally, trigram_tally);
 }
 
@@ -459,9 +437,6 @@ fn held_out_bm25_and_fusion_baselines_are_explicit() {
     assert_eq!(
         equal_bigram,
         FusionTally {
-            // The deterministic URL tie-break happens to put every expected
-            // target first. Eight phrase cases have the same RRF score as the
-            // decoy, so only seven results are unique winners.
             deterministic: phrase_sensitive,
             unique_at_1: 7,
             phrase_unique_at_1: 2,

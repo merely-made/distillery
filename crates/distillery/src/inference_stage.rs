@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Layer-stage work on the resident's shared iroh endpoint. Every call is
-//! admitted against an active supervised mesh lease and its signed input.
-//! Prompt-free discovery and reservation precede that lease.
-
 mod fallback;
 pub use fallback::{StageFallbackProvider, StreamingLoader};
 mod lane;
@@ -47,44 +37,28 @@ use crate::authority::RemoteSessionProjection;
 use crate::gpu::{GpuAccess, GpuGuard};
 use crate::mesh_host::Clock;
 
-/// Protocol on the resident's existing authenticated iroh endpoint: v2, a
-/// named list of tensors for every body (inkling-body D53).
 pub const STAGE_ALPN: &str = "mere/inference-stage/v2";
 const CONTROL_BYTES: usize = 16 * 1024;
 
-/// Device-addressed resource offers prevent another host claiming a range
-/// assigned to this device. The algorithm remains the same for every offer.
 pub fn stage_resource(peer: [u8; 32]) -> ResourceId {
     let suffix: String = peer.iter().map(|b| format!("{b:02x}")).collect();
     ResourceId::parse(&format!("esp.inference.stage.{suffix}/v1")).expect("bounded resource id")
 }
 
-/// Signed, content-addressed job input. A factory verifies the row's exact
-/// session and loader before loading the granted range from its library.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StageRequest {
-    /// Immutable library row available to this worker.
     pub row: eidetic::ManifestId,
-    /// Hash of the complete model/template/format/backend session.
     pub session: String,
-    /// Base backend loader, before its layer-index suffix.
     pub loader: String,
-    /// Absolute half-open layer range this job grants.
     pub range: LayerRange,
 }
 
-/// Owner limits. Hidden bytes cover a full prefill; calls and pending accepts
-/// are bounded independently of the model's context window.
 #[derive(Clone, Debug)]
 pub struct StageSettings {
-    /// Maximum encoded hidden/logits frame, at most 256 MiB.
     pub max_hidden_bytes: usize,
-    /// Queued-call deadline and maximum idle time in an open stage session.
     pub call_timeout: Duration,
-    /// Cancellation, lock and current-seat observation cadence.
     pub poll_every: Duration,
-    /// Capability floor of this device's stage offer.
     pub requires: mesh::ResourceRequirements,
 }
 
@@ -101,8 +75,6 @@ impl StageSettings {
     }
 }
 
-/// Returned by the owner factory inside the supervised run. Guard outlives
-/// tensor drain and destruction, including cancellation during model load.
 pub struct StageRuntime {
     stage: Option<Box<dyn ServedStage>>,
     guard: Option<GpuGuard>,
@@ -118,7 +90,6 @@ impl Drop for BusyPermit {
 }
 
 impl StageRuntime {
-    /// A CPU stage without a GPU ownership guard.
     pub fn cpu(stage: impl ServedStage + 'static) -> Self {
         Self {
             stage: Some(Box::new(stage)),
@@ -127,7 +98,6 @@ impl StageRuntime {
             loading_device: None,
         }
     }
-    /// A stage whose hardware remains owned through drain and destruction.
     pub fn guarded(stage: impl ServedStage + 'static, guard: GpuGuard) -> Self {
         Self {
             stage: Some(Box::new(stage)),
@@ -161,17 +131,10 @@ impl Drop for StageRuntime {
     }
 }
 
-/// Owner factory invoked on a blocking worker inside a supervised lease.
 pub type StageFactory =
     dyn Fn(&StageRequest, &JobControl) -> Result<StageRuntime, String> + Send + Sync;
-/// Live current-epoch personal graph membership, queried by the persona
-/// master key behind an author, attested or listed.
-/// The resident supplies this from its existing key-group owner.
 pub type StageReaders = dyn Fn([u8; 32]) -> bool + Send + Sync;
 
-/// Borrow the existing library writer. Shared tensors resolve to host bytes;
-/// only assigned layer tensors reach the worker device. A GPU stage uses the
-/// mesh background guard; the host's ordinary owner reclaim preempts it.
 pub fn library_stage_factory<B: eidetic::Store + Send + 'static>(
     library: Arc<tokio::sync::Mutex<B>>,
     device: DecoderDevice,
@@ -270,8 +233,6 @@ struct AdmissionState {
     active: BTreeMap<RunKey, Arc<ActiveRun>>,
 }
 
-/// Service lifetime is explicit: close stage calls and drain all workers
-/// before shutting down the library or shared transport.
 pub struct StageService {
     transport: Arc<IrohTransport>,
     mesh: [u8; 32],
@@ -294,9 +255,6 @@ pub struct StageService {
 }
 
 impl StageService {
-    /// Mount one bounded, serial stage service. Admission remains closed until
-    /// the owner projects a board that gives `author` this transport's key as
-    /// its carrier, and its supervised resource becomes active.
     pub async fn mount(
         transport: Arc<IrohTransport>,
         mesh: [u8; 32],
@@ -340,7 +298,6 @@ impl StageService {
         let weak = Arc::downgrade(&service);
         let network = service.transport.clone();
         let task = tokio::spawn(async move {
-            // One call at a time on one stage avoids interleaved KV mutation.
             loop {
                 let (accepted, arrived) = match network.accept_observed(Alpn::new(STAGE_ALPN)).await
                 {
@@ -365,26 +322,18 @@ impl StageService {
         Ok(service)
     }
 
-    /// Adapter to register with the same resident's mesh supervisor.
     pub fn resource(self: &Arc<Self>) -> Arc<dyn MeshResource> {
         Arc::new(StageResource(self.clone()))
     }
-    /// Install the library owner's exact-session discovery callback. Older
-    /// explicit stage services remain undiscoverable until this is installed.
     pub fn set_catalog(&self, catalog: Arc<StageCatalog>) {
         *self.catalog.write().unwrap() = Some(catalog);
     }
-    /// Authenticated transport key of this worker: the carrier its claims
-    /// name. An attested author's carrier is the author key itself.
     pub fn server_peer(&self) -> [u8; 32] {
         self.transport.local_peer_id().to_bytes()
     }
-    /// The mesh author this worker leases stages as.
     pub fn author(&self) -> [u8; 32] {
         self.author
     }
-    /// Whether the board gives this worker's author its transport key as
-    /// carrier. Until it does, the worker admits nothing.
     fn carried(&self, board: &JobBoard) -> Result<(), String> {
         let peer = self.transport.local_peer_id();
         if crate::mesh_host::carrier::is_carrier(board.devices(), &self.author, &peer) {
@@ -393,15 +342,12 @@ impl StageService {
             Err("stage board does not list this transport as its author's carrier".into())
         }
     }
-    /// Owner diagnostic only; contains protocol/authority errors, never hidden values.
     pub fn last_refusal(&self) -> Option<String> {
         self.last_refusal.lock().unwrap().clone()
     }
-    /// Replace lease and attested-root facts after a supervisor tick.
     pub fn refresh(&self, board: JobBoard) {
         self.state.write().unwrap().board = Some(board);
     }
-    /// Whether this exact job/lease currently has a live runtime.
     pub fn is_active(&self, job: JobId, lease: LeaseId) -> bool {
         self.state
             .read()
@@ -410,17 +356,12 @@ impl StageService {
             .get(&RunKey { job, lease })
             .is_some_and(|r| !r.closed.load(Ordering::SeqCst))
     }
-    /// Refuse immediately; active resources observe this between calls and
-    /// drain KV and weights before releasing their hardware/busy guards.
     pub fn set_private_locked(&self, locked: bool) {
         self.private_locked.store(locked, Ordering::SeqCst);
     }
-    /// A synchronous vault holder calls this on its blocking lock path. Async
-    /// hosts can await `drain_private` without blocking their executor.
     pub fn private_drained(&self) -> bool {
         !self.busy.load(Ordering::SeqCst) && !self.catalog_busy.load(Ordering::SeqCst)
     }
-    /// Lock private stage work and await actual tensor/guard destruction.
     pub async fn drain_private(&self) {
         self.set_private_locked(true);
         while !self.private_drained() {
@@ -672,7 +613,6 @@ impl StageService {
         .map_err(|e| e.to_string())?
     }
 
-    /// Stop accepting and drain active or detached blocking stage work.
     pub async fn shutdown(&self) -> Result<(), String> {
         self.stopped.store(true, Ordering::SeqCst);
         self.transport.stop_accepting(&Alpn::new(STAGE_ALPN));
@@ -692,8 +632,6 @@ impl StageService {
         for (key, run) in runs {
             self.close_run(key, run).await?;
         }
-        // An aborted resource may already have removed admission while its
-        // blocking computation still owns the runtime and busy permit.
         while !self.private_drained() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -720,8 +658,6 @@ impl Drop for StageService {
 
 struct StageResource(Arc<StageService>);
 
-// MeshHost may abort an async lease-lost run. Removing admission is immediate;
-// an uncancellable blocking drain retains the hardware guard and busy permit.
 struct RunRegistration {
     service: Arc<StageService>,
     key: RunKey,
@@ -927,13 +863,10 @@ struct StageCall {
     credential: Vec<u8>,
     request: StageRequest,
     start: usize,
-    /// The run a stage's state belongs to; a forward at 0 begins it.
     #[serde(default)]
     run: u64,
-    /// Return the states a draft head reads (Inkling).
     #[serde(default)]
     capture: bool,
-    /// Where a rewind lands.
     #[serde(default)]
     to: usize,
     operation: StageOperation,

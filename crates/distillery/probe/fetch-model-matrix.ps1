@@ -1,9 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-
 param(
     [string]$Matrix = (Join-Path $PSScriptRoot 'model-matrix.json'),
     [string]$Decoder = (Join-Path $PSScriptRoot 'decoder-model.json')
@@ -16,9 +10,6 @@ $modelsRoot = Join-Path $distilleryRoot 'models'
 $configuration = Get-Content -Raw $Matrix | ConvertFrom-Json
 $decoderConfiguration = Get-Content -Raw $Decoder | ConvertFrom-Json
 
-# A row naming a manifest takes its pin from that file, the one copy of it:
-# ESP's pinned Meaning model (dynamics grammar plan, F89). The row keeps its
-# own fetch path and reference.
 function Resolve-Row($row) {
     if (-not $row.manifest) { return $row }
     $pin = (Get-Content -Raw (Join-Path $distilleryRoot $row.manifest) | ConvertFrom-Json)

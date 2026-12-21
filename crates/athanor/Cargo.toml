@@ -16,20 +16,13 @@ path = "src/lib.rs"
 
 [features]
 default = []
-# The decision-turn trait alone (decision-driver D5): no workshop, no model runtime.
 decision = ["dep:serde_json"]
 workshop = ["decision", "dep:servitor", "dep:muniment", "dep:serde", "dep:serde_json", "dep:blake3"]
 workshop-surface = ["workshop", "dep:cambium"]
 workshop-native = ["workshop-surface", "dep:cambium-desktop"]
 workshop-worker = ["workshop", "dep:armillary"]
-# A model as the decision driver (decision-driver D10): the one place Athanor
-# reaches for Distillery. Nothing else in this crate names it.
 workshop-model = ["decision", "dep:distillery"]
-# A decision turn over a Graphshell route's advertised actions (station-agent
-# P1, D9 to D11): the actions that carry an input form, invoked through the
-# route's own carrier. No workshop and no model runtime.
 route = ["decision", "dep:chirograph", "dep:sceno"]
-# The same, with Distillery's GPU decoder: for the ignored real-model workshop test.
 workshop-model-gpu = ["workshop-model", "workshop-worker", "distillery/inference-gpu"]
 workshop-sealed = ["workshop", "dep:eidetic"]
 workshop-destination = ["workshop", "dep:pandect", "dep:incipit-session", "dep:kernel", "dep:mere", "dep:periplus", "dep:euclid", "dep:uuid"]
@@ -43,11 +36,9 @@ cambium = { workspace = true, optional = true }
 chirograph = { workspace = true, optional = true }
 eidetic = { workspace = true, optional = true }
 kernel = { workspace = true, optional = true }
-# The names the kernel re-exported from the engine, at their home (engine split D141).
 mere = { workspace = true, optional = true }
 pandect = { workspace = true, optional = true }
 sceno = { workspace = true, optional = true }
-# The session methods over the kernel graph (engine split D256, D267).
 incipit-session = { workspace = true, optional = true }
 servitor = { workspace = true, optional = true }
 muniment = { workspace = true, optional = true }
@@ -78,8 +69,6 @@ taproot.workspace = true
 [lints]
 workspace = true
 
-# Athanor has its own workspace. Its toolkit comes from Cambium and its
-# scene and endpoint contracts from Graphshell.
 [workspace]
 resolver = "2"
 
@@ -92,8 +81,6 @@ cambium = { version = ">=0.6.1", git = "https://github.com/merely-made/cambium.g
 cambium-desktop = { version = ">=0.1.0", git = "https://github.com/merely-made/cambium.git", branch = "main" }
 chirograph = { version = ">=0.1.0", git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 sceno = { version = ">=0.1.0", git = "https://github.com/merely-made/graphshell.git", branch = "main" }
-# The surface graph, moved from Mere's mere-kernel to Graphshell (engine split
-# D211), and the session methods over it (D256, D267).
 kernel = { package = "incipit-graph", version = "0.1.0", git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 incipit-session = { version = "0.1.0", git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 mere = { version = "0.1.0", git = "https://github.com/merely-made/mere.git", branch = "main", default-features = false }
@@ -117,16 +104,10 @@ undocumented_unsafe_blocks = "warn"
 too_many_lines = "warn"
 
 [patch.crates-io]
-# Dramatis (sporran, gaz) takes eidetic and muniment from crates.io so it never pins
-# the family; these rows swap in the git source this root names, so the graph holds
-# one copy of each and their types agree (as in Mere's and Graphshell's host roots).
 eidetic = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 muniment = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
-# Webcue takes document-session-api from crates.io; Genet's crates here name
-# genet.git, so the graph holds one copy and its types agree.
 document-session-api = { git = "https://github.com/merely-made/genet.git", branch = "main" }
 # house patches --from https://github.com/merely-made/mere.git
-# Written by `house patches` (eidetic, crates/house) from the upstream's [patch.crates-io]; `house patches --check` fails when they drift.
 oxjsonld = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
 oxrdf = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
 oxrdfio = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }

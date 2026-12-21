@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Process-local GPU ownership. Mesh leases remain the job authority.
-//!
-//! A foreground request withdraws the GPU offer immediately. The supervisor
-//! asks leased work to stop; this gate waits for the actual blocking worker,
-//! including a worker detached after losing its lease, to drop its guard.
-
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -25,22 +13,18 @@ struct Inner {
     changed: Condvar,
 }
 
-/// Shared by the local mesh supervisor, GPU trainer and inference lane.
 #[derive(Clone, Default)]
 pub struct GpuAccess(Arc<Inner>);
 
 impl GpuAccess {
-    /// Actual tensor-work ownership, including a detached blocking worker.
     pub fn is_occupied(&self) -> bool {
         self.0.state.lock().unwrap().occupied
     }
 
-    /// True while foreground work is waiting or owns the device.
     pub fn foreground_requested(&self) -> bool {
         self.0.state.lock().unwrap().foreground != 0
     }
 
-    /// Reserve priority before waiting, so background work cannot jump ahead.
     pub fn request(&self) -> GpuRequest {
         self.0.state.lock().unwrap().foreground += 1;
         GpuRequest {
@@ -48,8 +32,6 @@ impl GpuAccess {
         }
     }
 
-    /// Called inside the trainer's blocking closure, before loading tensors.
-    /// Refuse instead of waiting: the mesh supervisor will report the stop.
     pub fn try_background(&self) -> Option<GpuGuard> {
         let mut state = self.0.state.lock().unwrap();
         if state.foreground != 0 || state.occupied {
@@ -63,14 +45,11 @@ impl GpuAccess {
     }
 }
 
-/// Foreground priority remains advertised until this request and its guard drop.
 pub struct GpuRequest {
     access: GpuAccess,
 }
 
 impl GpuRequest {
-    /// Poll cancellation even when the supervisor has not started or a worker
-    /// is still inside a kernel. Never grant ownership based on a job table.
     pub fn acquire(&self, cancelled: &mut dyn FnMut() -> bool) -> Option<GpuGuard> {
         loop {
             if cancelled() {
@@ -102,7 +81,6 @@ impl Drop for GpuRequest {
     }
 }
 
-/// Must live inside the blocking computation, never beside its JoinHandle.
 pub struct GpuGuard {
     access: GpuAccess,
     foreground: bool,
@@ -132,7 +110,6 @@ mod tests {
         assert!(access.foreground_requested());
         assert!(access.try_background().is_none());
         assert!(request.acquire(&mut || true).is_none());
-        // A cancelled waiter does not evict an actual worker.
         drop(request);
         assert!(!access.foreground_requested());
         assert!(access.try_background().is_none());
@@ -151,8 +128,6 @@ mod tests {
         let access = GpuAccess::default();
         let guard = access.try_background().unwrap();
         let (release, held) = std::sync::mpsc::channel();
-        // Dropping the JoinHandle detaches the actual owner, just like a lost
-        // mesh lease. Its guard continues to prevent another device user.
         std::thread::spawn(move || {
             let _guard = guard;
             let _ = held.recv();

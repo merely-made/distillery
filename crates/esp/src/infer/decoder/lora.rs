@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! PEFT LoRA adapter loading for the llama-family decoder.
-//!
-//! The implementation keeps base safetensors immutable, decodes a fresh
-//! session-owned tensor set, and adds each selected adapter delta in session
-//! order. It currently accepts the ordinary PEFT LoRA subset exercised by the
-//! forcing fixture: bias-free A/B tensors on llama attention projections.
-
 use std::collections::HashSet;
 
 use burn::tensor::{Device, Tensor};
@@ -27,7 +14,6 @@ use super::tensors::extract;
 use crate::infer::provider::InferError;
 use crate::infer::session::{AdapterArtifact, AdapterLoader, BoundModelSession, ModelSession};
 
-/// Runtime id recorded by the native NdArray forcing fixture.
 pub const PEFT_LORA_NDARRAY_LOADER: &str = "burn-ndarray/peft-lora-v1";
 const SUPPORTED_CAPABILITIES: &[&str] = &["peft-lora", "llama-attention-projections"];
 
@@ -64,12 +50,6 @@ fn tensor<'a>(tensors: &'a SafeTensors<'_>, name: &str) -> Result<TensorView<'a>
         .map_err(|_| InferError::InvalidWeights(format!("missing adapter tensor: {name}")))
 }
 
-/// The name-only half of [`dimensions`]: is this a llama attention
-/// projection the loader will accept?
-///
-/// Trainer settings are validated before any `config.json` is parsed, so the
-/// name check has to stand without the shapes. The two are bound together by
-/// `dimensions_and_names_agree` below; neither may grow an arm alone.
 pub(crate) fn supported_target_module(module: &str) -> bool {
     matches!(module, "q_proj" | "k_proj" | "v_proj" | "o_proj")
 }
@@ -91,8 +71,6 @@ pub(crate) fn dimensions(
 }
 
 pub(crate) fn add_delta(base: Tensor<2>, a: Tensor<2>, b: Tensor<2>, scale: f32) -> Tensor<2> {
-    // PEFT stores A [rank, in] and B [out, rank]. Burn linears store
-    // [in, out], so the resident delta is A^T @ B^T.
     base + a.transpose().matmul(b.transpose()).mul_scalar(scale)
 }
 
@@ -216,7 +194,6 @@ fn apply_peft_lora(
     Ok(())
 }
 
-/// Session factory for the ESP Burn decoder plus ordinary PEFT LoRA tensors.
 pub struct PeftLoraAdapterLoader<'a> {
     base_model_ref: eidetic::ManifestId,
     tokenizer_ref: eidetic::ManifestId,
@@ -229,7 +206,6 @@ pub struct PeftLoraAdapterLoader<'a> {
 }
 
 impl<'a> PeftLoraAdapterLoader<'a> {
-    /// Construct a loader over immutable base artifacts and a host-selected device.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         base_model_ref: eidetic::ManifestId,

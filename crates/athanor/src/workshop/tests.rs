@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 use muniment::{MemoryBackend, StoreError, TransactFn};
 use servitor::{Grant, GrantTable, Subject};
@@ -842,7 +836,6 @@ fn a_driver_chooses_and_orders_passages_and_the_owner_accepts_only_that_choice()
             chosen
         );
 
-        // A passage the owner never selected cannot enter through a worker.
         let mut stray = inputs[1].clone();
         stray.source.resource = "outside-grant".into();
         let mut outside = proposed.observation.clone();
@@ -853,7 +846,6 @@ fn a_driver_chooses_and_orders_passages_and_the_owner_accepts_only_that_choice()
         );
         shop.observe(proposed.observation, &auth, 14).await.unwrap();
 
-        // Step 2 confirms the recorded candidate and nothing else.
         let third = shop.dispatch(1, &auth, 15).await.unwrap();
         let confirmed = evaluate(third).unwrap();
         let mut swapped = confirmed.clone();
@@ -957,7 +949,6 @@ pub(super) fn pinned_model() -> distillery::decision::ModelDecider {
         ),
         "Qwen/Qwen3-0.6B",
         Some("<|im_end|>"),
-        // The model's own chat template (D8), from its pinned tokenizer config.
         distillery::decision::chat_prompt(
             &pinned(
                 "tokenizer_config.json",
@@ -974,10 +965,6 @@ pub(super) fn pinned_model() -> distillery::decision::ModelDecider {
     .unwrap()
 }
 
-/// A real model at the proposing step (decision-driver P1, D10). Ignored: it
-/// needs the pinned Qwen3-0.6B checkpoint and a discrete or integrated GPU.
-///
-/// `ESP_QWEN3_DIR=/path/to/Qwen3-0.6B cargo test --features workshop-model-gpu --lib a_model_proposes -- --ignored --nocapture`
 #[cfg(feature = "workshop-model-gpu")]
 #[test]
 #[ignore = "needs the pinned Qwen3-0.6B checkpoint (ESP_QWEN3_DIR) and a discrete or integrated GPU"]
@@ -988,7 +975,6 @@ fn a_model_proposes_and_the_workshop_holds_it_to_the_owners_selection() {
     pollster::block_on(async {
         let (shop, backend, auth, inputs) = fixture();
         shop.install(SUBJECT).await.unwrap();
-        // A model run with the cap the model is given: limit 64 (D12, D15).
         shop.begin_model(1, inputs.clone(), &auth, 10, 32)
             .await
             .unwrap();
@@ -1026,8 +1012,6 @@ fn a_model_proposes_and_the_workshop_holds_it_to_the_owners_selection() {
                 assert_eq!(brief.sources, chosen);
                 validate_proposal(&brief).unwrap();
             },
-            // A schema-valid decision can still repeat a passage; the adapter
-            // refuses it by name and the run is left where it was.
             Err(ProposeError::Driver(DecisionError::Invalid(detail))) => {
                 println!("decision refused: {detail}");
                 assert_eq!(shop.view(Some(1)).await.unwrap().review, Some(Review::Generating));

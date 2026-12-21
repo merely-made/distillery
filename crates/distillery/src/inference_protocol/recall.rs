@@ -1,10 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Retained source handoff and citation data, without an inference runtime.
 use eidetic::models::recall::{
     InferencePassage, PassageSelector, RecallSourceId, RetainedSourceText,
 };
@@ -13,10 +6,8 @@ pub const RECALL_ASK_INTENT: &str = "distillery.inference/ask-recall-v1";
 pub const ASK_PUBLISHED_INTENT: &str = "distillery.inference/ask-published-v1";
 pub const PUBLISH_CORPUS_INTENT: &str = "distillery.inference/publish-corpus-v1";
 pub const CHUNKER_VERSION: &str = "mere.unicode-chunks/v1";
-/// Bound an inline publication below the application frame cap; reject rather than truncate.
 pub const MAX_PUBLISHED_CORPUS_BYTES: usize = 128 * 1024;
 
-/// Explicit opt-in; existing asks keep their prose contract.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnswerFormat {
@@ -25,8 +16,6 @@ pub enum AnswerFormat {
     ClaimSupportV1,
 }
 
-/// The exact bounded task given to the model, independent of its claimed truth.
-/// Absent on historical v1 answers and ordinary prose asks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerContract {
@@ -35,10 +24,8 @@ pub struct AnswerContract {
     pub prompt: eidetic::ManifestId,
     pub context: eidetic::ManifestId,
     pub max_claims: usize,
-    /// Hash of the exact enforced decoding grammar; absent on historical tasks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_grammar: Option<eidetic::ManifestId>,
-    /// Ordered exact question excerpts; absent on historical contracts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_facts: Option<eidetic::models::requested::RequestedFactSet>,
 }
@@ -46,7 +33,6 @@ pub struct AnswerContract {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublishCorpusRequestV1 {
-    /// Stable application/session namespace. The connected publisher owns its live heads.
     pub owner: String,
     pub sources: Vec<RetainedSourceText>,
 }
@@ -56,8 +42,6 @@ pub struct PublishCorpusRequestV1 {
 pub struct RecallConfig {
     pub chunk_chars: usize,
     pub max_passages: usize,
-    /// Minimum non-padding characters for a host exact-quote annotation.
-    /// Zero disables that path while retaining validated model markers.
     #[serde(default = "default_min_quote_chars")]
     pub min_quote_chars: usize,
     pub max_context_chars: usize,
@@ -88,7 +72,6 @@ pub struct RecallAskRequestV1 {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SuppliedPassage {
-    /// The numeric marker placed in the prompt, e.g. `[1]`.
     pub handle: u32,
     pub passage: InferencePassage,
 }
@@ -104,7 +87,6 @@ pub struct Citation {
     pub handle: u32,
     pub passage: eidetic::ManifestId,
     pub basis: CitationBasis,
-    /// Half-open Unicode scalar positions in the generated answer.
     pub answer_selector: PassageSelector,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +94,6 @@ pub struct Citation {
 pub enum CitationBasis {
     ModelMarker,
     VerbatimPassage,
-    /// Exact quote in a structured claim; source selector lives in support.
     ClaimQuotation,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,8 +102,6 @@ pub struct RecallEvidence {
     pub answer_format: AnswerFormat,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_contract: Option<AnswerContract>,
-    /// Reproducible retained assessment; current availability is reported by
-    /// `stale` and must never overwrite this historical evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support: Option<eidetic::models::answer::AnswerSupport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,7 +119,6 @@ pub struct RecallEvidence {
     pub unknown_citations: Vec<u32>,
 }
 
-/// Ask only against a namespace currently lent by this route session.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublishedAskRequestV1 {
@@ -165,8 +143,6 @@ impl RecallConfig {
     }
 }
 
-/// Owner-selected optional vector lane. It is unavailable without the resident's
-/// explicit inference-embedding feature; absence preserves lexical-only recall.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmbeddingRecallSettings {
@@ -183,7 +159,6 @@ pub enum EmbeddingRecallProvider {
         dimensions: usize,
         token_ngram_orders: Vec<usize>,
     },
-    /// An already admitted model artifact in the resident's existing library.
     Library { model: String },
 }
 impl EmbeddingRecallSettings {

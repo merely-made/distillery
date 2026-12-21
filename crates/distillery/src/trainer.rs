@@ -1,29 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The trainer resource: one mesh job that trains and publishes a LoRA
-//! adapter under the artifact shape the trainer forcing receipt decided
-//! (distillery v0 plan §9).
-//!
-//! Composition, not new authority. The job's inputs are explicit refs — the
-//! base model manifest, its tokenizer blob, the training corpus — plus the
-//! trainer's hyperparameters; nothing is defaulted or inferred from job
-//! facts. ESP runs the tensor work, the composed Eidetic store keeps the
-//! artifact truth (adapter blobs, adapter manifest, evaluation report), and
-//! the job's committed output is only a compact receipt naming those refs
-//! with integer tallies. The declared verification class is
-//! [`VerificationClass::ProducerOnly`]: the run reproduces on one host, and
-//! a cross-device bit claim would have to be earned by its own receipt.
-//!
-//! The whole run — input loads, training, evaluation, publication — executes
-//! on one blocking thread. That keeps the pure-CPU compute off the async
-//! workers, and it is also load-bearing for the store: Eidetic's typed API
-//! futures are not `Send`, so they are driven to completion there rather
-//! than held across the job task's awaits.
-
 use std::sync::Arc;
 
 use eidetic::models::{
@@ -52,90 +26,28 @@ use mesh::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-/// The trainer resource a job asks for.
 pub const TRAINER_RESOURCE: &str = "esp.train.peft-lora/v1";
-/// The build answering it.
-///
-/// Method-neutral, and that is the whole point of the name. One
-/// implementation id serves both trainer arms: a job asks for *the* trainer
-/// resource and names the method inside its request, so which arm ran is a
-/// fact of the published receipt rather than of admission. The id it replaced
-/// (`…finite-difference-1/v1`) named one arm and therefore under-described
-/// every build that carried two.
-///
-/// `/v2` because the request shape changed. `TrainRequest.settings` went from
-/// a bare `LoraTrainerSettings` to the tagged [`TrainerSettings`], so a poster
-/// written against v1 emits bytes this build will not parse. Bumping the
-/// implementation version is how that is said out loud in the mesh's
-/// `<resource>.<impl>/v<n>` convention; the resource id
-/// [`TRAINER_RESOURCE`] is unchanged, because what is being asked for did not
-/// change — only what answers.
 const TRAINER_IMPLEMENTATION: &str = "esp.train.peft-lora.esp-trainer/v2";
-/// The single input slot carrying the JSON [`TrainRequest`].
 pub const TRAINER_REQUEST_INPUT: &str = "request";
 
-/// `training_method.trainer` for the finite-difference arm, and its serde tag.
 pub const TRAINER_FINITE_DIFFERENCE: &str = "esp-trainer-v0";
-/// `training_method.trainer` for the autodiff arm, and its serde tag.
-///
-/// Not the same string as the PEFT stamp inside the adapter. esp writes
-/// `peft_version: "esp-trainer-v1"` into `adapter_config.json` because that is
-/// what the loader checks `adapter_format_version` against; this is what the
-/// *receipt* calls the method, and it says which v1 ran. The two travel
-/// together and neither is derivable from the other, so both are written down.
 pub const TRAINER_AUTODIFF: &str = "esp-trainer-v1-autodiff";
 
-/// Which trainer a request asks for, and its hyperparameters.
-///
-/// Externally tagged, with the tags equal to the `training_method.trainer`
-/// names the receipt publishes: one request shape, one resource, one
-/// implementation, and the method named in the payload rather than in the
-/// admission. A FLoRA round is homogeneous by trainer version anyway — the
-/// stacker refuses a contribution whose `peft_version` differs from the
-/// round's first — so what has to hold here is that the arm is never
-/// ambiguous, not that each arm gets its own lane entry.
-///
-/// There is no `Default`: both arms carry hyperparameters that are part of the
-/// trainer's identity, which is esp's rule and does not soften here.
-///
-/// The enum has the same shape in every build. Both arms' settings types ride
-/// with esp's loader, not with its trainers, so a build without
-/// `trainer-autodiff` still reads a v1 request as a fully typed v1 request and
-/// refuses it by name — see [`availability`](Self::availability). A public
-/// type whose payload changed with a feature would be a trap for consumers,
-/// whose own request types would silently change shape underneath them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TrainerSettings {
-    /// The v0 central-difference trainer.
     #[serde(rename = "esp-trainer-v0")]
     FiniteDifference(LoraTrainerSettings),
-    /// The v1 autodiff trainer, runnable behind `trainer-autodiff`.
     #[serde(rename = "esp-trainer-v1-autodiff")]
     Autodiff(AutodiffLoraSettings),
 }
 
-/// What an arm's settings oblige the published adapter manifest to declare.
-///
-/// The loader checks a manifest's `rank`, `alpha` and `target_modules` against
-/// the adapter's own `adapter_config.json`, so they have to come from the
-/// settings that actually ran rather than be restated at the manifest site.
-/// This is the one place either arm answers for them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AdapterShape {
-    /// PEFT rank of the trained factors.
     pub rank: u16,
-    /// PEFT alpha; the loader applies `alpha / rank`.
     pub alpha: f32,
-    /// The llama attention projections the adapter covers, in publication
-    /// order.
     pub target_modules: Vec<String>,
 }
 
-/// The refusal a build without `trainer-autodiff` gives an autodiff request.
-///
-/// Compiled only into the builds that can give it. On a build that carries the
-/// arm there is nothing to refuse, and a refusal string kept alive there would
-/// be a message with no caller.
 #[cfg(not(feature = "trainer-autodiff"))]
 fn autodiff_unavailable() -> String {
     format!(
@@ -146,8 +58,6 @@ fn autodiff_unavailable() -> String {
 }
 
 impl TrainerSettings {
-    /// The trainer name: this arm's serde tag, and the string the published
-    /// `training_method.trainer` carries.
     pub fn trainer(&self) -> &'static str {
         match self {
             Self::FiniteDifference(_) => TRAINER_FINITE_DIFFERENCE,
@@ -155,9 +65,6 @@ impl TrainerSettings {
         }
     }
 
-    /// The `adapter_format_version` a manifest must carry for esp's loader to
-    /// accept this arm's adapter, in the `peft-{peft_version}` form the loader
-    /// checks.
     pub fn adapter_format_version(&self) -> &'static str {
         match self {
             Self::FiniteDifference(_) => TRAINED_ADAPTER_FORMAT_VERSION,
@@ -165,12 +72,6 @@ impl TrainerSettings {
         }
     }
 
-    /// Whether this build carries the trainer this arm names.
-    ///
-    /// Djinn's posture: refused loudly rather than composed diminished. A
-    /// build without `trainer-autodiff` reads an autodiff request correctly
-    /// and then says so, by name, naming the feature it would need. It never
-    /// falls back to the arm it happens to have.
     pub fn availability(&self) -> Result<(), String> {
         match self {
             Self::FiniteDifference(_) => Ok(()),
@@ -181,11 +82,6 @@ impl TrainerSettings {
         }
     }
 
-    /// The factor shape the published manifest must declare.
-    ///
-    /// Total in every build: both arms carry typed settings whether or not
-    /// this build can run them, so a host can size and check a v1 adapter it
-    /// merely received.
     pub fn adapter_shape(&self) -> AdapterShape {
         match self {
             Self::FiniteDifference(settings) => AdapterShape {
@@ -201,8 +97,6 @@ impl TrainerSettings {
         }
     }
 
-    /// The settings as the manifest publishes them under
-    /// `training_method.settings`.
     pub fn settings_value(&self) -> serde_json::Value {
         match self {
             Self::FiniteDifference(settings) => serde_json::json!(settings),
@@ -211,64 +105,28 @@ impl TrainerSettings {
     }
 }
 
-/// Everything one training run is allowed to consume, stated explicitly.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TrainRequest {
-    /// The exact base `ModelManifest` codicil.
     pub base_model_ref: ManifestId,
-    /// The tokenizer blob the base manifest must name.
     pub tokenizer_ref: ManifestId,
-    /// The immutable corpus; only its training partition may be read while
-    /// training, and only its evaluation partition is tallied.
     pub corpus_ref: ManifestId,
-    /// Human-readable name for the published adapter manifest.
     pub adapter_name: String,
-    /// Exact prompt template bytes the sessions bind above the provider seam.
     pub prompt_template: String,
-    /// The deterministic measurement for the evaluation report.
     pub metric: EvalMetric,
-    /// Which trainer to run, and its explicit hyperparameters.
     pub settings: TrainerSettings,
-    /// Caller-supplied creation timestamp for every published artifact;
-    /// clocks are the poster's authority, not this resource's.
     pub created_at: u64,
 }
 
-/// The job's committed output: refs into the artifact store plus integer
-/// tallies. No floats, so the receipt stays comparable across hosts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainReceipt {
-    /// The published adapter manifest.
     pub adapter_manifest_ref: ManifestId,
-    /// The published evaluation report.
     pub eval_report_ref: ManifestId,
-    /// The trained adapter weight blob.
     pub adapter_blob: ManifestId,
-    /// The trained adapter config blob.
     pub adapter_config_blob: ManifestId,
-    /// Untuned-base result on the held-out partition.
     pub baseline: EvalTally,
-    /// Adapter-enabled result on the same cases.
     pub adapter: EvalTally,
 }
 
-/// The local GPU as a trainer device — a confirmed discrete adapter, else a
-/// confirmed integrated one — or a refusal naming what was found instead.
-///
-/// The point of this function is that [`DecoderDevice::wgpu`] cannot fail. It
-/// names a device *kind*; the adapter behind that kind is resolved later,
-/// inside cubecl, at the first kernel launch — and cubecl, asked for a class
-/// of GPU it cannot find, hands back an unclassified adapter rather than
-/// saying no. A host that composed on that and then advertised
-/// [`mesh::HostFacts::gpu`] would be advertising work it might run on anything
-/// at all.
-///
-/// So the order here is: **ask first, compose second**. The probe reports what
-/// the runtime would bind, this refuses everything that is not a real discrete
-/// or integrated GPU by name, and only then is a device constructed. The facts
-/// come back alongside the device so the composer can log them and a receipt
-/// can assert on them — a claim about the GPU that nobody checked is exactly
-/// what this exists to prevent.
 #[cfg(feature = "trainer-gpu")]
 pub fn gpu_trainer_device() -> Result<(DecoderDevice, GpuAdapterFacts), String> {
     let (kind, facts) = esp::infer::decoder::best_gpu()
@@ -276,8 +134,6 @@ pub fn gpu_trainer_device() -> Result<(DecoderDevice, GpuAdapterFacts), String> 
     Ok((DecoderDevice::wgpu(kind), facts))
 }
 
-/// Mesh resource wrapping the v0 deterministic LoRA trainer over one
-/// composed Eidetic store and one host-selected device.
 pub struct TrainerResource<B> {
     descriptor: ResourceDescriptor,
     store: Arc<Mutex<B>>,
@@ -286,8 +142,6 @@ pub struct TrainerResource<B> {
 }
 
 impl<B> TrainerResource<B> {
-    /// Compose the trainer over the artifact store and device its embedder
-    /// owns.
     pub fn new(store: Arc<Mutex<B>>, device: DecoderDevice) -> Self {
         Self {
             descriptor: ResourceDescriptor {
@@ -304,7 +158,6 @@ impl<B> TrainerResource<B> {
         }
     }
 
-    /// Compose GPU admission and ownership together. CPU trainers use `new`.
     pub fn with_gpu_access(mut self, gpu: crate::gpu::GpuAccess) -> Self {
         self.descriptor.requires.compute = mesh::spec::ComputeClass::Gpu;
         self.gpu = Some(gpu);
@@ -316,9 +169,6 @@ fn backend(error: impl std::fmt::Display) -> ResourceError {
     ResourceError::Backend(error.to_string())
 }
 
-// These trainer arms preserve no resumable state. A checkpoint request is
-// therefore an owner stop too: cancel cleanly rather than ignoring it while
-// foreground inference waits. Never claim that a checkpoint was retained.
 fn check_training(control: &JobControl) -> Result<(), ResourceError> {
     if control.signal() != mesh::ControlSignal::Continue {
         return Err(mesh::Cancelled.into());
@@ -361,8 +211,6 @@ fn save_artifact<T: eidetic::typed::TypedPayload>(
     .map_err(backend)
 }
 
-/// The whole run, synchronous, on the blocking thread that owns the store
-/// lock for its duration.
 fn run_train_job<B: Store>(
     store: &Mutex<B>,
     device: &DecoderDevice,
@@ -374,7 +222,6 @@ fn run_train_job<B: Store>(
     let store: &mut B = &mut store;
     let created_at = Timestamp(request.created_at);
 
-    // Explicit inputs, loaded and cross-checked before any compute.
     let resolved = pollster::block_on(ModelLibrary::resolve_components(
         store,
         &mut NoFetcher,
@@ -399,9 +246,6 @@ fn run_train_job<B: Store>(
     let eval_cases = load_cases(store, &corpus.evaluation_source_codicils, "evaluation")?;
     check_training(control)?;
 
-    // The trainer the request named, over the training partition only. Both
-    // arms produce the same artifact triple; they differ in how the factors
-    // got there and in the version they are stamped with.
     let model_id = resolved.manifest.model_id.as_str();
     let components = &resolved.components;
     let trained: TrainedLoraAdapter = match &request.settings {
@@ -442,18 +286,11 @@ fn run_train_job<B: Store>(
                 .err()
                 .unwrap_or_else(|| backend(error))
         })?,
-        // `prepare` already refused this, but the job body is the last place
-        // the refusal can still be true, so it is stated here too rather than
-        // assumed.
         #[cfg(not(feature = "trainer-autodiff"))]
         TrainerSettings::Autodiff(_) => return Err(backend(autodiff_unavailable())),
     };
     check_training(control)?;
 
-    // The manifest the receipt publishes; its blob refs are the content
-    // addresses the store must land on when the bytes are saved below, and
-    // its rank/alpha/target_modules are what the loader will check the
-    // adapter's own config against, so they come from the arm that ran.
     let shape = request.settings.adapter_shape();
     let manifest = ModelAdapterManifest {
         name: request.adapter_name.clone(),
@@ -490,8 +327,6 @@ fn run_train_job<B: Store>(
     };
     let adapter_ref = ManifestId::of_blob(&serde_json::to_vec(&manifest).map_err(backend)?);
 
-    // Evaluate baseline and adapter through the real session loader on the
-    // same held-out cases.
     let loader = PeftLoraAdapterLoader::new(
         request.base_model_ref,
         request.tokenizer_ref,
@@ -542,8 +377,6 @@ fn run_train_job<B: Store>(
     .map_err(backend)?;
     check_training(control)?;
 
-    // Publish the artifacts; content addressing must land on exactly the ids
-    // the manifest and the evaluated session already named.
     let adapter_blob = save_artifact(store, &OpaqueBlob(trained.adapter_safetensors), created_at)?;
     let adapter_config_blob =
         save_artifact(store, &OpaqueBlob(trained.adapter_config_json), created_at)?;
@@ -596,8 +429,6 @@ impl<B: Store + Send + 'static> MeshResource for TrainerResource<B> {
             let request: TrainRequest = serde_json::from_slice(&bytes).map_err(|error| {
                 ResourceError::input(TRAINER_REQUEST_INPUT, format!("request JSON: {error}"))
             })?;
-            // Refuse an arm this build cannot run here, at admission, rather
-            // than after the store has been locked and the corpus read.
             request
                 .settings
                 .availability()

@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The Inkling body behind the provider seam: a checkpoint directory opened
-//! into a [`DecoderProvider`], and its chat template for callers that render
-//! messages above the provider.
-//!
-//! The directory holds `config.json`, `tokenizer.json`, `tokenizer_config.json`
-//! (its `eos_token`), `chat_template.jinja` and the weights the index names.
-
 use std::path::Path;
 
 use burn::tensor::Device;
@@ -24,7 +11,6 @@ fn read(directory: &Path, name: &str) -> Result<Vec<u8>, InferError> {
     std::fs::read(directory.join(name)).map_err(|error| InferError::InvalidConfig(format!("inkling: {name}: {error}")))
 }
 
-/// The `eos_token` of a `tokenizer_config.json`, a string or `{"content": ..}`.
 fn eos_token(config: &[u8]) -> Result<String, InferError> {
     let config: serde_json::Value = serde_json::from_slice(config)
         .map_err(|error| InferError::InvalidConfig(format!("inkling: tokenizer_config.json: {error}")))?;
@@ -34,7 +20,6 @@ fn eos_token(config: &[u8]) -> Result<String, InferError> {
     })
 }
 
-/// How the settings hold the weights, in plain words.
 fn quantization(settings: &InklingSettings) -> String {
     let experts = match settings.experts {
         ExpertHold::AsStored => "NVFP4/MXFP8 experts as stored",
@@ -47,15 +32,6 @@ fn quantization(settings: &InklingSettings) -> String {
     format!("{experts}, {ordinary}")
 }
 
-/// Open `directory` as a provider on `device`. The model ends on the config's
-/// eos id and the tokenizer's eos token. The prompt is taken literally: the
-/// template is rendered above the provider (see [`chat_template`]).
-/// `placement` names where the model runs and goes into the capability's
-/// loader.
-///
-/// # Errors
-/// When a file is missing or malformed, the weights do not match the config,
-/// or the model does not load.
 pub fn open_provider(
     directory: &Path,
     settings: &InklingSettings,
@@ -75,11 +51,6 @@ pub fn open_provider(
         .with_quantization(quantization(settings)))
 }
 
-/// The checkpoint's `chat_template.jinja`, with the special tokens from its
-/// `tokenizer_config.json`.
-///
-/// # Errors
-/// When a file is missing or the template does not parse.
 #[cfg(feature = "chat-template")]
 pub fn chat_template(directory: &Path) -> Result<crate::infer::chat::ChatTemplate, InferError> {
     let source = String::from_utf8(read(directory, "chat_template.jinja")?)

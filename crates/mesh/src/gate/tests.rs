@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,8 +14,6 @@ use crate::{JobId, MeshAuthor};
 
 const MESH: [u8; 32] = [0x6a; 32];
 
-/// An attested device: its master key, its mesh author key (also its
-/// transport key), and its attestation.
 struct Attested {
     master: [u8; 32],
     key: Ed25519Keypair,
@@ -59,8 +51,6 @@ fn a_proof_admits_only_the_key_it_attests_under_an_accepted_master() {
         "the right key"
     );
 
-    // Another session's key, a master not accepted, and bytes that are not
-    // an attestation, short or over the bound.
     assert!(!proof_admits(&accepted, b.author(), &a.proof()));
     assert!(!proof_admits(&accepted, b.author(), &b.proof()));
     assert!(!proof_admits(&accepted, a.author(), b"not an attestation"));
@@ -84,8 +74,6 @@ fn the_gate_judges_a_proof_by_the_session_peer() {
     assert!(gate.judge(peer(&b), &Offered::Proof(a.proof())).is_err());
     assert!(gate.judge(peer(&b), &Offered::Proof(b.proof())).is_err());
 
-    // Accepting the other master admits it; dropping the first leaves it
-    // standing no longer.
     accepted.replace([b.master]);
     assert!(gate.judge(peer(&b), &Offered::Proof(b.proof())).is_ok());
     assert!(!gate.stands(peer(&a)));
@@ -102,9 +90,6 @@ fn a_kept_master_survives_a_replacement() {
     assert_eq!(accepted.masters().len(), 2);
 }
 
-/// A restarted host learns from its board alone: a gate fed the board
-/// refuses a device a newer persona document on it dropped. Positive
-/// control: fed the board from before the drop, it admits the same offer.
 #[tokio::test]
 async fn a_gate_fed_the_board_refuses_a_device_the_board_knows_is_dropped() {
     use crate::persona_fixtures::{CREATED, Seeds, persona, public};
@@ -156,7 +141,6 @@ async fn overlay(key: &Ed25519Keypair) -> IrohOverlay {
         .expect("mount")
 }
 
-/// Join `device` behind a gate over `accepted`, offering its attestation.
 async fn join(
     device: &Attested,
     accepted: &Accepted,
@@ -205,8 +189,6 @@ async fn sees(mesh: &SyncedMesh<muniment::MemoryBackend>, job: JobId, within: Du
     .is_ok()
 }
 
-/// D67: a change to the opener's set, then `rejudge`, closes a session
-/// whose peer it no longer accepts, and nothing more crosses.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_changed_set_closes_a_session_once_judged_again() {
     let (a, b) = (attested(44), attested(45));
@@ -217,7 +199,6 @@ async fn a_changed_set_closes_a_session_once_judged_again() {
     introduce(&a_overlay, &b_overlay, b.author()).await;
     introduce(&b_overlay, &a_overlay, a.author()).await;
 
-    // Positive control: admitted both ways, a post crosses.
     let first = post(&a_mesh, &a, 1).await;
     assert!(
         sees(&b_mesh, first, Duration::from_secs(30)).await,
@@ -241,10 +222,6 @@ async fn a_changed_set_closes_a_session_once_judged_again() {
     b_mesh.leave().await.unwrap();
 }
 
-/// D70: a newer persona document that reaches the store by a direct
-/// `accept_outcome`, with no sync and no authoring, closes the dropped
-/// device's live session at once. Positive control: the session was live
-/// and carried a post first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_presentation_the_store_takes_directly_closes_a_dropped_session() {
     use crate::persona_fixtures::{CREATED, ListedDevice, Seeds, key, persona, public};

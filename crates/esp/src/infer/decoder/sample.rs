@@ -1,24 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Temperature / top-p sampling over a host-side logits row.
-//!
-//! **Seeding policy** (the deliberate part): a request with
-//! `seed: Some(s)` produces a bit-reproducible token stream — same
-//! seed, same model, same prompt, same tokens. `seed: None` draws one
-//! fresh seed per generation (from `RandomState`'s per-process entropy;
-//! no rand dependency) and the drawn seed is what a caller would log to
-//! reproduce a run. The RNG is splitmix64: tiny, well-understood, and
-//! deterministic across platforms — statistical perfection is not a
-//! requirement here, reproducibility is.
-//!
-//! The logits row is read back to the host per token (~128KB at 32k
-//! vocab), which is noise next to the forward pass.
-
-/// splitmix64 — the standard 64-bit mixing PRNG.
 #[derive(Debug, Clone)]
 pub struct SplitMix64(u64);
 
@@ -27,8 +6,6 @@ impl SplitMix64 {
         Self(seed)
     }
 
-    /// A fresh seed from per-process entropy (`RandomState`), for
-    /// `seed: None` requests.
     pub fn from_entropy() -> (Self, u64) {
         use std::hash::{BuildHasher, Hasher};
         let seed = std::collections::hash_map::RandomState::new()
@@ -37,9 +14,6 @@ impl SplitMix64 {
         (Self::new(seed), seed)
     }
 
-    /// A stream for one use at one place in a run (inkling-body D48): the
-    /// generator seeded with `seed ^ label` gives a value, which xored with
-    /// `position` seeds a second, whose first value seeds the stream.
     pub(crate) fn stream(seed: u64, label: u64, position: u64) -> Self {
         let first = Self::new(seed ^ label).next_u64();
         Self::new(Self::new(first ^ position).next_u64())
@@ -53,13 +27,11 @@ impl SplitMix64 {
         z ^ (z >> 31)
     }
 
-    /// Uniform in `[0, 1)`.
     pub(crate) fn next_f64(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 }
 
-/// Temperature + optional nucleus sampler with its own RNG state.
 #[derive(Debug, Clone)]
 pub struct Sampler {
     temperature: f32,
@@ -69,7 +41,6 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    /// Advance exactly the recorded number of splitmix64 draws, in O(1).
     pub fn skip_draws(&mut self, draws: u64) {
         self.rng.0 = self
             .rng
@@ -77,8 +48,6 @@ impl Sampler {
             .wrapping_add(0x9E37_79B9_7F4A_7C15u64.wrapping_mul(draws));
     }
 
-    /// `temperature` must be positive (greedy is a different code path,
-    /// not temperature zero here).
     pub fn new(temperature: f32, top_p: Option<f32>, seed: u64) -> Self {
         debug_assert!(temperature > 0.0);
         Self {
@@ -89,21 +58,17 @@ impl Sampler {
         }
     }
 
-    /// The seed the sampler was made with.
     pub fn seed(&self) -> u64 {
         self.seed
     }
 
-    /// Set the stream to where it stands after `draws` draws from the seed.
     pub fn position(&mut self, draws: u64) {
         self.rng = SplitMix64::new(self.seed);
         self.skip_draws(draws);
     }
 
-    /// Draw a token id from a logits row.
     pub fn sample(&mut self, logits: &[f32]) -> u32 {
         let weighted = self.kept(logits);
-        // Inverse-CDF draw over the (renormalized-by-construction) kept set.
         let total: f32 = weighted.iter().map(|(_, w)| w).sum();
         let mut u = self.rng.next_f64() as f32 * total;
         for (id, w) in &weighted {
@@ -115,8 +80,6 @@ impl Sampler {
         weighted.last().map(|(id, _)| *id).unwrap_or(0)
     }
 
-    /// The distribution [`Self::sample`] draws from, one probability per id
-    /// (zero outside the nucleus). Draws nothing.
     pub fn probabilities(&self, logits: &[f32]) -> Vec<f32> {
         let weighted = self.kept(logits);
         let total: f32 = weighted.iter().map(|(_, w)| w).sum();
@@ -127,9 +90,7 @@ impl Sampler {
         out
     }
 
-    /// Unnormalized weights of the ids the nucleus keeps, heaviest first.
     fn kept(&self, logits: &[f32]) -> Vec<(u32, f32)> {
-        // Softmax over logits/T, computed stably against the max.
         let inv_t = 1.0 / self.temperature;
         let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let mut weighted: Vec<(u32, f32)> = logits
@@ -138,8 +99,6 @@ impl Sampler {
             .map(|(i, &l)| (i as u32, ((l - max) * inv_t).exp()))
             .collect();
 
-        // Nucleus cut: keep the smallest prefix of the sorted
-        // distribution whose mass reaches top_p (always at least one).
         weighted.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
         if let Some(top_p) = self.top_p {
             let total: f32 = weighted.iter().map(|(_, w)| w).sum();
@@ -164,7 +123,6 @@ mod tests {
     use super::*;
 
     fn logits() -> Vec<f32> {
-        // Token 2 strongly favored, 0 close behind, 1/3 far behind.
         vec![2.0, -1.0, 2.5, -3.0]
     }
 
@@ -195,9 +153,6 @@ mod tests {
 
     #[test]
     fn frequencies_track_the_distribution() {
-        // At T=1 with logits [2.0, -1.0, 2.5, -3.0], tokens 2 and 0 carry
-        // ~97% of the mass with 2 ≈ 1.6x of 0. Over many seeded draws the
-        // ordering of observed counts must match.
         let mut s = Sampler::new(1.0, None, 1234);
         let mut counts = [0usize; 4];
         for _ in 0..2000 {
@@ -213,8 +168,6 @@ mod tests {
     fn entropy_seeds_vary_across_draws() {
         let (_, s1) = SplitMix64::from_entropy();
         let (_, s2) = SplitMix64::from_entropy();
-        // RandomState is per-instance-keyed; two draws colliding would be
-        // a 1-in-2^64 event.
         assert_ne!(s1, s2);
     }
 }

@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Content-addressed, per-layer model-library storage. Old loaders cannot
-//! mistake this index for a safetensors checkpoint and silently omit layers.
-
 use super::decoder::WeightFormat;
 use super::{InferError, decoder::streaming::StreamingOptions};
 use eidetic::typed::{TypedPayload, save_typed};
@@ -31,8 +22,6 @@ impl TypedPayload for ExpertWeightIndex {
     }
 }
 
-/// The bf16 comparison uses the exact rendered prompts recorded here. Logit
-/// metrics describe the next token; generated ids expose later divergence.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PromptDeviation {
@@ -92,7 +81,6 @@ pub struct FormattedLayerWeightIndex {
     pub weights: LayerWeightIndex,
     pub format: WeightFormat,
     pub source_artifacts: Vec<ManifestId>,
-    /// A candidate cannot be selected by the resident until measured.
     pub qualification: Option<FormatQualification>,
 }
 
@@ -110,8 +98,6 @@ pub struct LayerArtifact {
 }
 
 impl LayerArtifact {
-    /// Check the size before asking the store for a payload, then check its
-    /// exact content reference. No fetcher can acquire missing model bytes.
     pub async fn read(&self, store: &mut dyn Store, limit: usize) -> Result<Vec<u8>, InferError> {
         let manifest = eidetic::manifest::load_manifest(store, self.blob)
             .await
@@ -178,9 +164,6 @@ async fn save_artifact(store: &mut dyn Store, bytes: Vec<u8>) -> Result<LayerArt
     Ok(LayerArtifact { blob, byte_size })
 }
 
-/// Explicit host import from a local HF checkpoint (single or sharded).
-/// Only one encoded layer is borrowed at a time. Partial imports leave
-/// content-addressed blobs, never a selectable incomplete model manifest.
 #[cfg(not(target_family = "wasm"))]
 pub async fn import_layered_model(
     store: &mut dyn Store,
@@ -192,9 +175,6 @@ pub async fn import_layered_model(
     import_layers(store, directory, model_id, license, options, None).await
 }
 
-/// Import a candidate. Quantization occurs once here; the resident never
-/// quantizes while reading layers. Publish its measurement with
-/// `qualify_formatted_model` before selecting it through an inference row.
 #[cfg(not(target_family = "wasm"))]
 pub async fn import_formatted_model(
     store: &mut dyn Store,
@@ -315,9 +295,6 @@ async fn import_layers(
     .await
 }
 
-/// Attach an immutable, backend-specific measurement to an imported
-/// candidate. The baseline must be a bf16 row of the same source model.
-/// The original candidate and its artifacts remain content addressed.
 pub async fn qualify_formatted_model(
     store: &mut dyn Store,
     candidate: ManifestId,

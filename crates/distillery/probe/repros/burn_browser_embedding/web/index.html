@@ -17,8 +17,6 @@
   <p id="status">idle</p>
   <pre id="output">{}</pre>
   <script type="module">
-    // Receipt gate (Mark, "Gate every receipt"): every uncaught page error or
-    // unhandled rejection is recorded, and any entry fails the receipt.
     const receiptGateFailures = [];
     window.addEventListener("error", (event) => {
       receiptGateFailures.push(`uncaught: ${event.message}`);
@@ -26,8 +24,6 @@
     window.addEventListener("unhandledrejection", (event) => {
       receiptGateFailures.push(`unhandled rejection: ${event.reason}`);
     });
-    // The gate's positive control: `?plant_page_error=throw|reject` plants one
-    // page error while a run is live.
     function plantPageErrorForControl() {
       const planted = new URLSearchParams(location.search).get("plant_page_error");
       if (!planted) return;

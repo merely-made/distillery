@@ -22,11 +22,6 @@ blake3 = "1.5"
 burn = { version = ">=0.23.0-pre.3", default-features = false, features = ["std", "wgpu"] }
 eidetic = { default-features = false, features = ["product"], git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 esp = { features = ["bert-validation", "bert-wgpu", "decoder-wgpu"], path = "../../esp" }
-# One wasm-bindgen family with graphshell-web and cambium-genet-web-host
-# (ruling 545). The old 0.2.122 pin is gone: wgpu 30.0.0 decoded a successful
-# error-scope pop through `JsOption`, which wasm-bindgen 0.2.126 and later read
-# as an error, and wgpu 30.0.1 decodes it through `JsNullable` instead (burn
-# plan 13.37). cambium-genet-web-host's workspace wgpu requires 30.0.1.
 js-sys = "=0.3.106"
 muniment = { features = ["indexeddb"], git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 wasm-bindgen = "=0.2.129"

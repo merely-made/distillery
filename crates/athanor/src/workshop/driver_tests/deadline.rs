@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 
 #[test]
@@ -79,8 +73,6 @@ fn deadline_wakes_an_idle_host_and_stops_its_worker() {
         next(&mut host, &wake, &clock).await.unwrap();
         turn_started.recv_timeout(WAIT).expect("the turn starts");
 
-        // The injected wall clock stays below the deadline and the host is
-        // asleep. Only the monotonic alarm can request cancellation and wake it.
         wake.recv_timeout(WAIT).expect("the deadline wakes the host");
         let observed = Instant::now();
         while !blocking.saw_cancel.load(Ordering::SeqCst) && observed.elapsed() < WAIT {
@@ -117,13 +109,9 @@ fn real_model_observes_deadline_cancellation_and_reopens_exhausted() {
             let stopped = || {
                 let probe = probes.fetch_add(1, Ordering::SeqCst);
                 if probe == 0 && !(turn.cancelled)() {
-                    // ESP has prepared the generation checkpoint and is
-                    // about to enter prefill.
                     let _ = self.in_decoder.lock().unwrap().send(());
                 }
                 if probe == 1 {
-                    // Keep the real decoder at a cooperative stop boundary so
-                    // fast hardware stays in flight until the alarm is due.
                     let started = Instant::now();
                     while !(turn.cancelled)() && started.elapsed() < Duration::from_secs(25) {
                         std::thread::sleep(Duration::from_millis(1));

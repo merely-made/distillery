@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 
 #[cfg(feature = "bert")]
@@ -88,12 +82,6 @@ fn build_minilm_search(model_dir: &Path) -> (DenseSearch, u128, u128) {
     (search, load_ms, ingest_ms)
 }
 
-/// Explicit learned-vector baseline for the lexical forcing fixture.
-///
-/// This stays ignored because the checkpoint is a 90 MB local artifact rather
-/// than a repository or CI fixture. Run on the portable CPU backend:
-///
-/// `ESP_MINILM_DIR=/path/to/all-MiniLM-L6-v2 python3 /Users/markik/Code/tools/build_storage.py build --lane esp --cwd . -- test -p esp --features bert --test lexical_ngram_recall -- learned_minilm_baseline --ignored --nocapture --test-threads=1`
 #[cfg(feature = "bert")]
 #[test]
 #[ignore = "requires the digest-pinned all-MiniLM-L6-v2 artifact"]
@@ -125,8 +113,6 @@ fn learned_minilm_baseline() {
     println!("bm25+dense (1,1)={equal_fusion:?} ranks={equal_fusion_ranks:?}");
     println!("bm25+dense (1,2)={vector_heavy_fusion:?} ranks={vector_heavy_fusion_ranks:?}");
 
-    // The fixed artifact makes these rankings a reproducible comparison, not
-    // a machine-local smoke test.
     let dense_expected = RankingTally {
         at_1: 12,
         at_3: 15,
@@ -166,9 +152,6 @@ fn median(samples: &mut [u128]) -> u128 {
     samples[samples.len() / 2]
 }
 
-/// Explicit cost harness. Run optimized and single-threaded:
-///
-/// `python3 /Users/markik/Code/tools/build_storage.py build --lane esp --cwd . -- test -p esp --release --test lexical_ngram_recall -- --ignored --nocapture --test-threads=1`
 #[test]
 #[ignore = "measurement harness; run explicitly in release mode"]
 fn measure_lexical_ngram_costs() {
@@ -202,8 +185,6 @@ fn measure_lexical_ngram_costs() {
         .map(|(_, orders)| build_search(orders))
         .collect();
 
-    // Warm every configuration before measuring, then rotate the order in each
-    // sample so CPU ramp-up cannot systematically favour the later settings.
     for (_, orders) in configs {
         for _ in 0..10 {
             black_box(build_search(black_box(orders)));

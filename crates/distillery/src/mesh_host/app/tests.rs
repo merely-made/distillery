@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
@@ -14,8 +8,6 @@ fn locked<T>() -> Result<T, AppError> {
     Err(AppError::CustodyWaiting("locked".into()))
 }
 
-/// Persona document D62: a host the custodian does not answer asks again
-/// until it does, and stops at once on any other refusal.
 #[tokio::test]
 async fn a_waiting_refusal_is_tried_again_and_any_other_ends_it() {
     let tries = AtomicUsize::new(0);
@@ -37,11 +29,9 @@ async fn a_waiting_refusal_is_tried_again_and_any_other_ends_it() {
     assert_eq!(answered.unwrap(), 2);
     assert_eq!(heard, ["custody: locked", "custody: locked"]);
 
-    // `wait_for_custody = false`: the refusal comes straight back.
     let once = retrying(None, |_| panic!("not waiting"), || async { locked::<()>() }).await;
     assert!(matches!(once, Err(AppError::CustodyWaiting(_))));
 
-    // Another refusal ends a waiting host on its first attempt.
     let tries = AtomicUsize::new(0);
     let failed = retrying(Some(SOON), |_| panic!("not waiting"), || {
         tries.fetch_add(1, Ordering::SeqCst);

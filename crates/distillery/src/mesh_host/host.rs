@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The supervisor: one tick, and everything it is allowed to do.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -23,20 +15,12 @@ use crate::mesh_host::earned::Held;
 use crate::mesh_host::inflight::InFlight;
 pub use crate::mesh_host::step::{HostError, Step};
 
-/// The host supervisor.
-///
-/// Owns the in-flight job map and their control handles, the registry, blob
-/// access, and the OS-facing seams. Drives [`mesh::next_action`] on a tick that never
-/// blocks on execution, which is what makes heartbeats and owner reclaim
-/// possible at all.
 pub struct MeshHost<B: Backend + Clone + Send + Sync + 'static> {
     pub(super) synced: SyncedMesh<B>,
-    /// The mesh author this host signs as.
     pub(super) signer: mesh::MeshAuthor,
     pub(super) me: [u8; 32],
     pub(super) config: HostConfig,
     pub(super) inflight: BTreeMap<JobId, InFlight>,
-    /// What stopped runs earned and the author has not signed yet (D61).
     pub(super) earned: VecDeque<Held>,
     pub(super) gpu: Option<crate::gpu::GpuAccess>,
     pub(super) admission: Option<Arc<dyn Fn(&mesh::Job, &mesh::JobBoard) -> bool + Send + Sync>>,
@@ -44,9 +28,6 @@ pub struct MeshHost<B: Backend + Clone + Send + Sync + 'static> {
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
-    /// Register an owner-composed resource between supervisor ticks. Existing
-    /// runs retain their adapters; host facts and lending policy still govern
-    /// whether the new offer may claim work.
     pub fn register_resource(
         &mut self,
         resource: std::sync::Arc<dyn mesh::MeshResource>,
@@ -56,7 +37,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         self.config.facts.gpu |= gpu;
         Ok(())
     }
-    /// A host that signs as `author`, wherever its key is held.
     pub fn new(synced: SyncedMesh<B>, author: mesh::MeshAuthor, config: HostConfig) -> Self {
         Self {
             synced,
@@ -75,8 +55,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         self.me
     }
 
-    /// Owner stage posts are drained on the supervisor's single authoring
-    /// path. Actor threads never race the mesh author's log sequence.
     #[cfg(feature = "inference-stages")]
     pub(crate) async fn post_inference_stage(
         &self,
@@ -90,10 +68,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
             .await
     }
 
-    /// As [`post_inference_stage`](Self::post_inference_stage), naming the
-    /// weight pieces the worker must hold before it loads the stage. They
-    /// ride as job inputs the worker's courier fetches after the grant; more
-    /// than a few go in one manifest input (see [`PIECES_INPUT`]).
     #[cfg(feature = "inference-stages")]
     pub(crate) async fn post_inference_stage_with_pieces(
         &self,
@@ -143,12 +117,10 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         &self.synced
     }
 
-    /// Jobs running on this device right now.
     pub fn running(&self) -> impl Iterator<Item = JobId> + '_ {
         self.inflight.keys().copied()
     }
 
-    /// What a running job last reported.
     pub fn progress(&self, job: JobId) -> Option<LeaseProgress> {
         self.inflight.get(&job).map(|f| f.handle.progress())
     }
@@ -157,14 +129,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         &self.config.policy
     }
 
-    /// The composed device offer, with the GPU withdrawn while foreground
-    /// inference waits for or holds it.
-    ///
-    /// Exposed for the same reason [`policy`](Self::policy) is: a composition
-    /// that claims it reached the supervisor is making a claim somebody has to
-    /// be able to check. `HostFacts` decides which jobs this device will admit
-    /// at all, so a receipt that asserts on the composed facts is asserting on
-    /// the offer the ring actually sees.
     pub fn facts(&self) -> HostFacts {
         let mut facts = self.config.facts;
         if self
@@ -177,18 +141,13 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         facts
     }
 
-    /// Compose the same ownership gate into the GPU resource and foreground
-    /// lane. CPU resources retain their normal admission and reclaim policy.
     pub fn set_gpu_access(&mut self, gpu: crate::gpu::GpuAccess) {
         self.gpu = Some(gpu);
     }
-    /// Attach delivery for owner-composed multi-device resources.
     pub fn set_courier(&mut self, courier: Arc<dyn BlobCourier>) {
         self.config.courier = courier;
     }
 
-    /// A product's live author boundary. Decisions are sampled outside the pure
-    /// worker; withdrawing admission reclaims existing work at the next tick.
     pub fn set_admission(
         &mut self,
         admission: Arc<dyn Fn(&mesh::Job, &mesh::JobBoard) -> bool + Send + Sync>,
@@ -196,20 +155,10 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         self.admission = Some(admission);
     }
 
-    /// Replace the owner's settings. The new policy governs the very next tick:
-    /// it changes what this device will *offer* immediately, and — because the
-    /// same settings decide whether running work must stop — can reclaim a job
-    /// already in flight.
     pub fn set_policy(&mut self, policy: DevicePolicy) {
         self.config.policy = policy;
     }
 
-    /// Author an owner-governed retention checkpoint at this host's current
-    /// clock reading.
-    ///
-    /// This is explicit rather than part of [`tick`](Self::tick): retention is
-    /// an owner setting and may be refused while a live lease needs the event
-    /// prefix. A product host such as Distillery decides when maintenance runs.
     pub async fn checkpoint(&self) -> Result<mesh::RetentionCheckpoint, HostError> {
         let (_, checkpoint) = self
             .synced
@@ -218,13 +167,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         Ok(checkpoint)
     }
 
-    /// Author a retention checkpoint only when the event frontier has moved.
-    ///
-    /// A resident product may ask for maintenance on a cadence. Re-authoring
-    /// the same frontier on every interval would grow the checkpoint log while
-    /// proving nothing new, so this compares the candidate with the latest
-    /// accepted checkpoint first. An empty mesh also stays empty until it has
-    /// an event worth checkpointing.
     pub async fn checkpoint_if_advanced(
         &self,
     ) -> Result<Option<mesh::RetentionCheckpoint>, HostError> {
@@ -246,13 +188,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         self.checkpoint().await.map(Some)
     }
 
-    /// Stop every local run and leave the sync lane without detaching tasks.
-    ///
-    /// Process shutdown does not author a revoke or completion: there may be no
-    /// transport left to carry it. The next host folds the still-live lease and
-    /// its bounded window normally. What this boundary guarantees locally is
-    /// that no job or sync task keeps device or store resources after it
-    /// returns.
     pub async fn shutdown(mut self) -> Result<(), HostError> {
         for flight in self.inflight.values() {
             flight.handle.cancel();
@@ -262,9 +197,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         for (_, flight) in inflight {
             let _ = flight.task.await;
         }
-        // Aborting an async job cannot abort its spawn_blocking worker. A
-        // cancelled GPU trainer releases this guard only after its tensors
-        // drop and the device synchronizes. Include lost-lease workers too.
         if let Some(gpu) = &self.gpu {
             while gpu.is_occupied() {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -274,13 +206,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         Ok(())
     }
 
-    /// Tell the ring which persona master key authorized this device's mesh
-    /// authoring key, so peers can turn its jobs into a transport address.
-    ///
-    /// The attestation must be minted by the identity provider that owns the
-    /// master — the supervisor holds only the derived key, and deliberately
-    /// cannot forge one. Mint it with
-    /// `provider.attest_derived_key(mesh::MESH_AUTHOR_SALT)`.
     pub async fn announce(&self, attestation: DerivedKeyAttestation) -> Result<(), HostError> {
         self.author(&MeshEvent::DeviceAttested {
             attestation: Box::new(attestation),
@@ -289,9 +214,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         Ok(())
     }
 
-    /// Present this device's signed persona and device documents, as
-    /// [`announce`](Self::announce) presents an attestation: the board then
-    /// resolves this author to its persona (persona document D53).
     pub async fn present(
         &self,
         persona_document: String,
@@ -305,12 +227,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
         Ok(())
     }
 
-    /// One pass: reap finished runs, escalate any overdue reclaim, then take at
-    /// most one new action. Never awaits a job's execution.
-    ///
-    /// When the author's signer refuses (custody locked, D60), nothing is
-    /// stored or published: the pass ends with [`Step::AuthoringRefused`]
-    /// and the host goes on; it authors again once the signer signs.
     pub async fn tick(&mut self) -> Result<Vec<Step>, HostError> {
         let mut steps = Vec::new();
         match self.tick_into(&mut steps).await {
@@ -371,8 +287,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
 
         let action = {
             let mut conditions = self.config.conditions.conditions();
-            // The supervisor owns this number; a source that guessed it could
-            // talk the device past its own concurrency limit.
             conditions.running_jobs = self.inflight.len() as u32;
             let running: Vec<JobId> = self.inflight.keys().copied().collect();
             let offer = HostOffer::new(&self.config.registry, self.facts(), &self.config.policy)
@@ -431,8 +345,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> MeshHost<B> {
                 });
             },
             WorkerAction::Heartbeat { job, lease } => {
-                // The payload comes from the run itself, so a heartbeat cannot
-                // claim progress that did not happen.
                 let progress = self
                     .inflight
                     .get(&job)

@@ -1,21 +1,8 @@
-// Copyright 2026 The Watershed contributors; changes copyright 2026 Mark Alan Boykin
-// Ported from Watershed (https://github.com/edarbieto/watershed, 1046832), MIT OR
-// Apache-2.0, taken under MIT; NOTICE.md in this directory carries its notices.
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! STFT and inverse STFT, matching `torch.stft` and `torch.istft` with `center=True`,
-//! reflect padding, a periodic Hann window and no normalization.
-
 use std::sync::Arc;
 
 use realfft::num_complex::Complex32;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
-/// A transform of a fixed size. Spectrograms are flat, frame after frame, with
-/// [`Self::freqs`] bins per frame.
 pub struct Stft {
     hop: usize,
     window: Vec<f32>,
@@ -44,21 +31,14 @@ impl Stft {
         self.window.len()
     }
 
-    /// Bins per frame.
     pub fn freqs(&self) -> usize {
         self.n_fft() / 2 + 1
     }
 
-    /// Frames of the spectrogram of a signal of `samples` samples.
     pub fn frames(&self, samples: usize) -> usize {
         1 + samples / self.hop
     }
 
-    /// The spectrogram of `signal`, which must be longer than half a window.
-    ///
-    /// # Panics
-    ///
-    /// If `signal` is not longer than half a window, which reflect padding needs.
     pub fn forward(&self, signal: &[f32]) -> Vec<Complex32> {
         let half = self.n_fft() / 2;
         let padded = pad_reflect(signal, 1, half, half);
@@ -78,14 +58,6 @@ impl Stft {
         spectrum
     }
 
-    /// The signal of `length` samples behind a spectrogram.
-    ///
-    /// The imaginary parts of the first and last bin are ignored, as they are in
-    /// `torch.istft`. A real signal has none, but a masked spectrogram can.
-    ///
-    /// # Panics
-    ///
-    /// Only if the FFT rejects buffers sized from this transform's own plan.
     pub fn inverse(&self, spectrum: &[Complex32], length: usize) -> Vec<f32> {
         let n_fft = self.n_fft();
         let frames = spectrum.len() / self.freqs();
@@ -123,10 +95,6 @@ impl Stft {
     }
 }
 
-/// Pads frames of `channels` samples on each side with their mirror image around the
-/// first and last frame, as `torch.nn.functional.pad` does in reflect mode.
-///
-/// `left` and `right` must be below the number of frames.
 pub(crate) fn pad_reflect(samples: &[f32], channels: usize, left: usize, right: usize) -> Vec<f32> {
     let frames = samples.len() / channels;
     let frame = |i: usize| &samples[i * channels..][..channels];
@@ -188,7 +156,6 @@ mod tests {
             .max_by(|a, b| frame[*a].norm().total_cmp(&frame[*b].norm()))
             .unwrap();
         assert_eq!(loudest, 8);
-        // Half of the sine's energy is in this bin; the window's mean is 1/2.
         assert!((frame[8].norm() - 16.0).abs() < 1e-3);
     }
 

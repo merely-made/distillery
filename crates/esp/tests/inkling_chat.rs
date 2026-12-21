@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Inkling's own chat template, rendered here, tokenizes to the ids the
-//! reference's `apply_chat_template` made (the fourth case of
-//! `inkling2_mini_scores.json`; `reference_inkling_scores.py`'s CHAT).
-//!
-//! `ESP_INKLING_DIR=/path/to/Inkling-2-Mini cargo test -p esp --features inkling,decoder-flex,chat-template --test inkling_chat -- --ignored --nocapture`
-
 use std::path::PathBuf;
 
 use esp::infer::chat::{ChatMessage, ChatTemplate, Part};
@@ -71,10 +59,6 @@ struct ImageReference {
     cases: Vec<ImageCase>,
 }
 
-/// A user message of its images then its text renders with one placeholder
-/// per image; with each placeholder repeated to its image's token count, as
-/// the provider does, the text and the tokenized ids are the reference's (the
-/// published cases of `inkling2_mini_image_scores.json`).
 #[test]
 #[ignore = "needs ESP_INKLING_DIR (the tokenizer, config and template; no weights are read)"]
 fn an_image_message_renders_to_the_references_expanded_ids() {
@@ -101,7 +85,6 @@ fn an_image_message_renders_to_the_references_expanded_ids() {
         let rendered = template.render(&[ChatMessage::with_parts("user", parts)], &serde_json::Value::Null).unwrap();
         assert_eq!(rendered.matches(&placeholder).count(), tokens.len(), "{}: one placeholder per image", case.name);
 
-        // Text: each placeholder repeated to its image's tokens.
         let mut pieces = rendered.split(&placeholder);
         let mut text = pieces.next().unwrap().to_string();
         for (count, piece) in tokens.iter().zip(pieces) {
@@ -110,7 +93,6 @@ fn an_image_message_renders_to_the_references_expanded_ids() {
         }
         assert_eq!(text, case.text, "{}", case.name);
 
-        // Ids: tokenize the one-placeholder text, then expand as D30 says.
         let ids = tokenizer.encode(rendered.as_str(), false).unwrap().get_ids().to_vec();
         let mut counts = tokens.iter();
         let mut expanded = Vec::new();
@@ -124,7 +106,6 @@ fn an_image_message_renders_to_the_references_expanded_ids() {
     }
 }
 
-/// The user's own words in a case: what follows the last `<|content_text|>`.
 fn text_of(rendered: &str) -> String {
     let (_, tail) = rendered.rsplit_once("<|content_text|>").unwrap();
     tail.trim_end_matches("<|end_message|>").to_string()

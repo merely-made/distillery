@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The V2 job vocabulary: what a job asks for, and what its result claims.
-//!
-//! A [`JobSpec`] is a *manifest*, not an authorization. It names blobs by
-//! content address; only the local host decides whether this device will hand a
-//! resource a reader for them (see [`crate::namespace`]). Keeping those two
-//! apart is the difference between a namespace-shaped record and an enforced
-//! namespace.
-//!
-//! Everything here rides inside a signed CBOR body, so every bound is checked
-//! on decode — [`JobSpec::validate`] runs before any store mutation.
-
 use std::collections::BTreeSet;
 
 use proofs::BlobRef;
@@ -23,45 +6,35 @@ use serde::{Deserialize, Serialize};
 use crate::ident::{IdentError, ImplementationId, ResourceId};
 use crate::lease::{LeaseTerms, LeaseTermsError};
 
-/// Most named inputs one job may carry.
 pub const MAX_INPUTS: usize = 32;
-/// Longest input/output name, in bytes.
 pub const MAX_NAME_LEN: usize = 64;
-/// Largest output a single grant may promise (64 MiB).
 pub const MAX_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 
-/// One named input: a slot name plus the content address that fills it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobInput {
     pub name: String,
     pub blob: BlobRef,
 }
 
-/// The single output slot a job is allowed to fill, and its ceiling.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutputGrant {
     pub name: String,
     pub max_bytes: u64,
 }
 
-/// Compute class a resource must run on. Device *discovery* is a later
-/// milestone; this is only the vocabulary a host matches its own facts against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ComputeClass {
     Cpu,
     Gpu,
 }
 
-/// What a job asks of whichever device runs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceRequirements {
-    /// Peak working memory, in MiB. `0` means "small enough not to say".
     pub memory_mib: u32,
     pub compute: ComputeClass,
 }
 
 impl ResourceRequirements {
-    /// A small CPU job.
     pub const fn cpu() -> Self {
         Self {
             memory_mib: 0,
@@ -78,8 +51,6 @@ impl ResourceRequirements {
     }
 }
 
-/// What this device advertises about itself. Host-supplied: the mesh never
-/// inspects the OS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostFacts {
     pub memory_mib: u32,
@@ -87,7 +58,6 @@ pub struct HostFacts {
 }
 
 impl HostFacts {
-    /// A CPU-only device with `memory_mib` to spare.
     pub const fn cpu(memory_mib: u32) -> Self {
         Self {
             memory_mib,
@@ -96,36 +66,20 @@ impl HostFacts {
     }
 }
 
-/// What a poster may claim about re-running this job elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeterminismClass {
-    /// Same inputs, same output bytes, on any conforming device.
     Exact,
-    /// Same inputs, numerically close output; compare under a tolerance.
     Tolerant,
-    /// No cross-device claim at all.
     Observed,
 }
 
-/// What happens to the work when a run is interrupted. The M3 plan called these
-/// `Interruptible` / `Checkpointable` / `NonInterruptible`; the two M2 names are
-/// kept because renaming them would change the encoded variant strings inside
-/// already-signed V2 specs, and they say the same thing from the work's side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum CheckpointClass {
-    /// Interruptible: re-dispatch starts again from nothing.
     Restart,
-    /// Checkpointable: the resource can stop at a boundary and report how far
-    /// it got. (Resuming *elsewhere* additionally needs a blob lane the mesh
-    /// does not have yet — see the lease plan's carried-forward section.)
     Resumable,
-    /// Not interruptible: the device finishes, or fails inside the owner's
-    /// configured grace window. Owner reclaim still wins; the grace window
-    /// changes how the handoff happens, not who has authority.
     NonInterruptible,
 }
 
-/// The V2 job manifest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobSpec {
     pub resource: ResourceId,
@@ -134,15 +88,11 @@ pub struct JobSpec {
     pub requirements: ResourceRequirements,
     pub determinism: DeterminismClass,
     pub checkpoint: CheckpointClass,
-    /// The lease envelope the author signs once, at post time. `None` keeps M2
-    /// semantics: claim, run, commit, with no lending contract. Skipped when
-    /// absent so a pre-M3 spec still encodes to its original bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease: Option<LeaseTerms>,
 }
 
 impl JobSpec {
-    /// A single-input, single-output CPU job — the common shape.
     pub fn simple(
         resource: ResourceId,
         input_name: &str,
@@ -168,13 +118,11 @@ impl JobSpec {
         }
     }
 
-    /// Sign a lease envelope into this spec, making it a lendable job.
     pub fn leased(mut self, terms: LeaseTerms) -> Self {
         self.lease = Some(terms);
         self
     }
 
-    /// Every bound this spec must satisfy before it may mutate anything.
     pub fn validate(&self) -> Result<(), SpecError> {
         self.resource.validate()?;
         if let Some(terms) = &self.lease {
@@ -200,7 +148,6 @@ impl JobSpec {
         Ok(())
     }
 
-    /// The content address bound to `name`, if the spec grants it.
     pub fn input(&self, name: &str) -> Option<&BlobRef> {
         self.inputs
             .iter()
@@ -209,7 +156,6 @@ impl JobSpec {
     }
 }
 
-/// Why a spec was refused, before mutation.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SpecError {
     #[error("job spec resource id: {0}")]
@@ -228,8 +174,6 @@ pub enum SpecError {
     Lease(#[from] LeaseTermsError),
 }
 
-/// Slot names are lowercase, start alphanumeric, and stay short: they are map
-/// keys a resource matches on, not free text.
 fn validate_name(name: &str) -> Result<(), SpecError> {
     let bad = || SpecError::MalformedName(name.to_string());
     let bytes = name.as_bytes();
@@ -248,17 +192,10 @@ fn validate_name(name: &str) -> Result<(), SpecError> {
     Ok(())
 }
 
-/// What a *resource* declares its output can claim — the earned counterpart of
-/// the spec's requested [`DeterminismClass`]. Only the resource knows the
-/// concrete tolerance, so the detail lives here rather than in the ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VerificationClass {
-    /// A re-run on any conforming device produces byte-identical output.
     ExactBytes,
-    /// A re-run produces the same shape within `max_abs_error_ppm` parts per
-    /// million, element-wise.
     Tolerance { max_abs_error_ppm: u32 },
-    /// Nothing is claimed beyond "these are the bytes this device stored".
     ProducerOnly,
 }
 
@@ -271,8 +208,6 @@ impl VerificationClass {
         }
     }
 
-    /// Whether a resource declaring this class may answer a job asking for
-    /// `requested`. Exact answers everything; observed answers only observed.
     pub fn satisfies(&self, requested: DeterminismClass) -> bool {
         matches!(
             (self.class(), requested),
@@ -286,13 +221,9 @@ impl VerificationClass {
     }
 }
 
-/// The committed result of a V2 job: an address plus the identities a verifier
-/// needs. Result bytes never return inline.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobOutput {
-    /// The granted slot this fills.
     pub name: String,
-    /// Content address and length of the committed bytes.
     pub blob: BlobRef,
     pub resource: ResourceId,
     pub implementation: ImplementationId,
@@ -300,9 +231,6 @@ pub struct JobOutput {
 }
 
 impl JobOutput {
-    /// The checks that need no job in hand: identities parse, the slot name is
-    /// well formed, the digest is a real digest. This is what an operation must
-    /// pass before it may be stored, where the job it answers may not be known.
     pub fn validate_self(&self) -> Result<(), OutputError> {
         self.resource.validate().map_err(OutputError::Resource)?;
         self.implementation
@@ -315,9 +243,6 @@ impl JobOutput {
         Ok(())
     }
 
-    /// Whether this result honours the signed grant it answers. A result that
-    /// renames the slot, overflows the ceiling, or swaps the resource is not a
-    /// result for this job.
     pub fn validate_against(&self, spec: &JobSpec) -> Result<(), OutputError> {
         self.validate_self()?;
         if self.name != spec.output.name {
@@ -342,7 +267,6 @@ impl JobOutput {
     }
 }
 
-/// Why a committed result does not answer its job.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OutputError {
     #[error("job result resource id: {0}")]
@@ -456,7 +380,6 @@ mod tests {
         let mut spec = spec();
         spec.resource = super::super::ident::ResourceId::parse("mesh.echo/v1").unwrap();
         assert!(spec.validate().is_ok());
-        // Only a decoded (unvalidated) id can be malformed, so round-trip one in.
         let forged: ResourceId = p2panda_core::cbor::decode_cbor(
             p2panda_core::cbor::encode_cbor(&"nope").unwrap().as_slice(),
         )

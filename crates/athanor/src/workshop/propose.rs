@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A decision driver at the workshop's proposing step (decision-driver D9,
-//! D11). The driver chooses which of the owner's selected passages a brief
-//! cites and in what order. The brief is still built by `proposal`, so its
-//! text, citations and integrity checks are the deterministic ones. Steps 0
-//! and 2 stay with `evaluate`. Private inputs are never shown to a driver.
-
 use super::*;
 use crate::decision::{Decision, DecisionDriver, DecisionError, Turn};
 use serde_json::{Value, json};
@@ -26,16 +14,12 @@ impl std::fmt::Display for ProposeError {
 }
 impl std::error::Error for ProposeError {}
 
-/// A driver-made observation and the decision behind it, for the host to
-/// retain (provider identity, usage).
 #[derive(Clone, Debug)]
 pub struct Proposed {
     pub observation: Observation,
     pub decision: Decision,
 }
 
-/// The one operation offered at the proposing step, as JSON Schema: cite at
-/// least two of the dispatch's passages, by position, in a chosen order.
 pub fn operations(dispatch: &Dispatch) -> Value {
     let count = dispatch.inputs.len();
     json!({
@@ -54,7 +38,6 @@ pub fn operations(dispatch: &Dispatch) -> Value {
     })
 }
 
-/// The passages as a driver reads them, numbered by position.
 pub fn context(dispatch: &Dispatch) -> String {
     dispatch
         .inputs
@@ -72,11 +55,6 @@ struct Brief {
     order: Vec<usize>,
 }
 
-/// Run `driver` for a step 1 dispatch of public passages.
-///
-/// # Errors
-/// When the dispatch is not a public step 1, the driver fails, or its
-/// decision is not a duplicate-free choice of at least two passages.
 pub fn propose_with(
     driver: &dyn DecisionDriver,
     dispatch: Dispatch,
@@ -85,12 +63,6 @@ pub fn propose_with(
     propose_until(driver, dispatch, max_tokens, &|| false)
 }
 
-/// [`propose_with`], with the turn cancelled once `cancelled` returns true.
-/// The observation carries the decision's provider and token count, which the
-/// workshop journals with the result (decision-driver D12).
-///
-/// # Errors
-/// As [`propose_with`].
 pub fn propose_until(
     driver: &dyn DecisionDriver,
     dispatch: Dispatch,

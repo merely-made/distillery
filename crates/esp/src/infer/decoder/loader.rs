@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! HF safetensors → [`DecoderModel`].
-//!
-//! Maps the llama-family checkpoint names (`model.embed_tokens.weight`,
-//! `model.layers.{i}.self_attn.q_proj.weight`, …) onto the decoder's
-//! loaded-tensor bundles, transposing every linear from HF `[out, in]`
-//! to Burn `[in, out]` at this boundary. Byte-buffer in, model out — the
-//! eidetic corridor's `ModelComponents.weight_bytes` feeds this directly
-//! (P2), and a file path is just `std::fs::read` above it.
-
 use std::collections::HashSet;
 
 use safetensors::SafeTensors;
@@ -31,8 +16,6 @@ fn view<'a>(tensors: &'a SafeTensors<'_>, name: &str) -> Result<TensorView<'a>, 
         .map_err(|_| InferError::InvalidWeights(format!("missing tensor: {name}")))
 }
 
-/// The per-layer tensors the Llama block consumes, under
-/// `model.layers.{i}.`; the loader below reads exactly these.
 pub(crate) const LAYER_TENSORS: [&str; 9] = [
     "input_layernorm.weight",
     "self_attn.q_proj.weight",
@@ -247,9 +230,6 @@ fn load_mlp(
     })
 }
 
-/// Older checkpoints store RoPE's inverse frequencies as a buffer. They are
-/// derived from `rope_theta`, which the config already supplies, and a
-/// scaled variant is refused at the config.
 fn ignorable(name: &str) -> bool {
     name.ends_with(".rotary_emb.inv_freq")
 }
@@ -271,9 +251,6 @@ fn why_unconsumed(name: &str) -> &'static str {
     }
 }
 
-/// Refuse a checkpoint carrying tensors the decoder would not read. An
-/// unread bias, norm or expert weight means the checkpoint computes
-/// something this decoder does not, so loading it would answer wrongly.
 fn refuse_unconsumed(config: &DecoderConfig, tensors: &SafeTensors<'_>) -> Result<(), InferError> {
     let mut consumed: HashSet<String> = [
         "model.embed_tokens.weight",
@@ -307,11 +284,6 @@ fn refuse_unconsumed(config: &DecoderConfig, tensors: &SafeTensors<'_>) -> Resul
     }
 }
 
-/// Decode HF `model.safetensors` bytes into resident decoder tensors.
-///
-/// `lm_head.weight` may be absent when `config.tie_word_embeddings` is
-/// set (Llama 3.2 1B, SmolLM); a checkpoint that omits it *without* the
-/// config flag is rejected rather than silently tied.
 pub(crate) fn load_decoder_tensors_from_bytes(
     config: &DecoderConfig,
     weights: &[u8],
@@ -463,7 +435,6 @@ pub(crate) fn load_decoder_shared_tensors_with_format(
     })
 }
 
-/// Decode one layer without constructing tensors for any other layer.
 pub(crate) fn load_decoder_layer(
     config: &DecoderConfig,
     tensors: &SafeTensors<'_>,
@@ -571,7 +542,6 @@ pub(crate) fn load_decoder_layer_with_mode(
     })
 }
 
-/// Build a [`DecoderModel`] from HF `model.safetensors` bytes.
 pub fn load_decoder_from_bytes(
     config: &DecoderConfig,
     weights: &[u8],
@@ -588,10 +558,6 @@ pub(crate) mod tests {
     use burn::tensor::{Int, Tensor};
     use safetensors::tensor::Dtype;
 
-    // backend chosen per call site via Device
-
-    /// The full name → (shape, values) table for `tiny_config`, values
-    /// deterministic per tensor.
     pub(crate) fn tiny_tensor_table(
         config: &DecoderConfig,
         with_lm_head: bool,
@@ -733,14 +699,12 @@ pub(crate) mod tests {
 
     #[test]
     fn missing_lm_head_without_tie_flag_rejected() {
-        let config = tiny_config(); // tie_word_embeddings = false
+        let config = tiny_config();
         let bytes = serialize_f32(&tiny_tensor_table(&config, false));
         let err = load_decoder_from_bytes(&config, &bytes, &Device::flex()).unwrap_err();
         assert!(matches!(err, InferError::InvalidWeights(_)));
     }
 
-    /// Load the tiny checkpoint with one extra tensor and return the refused
-    /// feature.
     fn refused_with_extra(name: &str, shape: Vec<usize>) -> String {
         let config = tiny_config();
         let mut table = tiny_tensor_table(&config, true);
@@ -755,7 +719,6 @@ pub(crate) mod tests {
 
     #[test]
     fn attention_bias_tensor_refused() {
-        // Qwen2 and 2.5 carry these; ignoring them answers wrongly.
         let name = "model.layers.0.self_attn.q_proj.bias";
         assert_eq!(refused_with_extra(name, vec![8]), format!("tensor {name}"));
     }
@@ -768,7 +731,6 @@ pub(crate) mod tests {
 
     #[test]
     fn qk_norm_tensor_refused() {
-        // Qwen3 8B and 14B pass the shape checks but carry these.
         let name = "model.layers.0.self_attn.q_norm.weight";
         assert_eq!(refused_with_extra(name, vec![2]), format!("tensor {name}"));
     }
@@ -784,14 +746,12 @@ pub(crate) mod tests {
 
     #[test]
     fn extra_norm_tensor_refused() {
-        // Gemma 2 and 3 add norms around the MLP.
         let name = "model.layers.0.pre_feedforward_layernorm.weight";
         assert_eq!(refused_with_extra(name, vec![8]), format!("tensor {name}"));
     }
 
     #[test]
     fn layer_beyond_config_refused() {
-        // A checkpoint deeper than its config would silently drop layers.
         let name = "model.layers.2.mlp.up_proj.weight";
         assert_eq!(
             refused_with_extra(name, vec![16, 8]),
@@ -827,8 +787,6 @@ pub(crate) mod tests {
     }
 }
 
-/// A core artifact contains exactly this layer's declared tensors. Routed
-/// experts live in separate artifacts and cannot be smuggled into the core.
 pub(crate) fn validate_layer_names(
     config: &DecoderConfig,
     tensors: &SafeTensors<'_>,

@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Deterministic PEFT LoRA training for the llama-family decoder (v0).
-//!
-//! This is the tensor-execution half of the trainer forcing receipt
-//! (distillery v0 plan §9): full-batch central finite differences under a
-//! backtracking line search over the LoRA factors of one attention
-//! projection, with every loss read from the real decoder forward and the
-//! delta composed by the same operation the adapter loader applies. It stops
-//! at ESP's boundary: bytes in, bytes out. Eidetic owns the artifacts a
-//! caller makes from the result, and Mesh owns any job carrying a run.
-
 use burn::tensor::{Device, Int, Tensor, TensorData};
 use eidetic::models::EvalTally;
 use safetensors::tensor::{Dtype, TensorView};
@@ -27,40 +11,23 @@ use super::model::{DecoderModel, LoadedDecoder};
 use super::provider::DecoderProvider;
 use crate::infer::provider::InferError;
 
-/// PEFT version stamped into every `adapter_config.json` this trainer emits.
 pub const TRAINED_PEFT_VERSION: &str = "esp-trainer-v0";
-/// The manifest `adapter_format_version` matching [`TRAINED_PEFT_VERSION`],
-/// in the form the adapter loader checks.
 pub const TRAINED_ADAPTER_FORMAT_VERSION: &str = "peft-esp-trainer-v0";
 
-/// One supervised next-token case: a rendered prompt and its expected token.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainingCase {
-    /// The full rendered prompt whose next token is supervised.
     pub prompt: String,
-    /// The tokenizer token expected immediately after the prompt.
     pub expected_token: String,
 }
 
-/// Explicit hyperparameters for the v0 finite-difference LoRA trainer.
-///
-/// There is deliberately no `Default`: every value is part of the trainer's
-/// deterministic identity and belongs in the published `training_method`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LoraTrainerSettings {
-    /// Low-rank dimension of the trained factors.
     pub rank: u16,
-    /// LoRA alpha; the applied scale is `alpha / rank`.
     pub alpha: f32,
-    /// The single llama attention projection carrying the adapter.
     pub target_module: String,
-    /// Full-batch descent steps.
     pub steps: u32,
-    /// First trial length for the backtracking line search.
     pub initial_step_length: f32,
-    /// Smallest trial length before a step is skipped.
     pub minimum_step_length: f32,
-    /// Central-difference probe width.
     pub epsilon: f32,
 }
 
@@ -99,30 +66,19 @@ impl LoraTrainerSettings {
     }
 }
 
-/// The trained adapter artifacts and the loss trajectory endpoints.
 pub struct TrainedLoraAdapter {
-    /// PEFT-named safetensors bytes for the trained factors.
     pub adapter_safetensors: Vec<u8>,
-    /// The matching PEFT `adapter_config.json` bytes.
     pub adapter_config_json: Vec<u8>,
-    /// Training loss before the first step.
     pub initial_loss: f64,
-    /// Training loss after the last accepted step.
     pub trained_loss: f64,
 }
 
-/// Deterministic non-zero start for the A factors; B starts at zero so the
-/// step-zero model is exactly the base model.
 pub(crate) fn det_init(n: usize, salt: usize) -> Vec<f32> {
     (0..n)
         .map(|i| (((i + salt * 7919) as f32) * 0.618_034).sin() * 0.1)
         .collect()
 }
 
-/// The v0 loss: one flat parameter vector in, one scalar out, through the
-/// real decoder forward. `pub(crate)` because the v1 gradient check reads its
-/// central differences against exactly this function — the comparison is only
-/// worth anything if both trainers agree on what the loss *is*.
 pub(crate) struct Objective<'a> {
     pub(crate) config: &'a DecoderConfig,
     pub(crate) base: &'a LoadedDecoder,
@@ -160,8 +116,6 @@ impl Objective<'_> {
         (a, b)
     }
 
-    /// Mean next-token cross-entropy of the expected token, through the real
-    /// decoder forward with the loader's own delta composition.
     pub(crate) fn loss(&self, params: &[f32]) -> f64 {
         let mut loaded = self.base.clone();
         for (layer, entry) in loaded.layers.iter_mut().enumerate() {
@@ -203,12 +157,6 @@ impl Objective<'_> {
     }
 }
 
-/// Train one PEFT LoRA adapter over the supplied base artifact triple.
-///
-/// Every case must tokenize to the same length and share one expected token;
-/// the shared token is what makes a rank-limited low-rank delta a coherent
-/// v0 objective. The result reproduces exactly on one host for one input
-/// set; no cross-device bit claim is made.
 pub fn train_peft_lora(
     config_bytes: &[u8],
     tokenizer_bytes: &[u8],
@@ -230,8 +178,6 @@ pub fn train_peft_lora(
     )
 }
 
-/// Cooperative trainer. Checks between bounded tensor operations; cancellation
-/// drops all local model tensors before returning to the lease owner.
 pub fn train_peft_lora_controlled(
     config_bytes: &[u8],
     tokenizer_bytes: &[u8],
@@ -376,15 +322,6 @@ pub(crate) fn expected_id(tokenizer: &Tokenizer, token: &str) -> Result<usize, I
         })
 }
 
-/// The one adapter serializer both trainers publish through.
-///
-/// `params` is the flat factor vector in **layer-major, then target-module
-/// order**, each `(layer, module)` slot holding A `[rank, in]` immediately
-/// followed by B `[out, rank]` — the same order the tensors are emitted in,
-/// so a reader can walk names and values together. Dtype is F32
-/// little-endian and the names are PEFT's, because that pair is the byte
-/// contract `lora.rs::apply_peft_lora` reads; the trainer version changes the
-/// values in these tensors and nothing else about them.
 pub(crate) fn serialize_adapter_modules(
     config: &DecoderConfig,
     rank: usize,
@@ -432,12 +369,6 @@ pub(crate) fn serialize_adapter_modules(
     safetensors::serialize(views, None).expect("trained adapter serializes")
 }
 
-/// The one `adapter_config.json` writer both trainers publish through.
-///
-/// `peft_version` is the trainer's own stamp; the loader requires the
-/// manifest's `adapter_format_version` to be exactly `peft-{peft_version}`,
-/// which is what keeps a v0 and a v1 adapter from being mistaken for each
-/// other in a FLoRA round.
 pub(crate) fn adapter_config_json_for(
     model_id: &str,
     peft_version: &str,
@@ -457,8 +388,6 @@ pub(crate) fn adapter_config_json_for(
     .expect("adapter config serializes")
 }
 
-/// 1-based rank of the expected token in one next-token logit row; ties
-/// resolve in the expected token's favor, deterministically.
 pub fn expected_token_rank(logits: &[f32], expected_id: usize) -> usize {
     1 + logits
         .iter()
@@ -466,8 +395,6 @@ pub fn expected_token_rank(logits: &[f32], expected_id: usize) -> usize {
         .count()
 }
 
-/// Count how many cases place their expected token within `limit` by
-/// next-token logit rank.
 pub fn ranking_tally(
     provider: &DecoderProvider,
     tokenizer_bytes: &[u8],
@@ -540,10 +467,6 @@ mod tests {
         }
     }
 
-    /// The v0 serializer exactly as it stood before the shared
-    /// [`serialize_adapter_modules`] existed. Kept verbatim in the test so
-    /// the generalization can be proven byte-for-byte innocent rather than
-    /// argued to be.
     fn serialize_adapter_v0_original(
         config: &DecoderConfig,
         settings: &LoraTrainerSettings,
@@ -590,8 +513,6 @@ mod tests {
         safetensors::serialize(views, None).unwrap()
     }
 
-    /// The v0 `adapter_config.json` writer as it stood before the shared
-    /// [`adapter_config_json_for`] existed.
     fn adapter_config_json_v0_original(model_id: &str, settings: &LoraTrainerSettings) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({
             "base_model_name_or_path": model_id,

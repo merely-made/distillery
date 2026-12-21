@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::{ACTIVE_CALLS, INGRESS_ALPN, IngressError, QUEUED_CALLS, RecordIngress};
 use muniment::Backend;
 use std::sync::Arc;
@@ -11,8 +5,6 @@ use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, JoinSet};
 use transport::{Alpn, BoundedAcceptHandle, IrohTransport};
 
-/// An owning service lifetime. Shutdown cancels/joins active calls and closes
-/// its queue before the resident closes the shared endpoint or mesh store.
 pub struct IngressHandle<B: Backend + Clone + Send + Sync + 'static> {
     service: Arc<RecordIngress<B>>,
     transport: Arc<IrohTransport>,
@@ -55,8 +47,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> RecordIngress<B> {
                 biased;
                 _ = &mut stop => break Ok(()),
                 done = tasks.join_next(), if !tasks.is_empty() => {
-                    // Per-call framing/refusal/timeout failures release their
-                    // permits and do not terminate the owning resident service.
                     if done.is_some_and(|r| r.is_err_and(|e| e.is_panic())) {
                         break Err(IngressError::Task("session task panicked".into()));
                     }

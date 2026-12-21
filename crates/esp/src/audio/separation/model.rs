@@ -1,13 +1,3 @@
-// Copyright 2026 The Watershed contributors; changes copyright 2026 Mark Alan Boykin
-// Ported from Watershed (https://github.com/edarbieto/watershed, 1046832), MIT OR
-// Apache-2.0, taken under MIT; NOTICE.md in this directory carries its notices.
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The whole model.
-
 use std::path::Path;
 
 use burn::prelude::*;
@@ -18,35 +8,16 @@ use super::config::Config;
 use super::layers::{BandSplit, MaskEstimator, RmsNorm, Rotary, Transformer};
 use crate::audio::weights::{Source, Weights, WeightsError, convert_to_half_with};
 
-/// How a separation model computes. What each precision means for one architecture
-/// is in the doc comment of its own loader, as on [`BsRoformer::load`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Precision {
-    /// f32 throughout.
     Full,
-    /// f16 wherever the architecture can compute in it. An architecture that cannot
-    /// refuses to load, with [`LoadError::Precision`](super::LoadError::Precision).
     Half,
 }
 
-/// Weights that [`BsRoformer::load`] reads as f32 even in [`Precision::Half`]: the
-/// band split, and the rotary frequencies, which become angles. All others are cast to
-/// f16, so a file can store them that way (see [`convert_to_half`](super::convert_to_half)).
 pub(crate) fn stays_f32(name: &str) -> bool {
     name.starts_with("band_split.") || name.ends_with(".rotary_embed.freqs")
 }
 
-/// Writes the checkpoint's tensors to `out` as safetensors, in f16 except those
-/// [`stays_f32`] names. The model in [`Precision::Half`] then loads the same values
-/// from either file, with half the size on disk.
-///
-/// The output depends only on the checkpoint, so its hash can be known in advance.
-/// The whole output is held in memory before writing; Watershed's figures for
-/// BS-RoFormer SW are 0.4 s and 388 MB on an M5 Pro.
-///
-/// # Errors
-///
-/// If the checkpoint cannot be read or the output cannot be written.
 pub fn convert_to_half(checkpoint: &Path, out: &Path) -> Result<(), WeightsError> {
     convert_to_half_with(checkpoint, out, stays_f32)
 }
@@ -68,19 +39,6 @@ pub struct BsRoformer {
 }
 
 impl BsRoformer {
-    /// Builds the model from a checkpoint and its config, in the given precision.
-    ///
-    /// The band split, where the quietest signals are, always stays in f32: their
-    /// squares vanish in f16. [`Precision::Full`] is f32 throughout and matches PyTorch
-    /// to about 1e-5, for validation. [`Precision::Half`] is f16 after the band split,
-    /// with all masks together within 3e-3 of PyTorch's (relative RMS): 1.2e-3 was
-    /// measured on an Apple M4 through `burn/wgpu`, where one stem's masks alone were
-    /// up to 6e-3 off. Watershed's figure for f16 is ~1.6× faster with half the
-    /// memory, on Burn's Metal backend; it is not a measurement of `burn/wgpu`.
-    ///
-    /// # Errors
-    ///
-    /// If a tensor the config calls for is missing or has the wrong shape.
     pub fn load(
         weights: &Weights,
         config: &Config,
@@ -97,8 +55,6 @@ impl BsRoformer {
             Precision::Half => DType::F16,
         };
         let inner = source(dtype);
-        // One name per mask estimator, whatever a hand-made config lists: the names
-        // label the buffers `separate` returns.
         let stem_names = if config.stem_names.len() == config.num_stems {
             config.stem_names.clone()
         } else {
@@ -138,15 +94,10 @@ impl BsRoformer {
         })
     }
 
-    /// One complex mask per stem.
-    ///
-    /// `stft` is (batch, frequency * channel, time, 2). The result is
-    /// (batch, stems, frequency * channel, time, 2).
     pub fn forward(&self, stft: Tensor<4>) -> Tensor<5> {
         self.forward_traced(stft, &mut |_, _| {})
     }
 
-    /// [`Self::forward`], handing each layer's output to `trace`.
     pub fn forward_traced(
         &self,
         stft: Tensor<4>,

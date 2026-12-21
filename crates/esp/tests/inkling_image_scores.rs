@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The published Inkling 2 Mini checkpoint beside the reference on prompts
-//! with images (inkling-body P4, D15, D28). `reference_inkling_image_scores.py`
-//! makes the fixture: the reference's own processor builds each prompt, and the
-//! images are stored as bytes.
-//!
-//! `ESP_INKLING_DIR=/path/to/Inkling-2-Mini cargo test --release -p esp --features inkling,decoder-flex --test inkling_image_scores -- --ignored --nocapture`
-//!
-//! `ESP_INKLING_DEVICE=cpu|gpu` and `ESP_INKLING_EXPERT_CACHE_GB` are as in
-//! `inkling_scores`. The vision encoder runs on the CPU either way (D26).
-
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -23,7 +7,6 @@ use esp::infer::decoder::Body;
 use esp::infer::inkling::{Checkpoint, Image, InklingConfig, InklingModel, InklingSettings, PixelFormat};
 use serde::Deserialize;
 
-/// The text prompts' tolerance (inkling-body F15: 3.8e-5 measured there).
 const TOLERANCE: f32 = 1e-3;
 
 #[derive(Deserialize)]
@@ -73,7 +56,6 @@ fn image(picture: &Picture) -> Image {
     Image::new(picture.width, picture.height, format, bytes).unwrap()
 }
 
-/// How far `ours` is from the reference's row at the columns it recorded.
 fn apart(ours: &[f32], theirs: &Row, sampled: &[usize]) -> f32 {
     let top = theirs.top_ids.iter().zip(&theirs.top_scores);
     let fixed = sampled.iter().zip(&theirs.sampled);
@@ -142,7 +124,6 @@ fn the_published_checkpoint_scores_prompts_with_images_as_the_reference_does() {
             case.name
         );
 
-        // The encoder alone first, so its load and its time per image show.
         for (index, image) in images.iter().enumerate() {
             let started = Instant::now();
             model.image_rows(std::slice::from_ref(image)).unwrap();

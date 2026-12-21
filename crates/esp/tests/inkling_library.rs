@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The small Inkling model imported into a layer library on disk and loaded
-//! back from it (inkling-body D60): the same stored bytes, the same scores,
-//! drafts and image rows as the model loaded from its directory, and the
-//! pieces each stage of a D52 split needs.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -41,7 +30,6 @@ fn import() -> Library {
     let root = tempfile::tempdir().unwrap();
     let mut store = RedbBackend::open(root.path().join("library.redb")).unwrap();
     let imported = pollster::block_on(import_pieces(&mut store, &directory(), &config(), &mut |_, _| ())).unwrap();
-    // Readers take the piece list from the library.
     let (_, pieces) = pollster::block_on(stored_pieces(&mut store)).unwrap();
     assert_eq!(pieces, imported);
     Library { _root: root, store: Arc::new(Mutex::new(store)), pieces }
@@ -58,7 +46,6 @@ fn from_library(library: &Library) -> Checkpoint {
 fn the_fixture_imports_as_one_piece_per_part_layer_and_expert() {
     let library = import();
     let pieces = library.pieces.all();
-    // Embedding, head, loop, vision, draft; 24 layers of 4 experts.
     assert_eq!(pieces.len(), 5 + 24 + 24 * 4);
     assert!(library.pieces.draft.is_some());
     let mut file = Checkpoint::open(&directory(), &config()).unwrap();
@@ -69,7 +56,6 @@ fn the_fixture_imports_as_one_piece_per_part_layer_and_expert() {
     }
     let mut ours = from_library(&library);
     let compared = compare_checkpoints(&mut file, &mut ours).unwrap();
-    // Every byte after each file's header (75,728 and 5,088 bytes long).
     let data = |name: &str, header: u64| std::fs::metadata(directory().join(name)).unwrap().len() - 8 - header;
     assert_eq!(compared.bytes, data("model.safetensors", 75_728) + data("mtp.safetensors", 5_088));
     println!("{compared:?}");
@@ -101,8 +87,6 @@ fn images() -> Vec<Image> {
         .collect()
 }
 
-/// Scores of a prompt read in pieces, then a greedy continuation, a draft
-/// after it and the rows of the fixture's images.
 fn run(model: &InklingModel) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
     let json: serde_json::Value = serde_json::from_slice(include_bytes!("fixtures/inkling_tiny/reference.json")).unwrap();
     let prompt: Vec<i64> = serde_json::from_value(json["prompt"].clone()).unwrap();
@@ -161,13 +145,11 @@ fn each_stage_needs_its_layers_experts_and_edges() {
     assert!(has(1, Piece::Loop) && !has(1, Piece::Embedding) && !has(1, Piece::Head));
     assert!(has(2, Piece::Head) && has(2, Piece::Expert(23, 3)) && !has(2, Piece::Layer(17)));
     assert_eq!(stages.iter().map(|stage| stage.pieces.len()).collect::<Vec<_>>(), [1 + 30, 1 + 60, 1 + 30]);
-    // The three stages and the optional parts cover the row exactly once.
     let parts = [library.pieces.vision.byte_size, library.pieces.draft.as_ref().unwrap().byte_size];
     let all: u64 = library.pieces.all().iter().map(|(_, artifact)| artifact.byte_size).sum();
     assert_eq!(stages.iter().map(|stage| stage.bytes).sum::<u64>() + parts.iter().sum::<u64>(), all);
     let whole = stage_pieces(&config, 0..24, true, true, size).unwrap();
     assert_eq!((whole.pieces.len(), whole.bytes), (library.pieces.all().len(), all));
-    // Drafting on the first stage brings the head with it.
     let drafting = stage_pieces(&config, 0..6, false, true, size).unwrap();
     assert!(drafting.pieces.iter().any(|(p, _)| *p == Piece::Head));
     for refused in [0..5, 3..18, 6..6, 18..25] {

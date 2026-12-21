@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Wgpu ↔ NdArray parity and timing for the BERT model (burn brief
-//! Lane 1, `bert-wgpu`). Weights are synthesized deterministically on the
-//! host so both backends run the identical model — no model files needed.
-//! Parity uses tiny dims; the `#[ignore]`d timing test uses real MiniLM
-//! dims and should run in release:
-//!
-//! ```bash
-//! cargo test -p esp --features bert-wgpu --release \
-//!     -- --ignored timing --nocapture
-//! ```
-
 use burn::tensor::{Device, Int, Tensor, TensorData};
 
 use super::config::{BertConfig, MINILM_L6_V2};
@@ -30,8 +13,6 @@ fn gpu_device() -> Device {
     Device::wgpu(crate::infer::decoder::best_gpu().expect("a discrete or integrated GPU").0)
 }
 
-/// Deterministic pseudo-weights: smooth, small, salt-separated so no two
-/// tensors are identical. Same values on every backend by construction.
 fn det_vec(n: usize, salt: usize) -> Vec<f32> {
     (0..n)
         .map(|i| (((i + salt * 7919) as f32) * 0.618_034).sin() * 0.02)
@@ -46,9 +27,6 @@ fn t2(a: usize, b: usize, salt: usize, dev: &Device) -> Tensor<2> {
     Tensor::from_data(TensorData::new(det_vec(a * b, salt), [a, b]), dev)
 }
 
-/// Deterministic sibling of `loaded.rs`'s test-only `synth_loaded`:
-/// identical structure, but values come from `det_vec` instead of the
-/// backend RNG so CPU and GPU builds carry the same weights.
 fn det_loaded(config: &BertConfig, dev: &Device) -> LoadedBert {
     let h = config.hidden_size;
     let inter = config.intermediate_size;
@@ -107,7 +85,6 @@ fn tiny_config() -> BertConfig {
     }
 }
 
-/// Run a sentence forward on backend `B` over a fixed token batch.
 fn sentence_on(config: &BertConfig, ids: &[Vec<i32>], dev: &Device) -> Vec<f32> {
     let model = det_loaded(config, dev).into_model(dev);
     let (batch, seq) = (ids.len(), ids[0].len());
@@ -175,10 +152,6 @@ fn bert_sentence_parity_ndarray_wgpu() {
     );
 }
 
-/// Real-weight discriminator for the browser probe. This uses the same
-/// MiniLM artifact, input, async readback path, and fixture as Distillery,
-/// but runs them on native Wgpu. Keep it ignored because the model artifact
-/// is intentionally external to the repository.
 #[test]
 #[ignore = "requires ESP_MINILM_DIR pointing at a real all-MiniLM-L6-v2 directory"]
 fn real_minilm_fixture_wgpu() {
@@ -253,10 +226,6 @@ fn real_minilm_fixture_wgpu() {
     }
 }
 
-/// CPU-vs-GPU timing at real MiniLM-L6 dims (384 hidden, 6 layers) with a
-/// deterministic synthetic model. Includes device→host readback; the GPU
-/// gets a warmup forward so kernel compilation is not billed. Model build
-/// time is excluded from both numbers.
 #[test]
 #[ignore]
 fn timing_bert_cpu_vs_gpu() {

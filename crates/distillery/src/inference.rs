@@ -1,24 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The resident inference lane: one esp inference actor behind an
-//! application route (resident inference and recall plan, I1).
-//!
-//! [`InferenceLane`] owns the actor and a table of runs. A bridge thread
-//! folds the actor's updates into the table, so the lane needs no async
-//! executor and composes the same way in a desktop or an embedded resident.
-//! [`InferenceAskEndpoint`] is the route: `Ask` and `Cancel` intents in, a
-//! card whose media is the run table out, and a payload-free notice when the
-//! table changes. The route's notice poll interval is therefore the rate at
-//! which streamed fragments reach a client.
-//!
-//! `inference-model` adds local model-library resolution and a session-bound
-//! declared template. A persona journal adds token checkpoints and lock pause/
-//! resume (I3); recall and citations remain I4.
-
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -68,8 +47,6 @@ pub use gpu::{
 
 #[cfg(feature = "inference-model")]
 pub use esp::infer::decoder::DecoderDevice as InferenceDevice;
-/// The provider seam a host builds a lane from, re-exported so a host
-/// composes the lane without naming esp.
 pub use esp::infer::{InferError, InferenceProvider, StubInferenceProvider};
 #[cfg(feature = "inference-model")]
 pub use esp::infer::{
@@ -78,7 +55,6 @@ pub use esp::infer::{
     prompt::PromptTemplate,
 };
 
-/// Parse the self-describing content reference from owner settings.
 #[cfg(feature = "inference-model")]
 pub fn parse_model_row(row: &str) -> Result<eidetic::ManifestId, String> {
     eidetic::Hash::parse(row)
@@ -107,9 +83,6 @@ pub(crate) fn borrow_layer_source(
     })
 }
 
-/// The library lock covers resolution and individual streamed layer reads.
-/// It is released before tensor work, so the trainer can publish artifacts
-/// between reads while a CPU ask is running.
 #[cfg(feature = "inference-model")]
 pub fn open_library_lane<B: eidetic::Store + Send + 'static>(
     library: Arc<tokio::sync::Mutex<B>>,
@@ -154,7 +127,6 @@ pub fn open_library_lane_with_journal<B: eidetic::Store + Send + 'static>(
     )
 }
 
-/// Decoder-free application wire types; the runtime keeps its provider identity.
 pub use crate::inference_protocol::{
     ASK_INTENT, ASK_SAMPLED_INTENT, AskRequestV1, CANCEL_INTENT, CancelRequestV1, Continuation,
     INFERENCE_ASK_NOTICE_POLL, INFERENCE_ASK_ROUTE, INFERENCE_RUNS_SCHEMA, PAUSE_INTENT,
@@ -164,19 +136,14 @@ pub type RunV1 = crate::inference_protocol::RunV1<esp::infer::provider::SessionI
 pub type InferenceRunsV1 =
     crate::inference_protocol::InferenceRunsV1<esp::infer::provider::SessionIdentity>;
 
-/// Why the lane would not take an ask or a cancel.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InferenceLaneError {
-    /// The run name is already in the table.
     #[error("run {0:?} already exists")]
     DuplicateRun(String),
-    /// No run by that name.
     #[error("no run {0:?}")]
     UnknownRun(String),
-    /// The run name or question is empty.
     #[error("{0} is empty")]
     Empty(&'static str),
-    /// The lane has closed.
     #[error("the inference lane is closed")]
     Closed,
     #[error("the inference route is locked")]
@@ -185,13 +152,10 @@ pub enum InferenceLaneError {
     Journal(String),
     #[error("inference recall: {0}")]
     Recall(String),
-    /// The images supplied for a resume are not the run's recorded ones.
     #[error("inference images: {0}")]
     Images(String),
 }
 
-/// Retained host state. Journals serialize this beside Eidetic evidence;
-/// execution IDs and in-flight flags are local materialization details.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RunRecord {
     #[serde(default)]
@@ -218,12 +182,10 @@ impl Drop for RunRecord {
     }
 }
 
-/// Synchronous durable barrier supplied by the persona's log owner.
 pub trait RunJournal: Send + Sync {
     fn device(&self) -> &str;
     fn load(&self) -> Result<Vec<RunRecord>, String>;
     fn append(&self, record: &RunRecord) -> Result<(), String>;
-    /// Historical reads can remain available after execution authority ends.
     fn execution_permitted(&self) -> bool {
         true
     }
@@ -250,7 +212,6 @@ struct RunTable {
     seen_remote_revision: u64,
     #[cfg(feature = "inference-model")]
     seen_recall_revision: Option<[u8; 32]>,
-    /// Bumped on every change a client can see.
     generation: u64,
 }
 
@@ -294,9 +255,6 @@ impl RunTable {
         Some(&mut self.runs[index].view)
     }
 
-    /// Fold one actor update. Updates for a run that has already ended are
-    /// dropped, so nothing reaches a cancelled run after its cancel lands.
-    /// Returns admission to this run table, not successful domain completion.
     fn apply(&mut self, update: InferUpdate) -> bool {
         let id = match &update {
             InferUpdate::Started { id }
@@ -353,8 +311,6 @@ impl RunTable {
                     run.state = RunStateV1::Paused;
                 }
             },
-            // The synchronous commit barrier already published this state.
-            // Replaying an earlier queued update would regress its token count.
             InferUpdate::Checkpoint { .. } => {},
             InferUpdate::Fragment { id, text } => {
                 if let Some(run) = self.by_actor(id).filter(|run| !run.state.is_terminal()) {
@@ -442,8 +398,6 @@ enum RecallSelection {
 }
 
 impl Shared {
-    // The update stream closing is a transport/lifetime fact, never a successful
-    // completion for unfinished domain work. Keep retained user pauses intact.
     fn record_disconnect(&self, table: &mut RunTable) {
         if table.disconnected {
             return;
@@ -482,8 +436,6 @@ impl Shared {
         table: &RunTable,
     ) -> Result<(), InferenceLaneError> {
         if table.disconnected || actor.is_finished() {
-            // Only the bridge adjudicates domain termination, after draining all
-            // updates already emitted before the actor exited.
             Err(InferenceLaneError::Closed)
         } else {
             Ok(())
@@ -567,16 +519,12 @@ impl Shared {
     }
 }
 
-/// One inference actor and the runs asked of it. Cheap to clone; every clone
-/// is the same lane.
 #[derive(Clone)]
 pub struct InferenceLane {
     shared: Arc<Shared>,
 }
 
 impl InferenceLane {
-    /// Start the actor. `build` runs on the actor's own thread and constructs
-    /// or loads the provider there.
     pub fn open<F>(build: F) -> Self
     where
         F: FnOnce() -> Box<dyn InferenceProvider> + Send + 'static,
@@ -584,7 +532,6 @@ impl InferenceLane {
         Self::try_open(move || Ok(build()))
     }
 
-    /// Start a model-backed actor; load failures remain visible on the route.
     pub fn try_open<F>(build: F) -> Self
     where
         F: FnOnce() -> Result<Box<dyn InferenceProvider>, esp::infer::InferError> + Send + 'static,
@@ -600,7 +547,6 @@ impl InferenceLane {
             .expect("an ephemeral lane has no journal to fail")
     }
 
-    /// Open retained runs before admitting work; local interrupted asks resume.
     pub fn try_open_with_journal<F>(
         max_tokens: usize,
         build: F,
@@ -661,9 +607,6 @@ impl InferenceLane {
         let ready_table = table.clone();
         let build = move || {
             let provider = build()?;
-            // The first durable commit can outrun the asynchronous Ready
-            // observer. Publish exact format/session facts on the actor's
-            // construction path before it can execute a queued request.
             let mut table = ready_table.lock().unwrap();
             table.weight_format = capability_weight_format(provider.capability());
             table.session = provider.session_identity();
@@ -709,8 +652,6 @@ impl InferenceLane {
                 next.checkpoint = Some(checkpoint.clone());
                 next.view.text = checkpoint.text.clone();
                 next.view.session = checkpoint.session.clone();
-                // A GPU provider still has to synchronize and release its
-                // guard after its final token. The actor ends the run.
                 next.view.state = RunStateV1::Running;
                 if let Some(journal) = &commit_journal {
                     journal
@@ -773,7 +714,6 @@ impl InferenceLane {
         Ok(lane)
     }
 
-    /// Ask a question as run `run`.
     pub fn ask(&self, request: AskRequestV1) -> Result<(), InferenceLaneError> {
         let generation = GenerationRequest {
             prompt: request.question.clone(),
@@ -783,7 +723,6 @@ impl InferenceLane {
         self.ask_with_generation(request, generation)
     }
 
-    /// Sampling parameters are recorded with the ask; the owner still caps it.
     pub fn ask_with_generation(
         &self,
         request: AskRequestV1,
@@ -816,7 +755,6 @@ impl InferenceLane {
         Ok(())
     }
 
-    /// Borrow a retained corpus from its owner and build a disposable BM25 index.
     #[cfg(feature = "inference-model")]
     pub fn configure_recall(
         &self,
@@ -837,8 +775,6 @@ impl InferenceLane {
         Ok(())
     }
 
-    /// Explain the local retained-source ranking through the same scoped,
-    /// current-version and provider-bound path used for prompt assembly.
     #[cfg(feature = "inference-model")]
     pub fn recall_rankings(
         &self,
@@ -857,9 +793,6 @@ impl InferenceLane {
             .rankings(question, scope)
     }
 
-    /// Host-side explanation of an app's current published recall index.
-    /// The explicit scope must stay within one live owner. This does not
-    /// create an app route or grant access to another publisher's material.
     #[cfg(feature = "inference-model")]
     pub fn published_recall_rankings(
         &self,
@@ -912,8 +845,6 @@ impl InferenceLane {
         )
     }
 
-    /// Explicit, question-anchored fact order for compound requests outside the
-    /// conservative question-only notation. The authenticated host chooses it.
     #[cfg(feature = "inference-model")]
     pub fn ask_recalled_with_facts(
         &self,
@@ -940,7 +871,6 @@ impl InferenceLane {
         )
     }
 
-    /// Host-selected recall bounds for app-owned publications.
     #[cfg(feature = "inference-model")]
     pub fn configure_published_recall(&self, config: recall::RecallConfig) -> Result<(), String> {
         config.validate()?;
@@ -1189,8 +1119,6 @@ impl InferenceLane {
         Ok(())
     }
 
-    /// Cancel run `run`. Cancelling a run that has already ended is accepted
-    /// and changes nothing.
     pub fn cancel(&self, request: &CancelRequestV1) -> Result<(), InferenceLaneError> {
         let actor = self
             .shared
@@ -1230,7 +1158,6 @@ impl InferenceLane {
         Ok(())
     }
 
-    /// Pause a run without cancelling its retained answer.
     pub fn pause(&self, run: &str, reason: &str) -> Result<(), InferenceLaneError> {
         let actor = self.shared.actor.lock().unwrap();
         let actor = actor.as_ref().ok_or(InferenceLaneError::Closed)?;
@@ -1255,7 +1182,6 @@ impl InferenceLane {
         Ok(())
     }
 
-    /// Continue a paused run from its exact retained token and draw position.
     pub fn resume(&self, run: &str, reason: &str) -> Result<(), InferenceLaneError> {
         self.resume_run(run, reason, &[])
     }
@@ -1308,8 +1234,6 @@ impl InferenceLane {
             request: supplied.unwrap_or_else(|| record.request.clone()),
             resume: record.checkpoint.clone(),
         }) {
-            // Admission can fail after the preflight check. Keep the retained
-            // pause and its independent reason instead of a queued continuation.
             let journal_error = journal.append(&previous).err();
             *record = previous;
             if let Some(error) = journal_error {
@@ -1322,15 +1246,11 @@ impl InferenceLane {
         Ok(())
     }
 
-    /// Refuse route access immediately, pause work, and wait for the durable
-    /// boundary. Unlock resumes only runs paused by this lock.
     pub fn set_locked(&self, locked: bool) -> Result<(), String> {
         let actor = self.shared.actor.lock().unwrap();
         let mut table = self.shared.table();
         table.locked = locked;
         if table.disconnected || actor.as_ref().is_none_or(|actor| actor.is_finished()) {
-            // The host's explicit lock bit remains authoritative. An exited
-            // actor alone says nothing about buffered updates or durable saves.
             if !table.disconnected {
                 return Err(
                     "inference actor is unavailable; durable completion is unconfirmed".into(),
@@ -1416,8 +1336,6 @@ impl InferenceLane {
         Ok(())
     }
 
-    /// Drop materialized persona data after a lock boundary. Actor IDs remain
-    /// monotonic; an unlock rehydrates records through the unlocked journal.
     #[cfg(feature = "inference-model")]
     pub fn forget_locked_materialization(&self) {
         let mut table = self.shared.table();
@@ -1470,7 +1388,6 @@ impl InferenceLane {
         Ok(())
     }
 
-    /// Rehydrate the current log heads, retaining active local execution IDs.
     pub fn refresh_retained_runs(&self) -> Result<(), String> {
         self.refresh_retained(true)
     }
@@ -1516,17 +1433,14 @@ impl InferenceLane {
         Ok(())
     }
 
-    /// Whether the route currently refuses persona-data access.
     pub fn is_locked(&self) -> bool {
         self.shared.table().locked
     }
 
-    /// The run table now.
     pub fn runs(&self) -> InferenceRunsV1 {
         self.shared.view(&mut self.shared.table())
     }
 
-    /// The table's change counter.
     pub fn generation(&self) -> u64 {
         #[allow(unused_mut)]
         let mut table = self.shared.table();
@@ -1535,8 +1449,6 @@ impl InferenceLane {
         table.generation
     }
 
-    /// Cancel every unfinished run, stop the actor and wait for both of the
-    /// lane's threads. Idempotent.
     pub fn close(&self) -> Result<(), String> {
         let mut closed = self
             .shared
@@ -1555,7 +1467,6 @@ impl InferenceLane {
             .expect("the actor slot is never poisoned")
             .take();
         if let Some(actor) = actor {
-            // Dropping the handle alone would let queued runs drain first.
             let open: Vec<u64> = self
                 .shared
                 .table()
@@ -1595,8 +1506,6 @@ impl InferenceLane {
             }
         }
         let mut table = self.shared.table();
-        // Also reconcile after a bridge panic: both threads have been joined,
-        // so buffered update processing can no longer race this finalization.
         self.shared.record_disconnect(&mut table);
         if let Some(error) = &table.actor_failure {
             failures.push(error.clone());
@@ -1612,7 +1521,6 @@ impl InferenceLane {
         result
     }
 
-    /// The route endpoint for one admitted session.
     pub fn endpoint(&self, session: ProjectionSession) -> InferenceAskEndpoint {
         let current = Arc::new(Mutex::new(None));
         self.shared
@@ -1636,7 +1544,6 @@ impl InferenceLane {
     }
 }
 
-/// Fold updates until the actor is gone and its channel closes.
 fn bridge(shared: &Shared, updates: &Receiver<InferUpdate>) {
     while let Ok(update) = updates.recv() {
         let observed = observations::worker_update(&update);
@@ -1681,13 +1588,10 @@ fn bridge(shared: &Shared, updates: &Receiver<InferUpdate>) {
     shared.record_disconnect(&mut shared.table());
 }
 
-/// The `inference.ask` endpoint for one session.
 pub struct InferenceAskEndpoint {
     lane: InferenceLane,
     session: ProjectionSession,
     noticed: Option<u64>,
-    /// The bytes the last snapshot named, so its resources stay servable
-    /// while the table moves on.
     current: Arc<Mutex<Option<(Vec<u8>, Vec<u8>)>>>,
     #[cfg(feature = "inference-model")]
     publication: Option<String>,
@@ -2070,7 +1974,6 @@ mod tests {
             .expect("the run is in the table")
     }
 
-    /// Poll until `done` holds or a generous deadline passes.
     fn wait_for(lane: &InferenceLane, done: impl Fn(&InferenceRunsV1) -> bool) -> InferenceRunsV1 {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -2083,8 +1986,6 @@ mod tests {
         }
     }
 
-    /// Emits one fragment each time the test lets it, so a cancel can land
-    /// mid-stream deterministically.
     struct GatedProvider {
         capability: ModelCapability,
         gate: Mutex<Receiver<()>>,
@@ -2291,15 +2192,12 @@ mod tests {
         assert_eq!(run(&partial, "a").state, RunStateV1::Running);
 
         lane.cancel(&CancelRequestV1 { run: "a".into() }).unwrap();
-        // The provider asks for one more fragment; the actor sees the cancel
-        // there and drops it.
         open_gate.send(()).unwrap();
         let runs = wait_for(&lane, |runs| run(runs, "a").state.is_terminal());
         let a = run(&runs, "a");
         assert_eq!(a.state, RunStateV1::Cancelled);
         assert_eq!(a.text, "t0 t1 t2 ");
 
-        // Nothing reaches the run after its cancel.
         drop(open_gate);
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(run(&lane.runs(), "a").text, "t0 t1 t2 ");
@@ -2339,8 +2237,6 @@ mod tests {
         lane.ask(ask("a", "first")).unwrap();
         lane.ask(ask("b", "second")).unwrap();
         wait_for(&lane, |runs| run(runs, "a").state == RunStateV1::Running);
-        // Unblock the provider once close has sent its cancels, so the actor
-        // sees them at the next fragment rather than finishing the run.
         let feeder = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));
             while open_gate.send(()).is_ok() {}
@@ -2398,7 +2294,6 @@ mod tests {
         );
         assert!(lane.runs().runs.iter().all(|run| run.run != "after"));
         assert!(lane.close().unwrap_err().contains("actor panicked"));
-        // Close results are stable when queried again.
         assert!(lane.close().unwrap_err().contains("actor panicked"));
     }
 
@@ -2421,8 +2316,6 @@ mod tests {
             }
         }
 
-        // Hold the bridge before it receives any updates. The actor can then
-        // buffer the first run's Finished update and panic on the second run.
         let (release_bridge, bridge_gate) = std::sync::mpsc::channel();
         let lane = InferenceLane::try_open_with_journal_and_bridge_gate(
             8,
@@ -2637,7 +2530,6 @@ mod tests {
             Box::new(StubInferenceProvider::new().with_response("why?", "because"))
         });
         let mut endpoint = lane.endpoint(session());
-        // Let the actor's Ready land first, so the notices below are ours.
         wait_for(&lane, |runs| runs.model.is_some());
         assert!(endpoint.poll_notice().unwrap().is_some());
         let _ = served_runs(&mut endpoint);

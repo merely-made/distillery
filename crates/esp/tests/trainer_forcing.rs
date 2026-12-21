@@ -1,27 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The trainer forcing fixture (distillery v0 plan §9).
-//!
-//! One local, deterministic ranking receipt that materializes a canonical
-//! `TrainingCorpus`, derives real PEFT LoRA adapter weights from the corpus's
-//! training partition alone, publishes the adapter manifest with that corpus
-//! as its provenance, and writes an `EvalReport` in which the adapter strictly
-//! beats the unchanged baseline on the same fixed held-out cases.
-//!
-//! The receipt fixes the first trainer resource input/output shape: inputs
-//! are the base-model manifest, the tokenizer blob, and the corpus's training
-//! partition plus explicit hyperparameters; outputs are the adapter
-//! weight/config blobs, the adapter manifest, and the evaluation report. The
-//! training itself is `esp::infer::decoder::train` — the one shared trainer
-//! implementation — and both evaluated sessions are built by the real
-//! `PeftLoraAdapterLoader` from bytes resolved back out of the store. ESP
-//! owns the tensor execution, Eidetic owns the artifacts; no Mesh job, lease,
-//! checkpoint, or Distillery authority is involved.
-
 #![cfg(feature = "decoder-lora")]
 
 use burn::tensor::Device;
@@ -58,15 +34,12 @@ fn trainer_settings() -> LoraTrainerSettings {
     }
 }
 
-// ── The receipt ─────────────────────────────────────────────────────────────
-
 #[test]
 fn adapter_trained_from_corpus_beats_baseline_on_held_out_ranking() {
     let device = Device::flex();
     let mut store = MemoryBackend::default();
     let provenance = || ProvenanceRecord::self_imported(ADAPTER_NAME);
 
-    // 1. Base model triple through the eidetic model corridor.
     let tokenizer_bytes = tokenizer_json();
     let base_model_ref = pollster::block_on(ModelLibrary::save_model_with_components(
         &mut store,
@@ -93,7 +66,6 @@ fn adapter_trained_from_corpus_beats_baseline_on_held_out_ranking() {
     .expect("base model present");
     let tokenizer_ref = resolved.manifest.tokenizer_blob;
 
-    // 2. Canonical corpus: disjoint, strictly ordered source partitions.
     let corpus = fixture_corpus(&mut store, ADAPTER_NAME);
     let corpus_ref = pollster::block_on(save_typed(
         &mut store,
@@ -106,7 +78,6 @@ fn adapter_trained_from_corpus_beats_baseline_on_held_out_ranking() {
     ))
     .expect("save corpus");
 
-    // 3. The shared deterministic trainer over the training partition only.
     let settings = trainer_settings();
     let train_cases = load_cases(&mut store, &corpus.training_source_codicils);
     let started = std::time::Instant::now();
@@ -128,8 +99,6 @@ fn adapter_trained_from_corpus_beats_baseline_on_held_out_ranking() {
         trained.trained_loss
     );
 
-    // 4. Publish the adapter: the trained blobs and the manifest whose
-    //    provenance names the corpus.
     let save_blob = |store: &mut MemoryBackend, bytes: &[u8]| {
         pollster::block_on(save_typed(
             store,
@@ -187,8 +156,6 @@ fn adapter_trained_from_corpus_beats_baseline_on_held_out_ranking() {
     ))
     .expect("save adapter manifest");
 
-    // 5. Evaluate baseline and adapter through the real session loader, from
-    //    bytes resolved back out of the store.
     let stored_manifest = pollster::block_on(load_typed::<ModelAdapterManifest>(
         &mut store,
         &mut NoFetcher,
@@ -259,9 +226,6 @@ fn adapter_trained_from_corpus_beats_baseline_on_held_out_ranking() {
             .collect();
         println!("{label} held-out expected-token ranks: {ranks:?}");
     }
-    // Ranking cutoff 3: the rank-1 value-projection adapter tilts the tiny
-    // model's near-uniform logits decisively into the top 3 (baseline ranks
-    // sit at 7-8) without demanding a fragile single-case top-1 margin.
     let limit = 3u32;
     let baseline = ranking_tally(
         baseline_session.provider(),
@@ -287,7 +251,6 @@ fn adapter_trained_from_corpus_beats_baseline_on_held_out_ranking() {
         "adapter must strictly beat the baseline: baseline {baseline:?}, adapter {adapter:?}"
     );
 
-    // Determinism: a freshly loaded adapted session reproduces the tally.
     assert_eq!(
         ranking_tally(
             adapted().provider(),
@@ -300,7 +263,6 @@ fn adapter_trained_from_corpus_beats_baseline_on_held_out_ranking() {
         "adapter tally must be reproducible from a fresh session"
     );
 
-    // 6. The immutable receipt, round-tripped and provenance-checked.
     let report = EvalReport {
         base_model_ref,
         adapter_ref,

@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The checkpoint file: its header checked against the table the config
-//! implies, then exact byte ranges read on request. The 19.5 GB file is never
-//! read whole; one expert is one seek per tensor.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -21,18 +11,12 @@ use crate::infer::InferError;
 
 const INDEX: &str = "model.safetensors.index.json";
 
-/// One expert's weights as `f32`, row-major.
 #[derive(Debug)]
 pub struct Expert {
-    /// `[2 * intermediate, hidden]`: every gate row, then every up row.
     pub gate_up: Vec<f32>,
-    /// `[hidden, intermediate]`.
     pub down: Vec<f32>,
 }
 
-/// An expert tensor as stored: NVFP4 codes (two a byte, even element low) with
-/// one e4m3 scale per 16 values and the expert's factor, or MXFP8 e4m3 bytes
-/// with one power-of-two scale byte per 32 values. Rows are contiguous.
 #[derive(Debug)]
 pub struct StoredMatrix {
     pub codes: Vec<u8>,
@@ -72,11 +56,6 @@ fn finite(name: &str, values: Vec<f32>) -> Result<Vec<f32>, InferError> {
 }
 
 impl Checkpoint {
-    /// The path of the single weight file `directory`'s index names.
-    ///
-    /// # Errors
-    /// When the index is unreadable, names no file or several, or names one
-    /// outside the directory.
     pub fn weights_path(directory: &Path) -> Result<PathBuf, InferError> {
         #[derive(serde::Deserialize)]
         struct Index {
@@ -95,8 +74,6 @@ impl Checkpoint {
         Ok(directory.join(name))
     }
 
-    /// Open the single weight file `directory`'s index names and check its
-    /// tensors, by name, type and shape, against what `config` implies.
     pub fn open(directory: &Path, config: &InklingConfig) -> Result<Self, InferError> {
         #[derive(serde::Deserialize)]
         struct Index {
@@ -117,8 +94,6 @@ impl Checkpoint {
         Ok(checkpoint)
     }
 
-    /// A checkpoint over any source of tensor bytes, its table checked by
-    /// name, type and shape against what `config` implies.
     pub(super) fn from_source(
         source: Box<dyn TensorSource>,
         tensors: Tensors,
@@ -148,7 +123,6 @@ impl Checkpoint {
         Ok(Self { source, tensors, formats, config: config.clone(), bytes_read: 0, directory: PathBuf::new() })
     }
 
-    /// The prediction head's file, from wherever this checkpoint's bytes come.
     pub(super) fn draft_file(&mut self) -> Result<DraftFile, InferError> {
         let (source, tensors) = self.source.draft()?;
         DraftFile::from_source(source, tensors, &self.config)
@@ -158,22 +132,18 @@ impl Checkpoint {
         &self.config
     }
 
-    /// Every tensor's table entry.
     pub(super) fn table(&self) -> &Tensors {
         &self.tensors
     }
 
-    /// The directory the checkpoint was opened from; empty for a library row.
     pub fn directory(&self) -> &Path {
         &self.directory
     }
 
-    /// Every tensor name with its element type and shape.
     pub fn tensors(&self) -> impl Iterator<Item = (&str, Dtype, &[usize])> {
         self.tensors.iter().map(|(name, info)| (name.as_str(), info.dtype, info.shape.as_slice()))
     }
 
-    /// The shape of a tensor, by its name in the file.
     pub fn shape(&self, name: &str) -> Result<Vec<usize>, InferError> {
         Ok(self.info(name)?.shape.clone())
     }
@@ -182,7 +152,6 @@ impl Checkpoint {
         self.formats.get(layer).copied()
     }
 
-    /// Bytes requested from the file, the header included.
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read
     }
@@ -191,7 +160,6 @@ impl Checkpoint {
         self.tensors.get(name).ok_or_else(|| bad_weights(format!("no tensor {name}")))
     }
 
-    /// `count` items of `size` bytes from item `first` of a tensor.
     fn read(&mut self, name: &str, first: usize, count: usize, size: usize) -> Result<Vec<u8>, InferError> {
         let range = first
             .checked_mul(size)
@@ -202,7 +170,6 @@ impl Checkpoint {
         Ok(bytes)
     }
 
-    /// Bytes `range` of a tensor as stored, into `out`.
     pub(super) fn read_into(
         &mut self,
         name: &str,
@@ -220,14 +187,11 @@ impl Checkpoint {
         Ok(())
     }
 
-    /// A whole tensor's bytes as stored.
     pub fn tensor_bytes(&mut self, name: &str) -> Result<Vec<u8>, InferError> {
         let (start, end) = self.info(name)?.data_offsets;
         self.read(name, 0, end - start, 1)
     }
 
-    /// A whole bf16 or f32 tensor, by its name in the file, of at most
-    /// `limit` bytes as stored.
     pub fn read_f32(&mut self, name: &str, limit: usize) -> Result<Vec<f32>, InferError> {
         let info = self.info(name)?;
         let (dtype, bytes) = (info.dtype, info.data_offsets.1 - info.data_offsets.0);
@@ -238,8 +202,6 @@ impl Checkpoint {
         finite(name, floats(dtype, &raw)?)
     }
 
-    /// Rows `first..first + count` of a two-dimensional float tensor, such as
-    /// the output embedding without its padding rows.
     pub fn read_rows_f32(&mut self, name: &str, first: usize, count: usize) -> Result<Vec<f32>, InferError> {
         let info = self.info(name)?;
         let [_, columns] = info.shape[..] else {
@@ -250,7 +212,6 @@ impl Checkpoint {
         finite(name, floats(dtype, &raw)?)
     }
 
-    /// Rows `first..first + count` of a bf16 matrix, as stored.
     pub fn read_bf16_rows(&mut self, name: &str, first: usize, count: usize) -> Result<Vec<half::bf16>, InferError> {
         let info = self.info(name)?;
         let ([_, columns], Dtype::BF16) = (&info.shape[..], info.dtype) else {
@@ -264,7 +225,6 @@ impl Checkpoint {
         Ok(rows)
     }
 
-    /// One expert of one layer, decoded.
     pub fn expert(&mut self, layer: usize, expert: usize) -> Result<Expert, InferError> {
         let t = &self.config.text_config;
         let (experts, h, i) = (t.n_routed_experts, t.hidden_size, t.intermediate_size);
@@ -279,8 +239,6 @@ impl Checkpoint {
         })
     }
 
-    /// One expert's tensor (`w13_weight` or `w2_weight`) as stored, not decoded:
-    /// NVFP4 or MXFP8 only.
     pub fn stored_matrix(&mut self, layer: usize, expert: usize, tensor: &str) -> Result<StoredMatrix, InferError> {
         let t = &self.config.text_config;
         let (h, i) = (t.hidden_size, t.intermediate_size);

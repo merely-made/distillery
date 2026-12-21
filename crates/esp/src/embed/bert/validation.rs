@@ -1,74 +1,11 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Tiered validation for the Burn-side BERT.
-//!
-//! Drift is a real risk: Burn moves fast (we're already three minor
-//! versions deep), and subtle floating-point or layer-impl changes can
-//! shift outputs invisibly. To balance early-warning against test cost,
-//! validation is split into two tiers:
-//!
-//! ## Tier 1 — Cheap fixture tests (always-on)
-//!
-//! Three reference texts × first-8-floats of their L2-normalized
-//! embeddings, captured once and committed as [`FIXTURES`]. Tests run on
-//! every `cargo test --features bert`, fast, no extra deps. Catches:
-//!
-//! - Refactors that break the forward pass
-//! - Burn version bumps that shift fp precision
-//! - Accidental swaps of model architecture parameters
-//!
-//! Misses:
-//!
-//! - Drift at non-fixture inputs (subtle bugs that only show up on rare
-//!   token combinations)
-//! - Drift on models other than the one captured against
-//!
-//! ## Tier 2 — Continuous validation (opt-in)
-//!
-//! A reference engine (candle-transformers, ort, or sentence-transformers
-//! via Python sidecar — choice TBD when this lands) runs alongside Burn
-//! over a sampled corpus. Gated behind the `bert-validation` feature
-//! plus `--ignored`. Run before releases, on Burn version bumps, when
-//! touching BERT internals.
-//!
-//! ```bash
-//! export ESP_MINILM_DIR=/path/to/all-MiniLM-L6-v2
-//! cargo test --features bert,bert-validation -- --ignored bert::validation::continuous
-//! ```
-//!
-//! The reference-engine dep wires in alongside the safetensors-loader
-//! sub-slice. Until then the continuous test fails clearly at the
-//! `load_into_model` step.
-//!
-//! ## Capturing fixtures
-//!
-//! Source-of-your-choice (Python `sentence-transformers`, `candle-
-//! transformers`, the `ort` ONNX runtime, or anything else that loads
-//! the same MiniLM weights). The artifact is just numbers — eight
-//! floats per reference text, `f32` precision, captured under the same
-//! preprocessing path (mean-pool + L2-normalize). Commit them to the
-//! [`FIXTURES`] array below; the framework you used disappears.
-
 #![allow(dead_code, clippy::excessive_precision)]
 
-/// One captured fixture — text in, first eight floats of the
-/// L2-normalized output.
 #[derive(Debug, Clone, Copy)]
 pub struct Fixture {
     pub text: &'static str,
     pub first_8: [f32; 8],
 }
 
-/// Reference fixtures captured against `sentence-transformers/all-MiniLM-L6-v2`
-/// with mean-pool + L2-normalize.
-///
-/// **Currently populated** — fixtures captured against the reference model.
-/// The cheap fixture tests below use these values to validate the Burn-side
-/// implementation.
 pub const FIXTURES: &[Fixture] = &[
     Fixture {
         text: "This is a sample sentence.",
@@ -111,9 +48,6 @@ pub const FIXTURES: &[Fixture] = &[
     },
 ];
 
-/// Tolerance for fixture comparison. 1e-4 is generous enough to absorb
-/// fp32 round-trip noise across frameworks but tight enough to catch
-/// real drift. Tighten if false-negatives appear.
 pub const TOLERANCE: f32 = 1.0e-4;
 
 #[cfg(test)]
@@ -123,8 +57,6 @@ fn minilm_dir() -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
 }
 
-// ── Tier 1: cheap fixture tests ─────────────────────────────────────────────
-
 #[cfg(test)]
 mod fixture_tests {
     use super::*;
@@ -133,11 +65,6 @@ mod fixture_tests {
     use crate::embed::bert::provider::BertEmbeddingProvider;
     use burn::tensor::Device;
 
-    // backend chosen per call site via Device
-
-    /// Smoke check that always runs: the unloaded provider rejects
-    /// embed() cleanly. This catches accidental panic paths in the
-    /// no-weights case.
     #[test]
     fn unloaded_provider_returns_model_not_loaded_error() {
         use crate::embed::bert::config::MINILM_L6_V2;
@@ -150,21 +77,10 @@ mod fixture_tests {
         assert_eq!(err, EmbedError::ModelNotLoaded);
     }
 
-    /// Tier-1 fixture comparison. Validated empirically against
-    /// `sentence-transformers/all-MiniLM-L6-v2` — Burn-side output matches
-    /// the captured Python reference within `TOLERANCE` across all
-    /// fixture texts. `#[ignore]`d so CI doesn't require the model
-    /// download; run locally with the env var set:
-    ///
-    /// ```bash
-    /// export ESP_MINILM_DIR=/path/to/all-MiniLM-L6-v2
-    /// cargo test -p esp --features bert -- --ignored bert::validation
-    /// ```
     #[test]
     #[ignore = "requires ESP_MINILM_DIR pointing at a real all-MiniLM-L6-v2 directory"]
     fn fixture_outputs_match_reference() {
         if FIXTURES.is_empty() {
-            // Cleanly degrade: nothing to validate yet.
             return;
         }
         let dir = minilm_dir().expect("ESP_MINILM_DIR must be set");
@@ -224,19 +140,9 @@ mod fixture_tests {
     }
 }
 
-// ── Tier 2: continuous validation against a reference engine ────────────────
-
 #[cfg(all(test, feature = "bert-validation"))]
 mod continuous {
-    //! Run before releases, on Burn version bumps, when touching BERT
-    //! internals. Compares Burn-side output against a reference engine
-    //! over a sampled corpus to catch drift at non-fixture inputs.
-    //!
-    //! Wired in alongside the loader sub-slice. The reference engine
-    //! choice (candle-transformers / ort / external) gets pinned at
-    //! that time; this module is the slot.
 
-    /// Stub. The validation sub-slice fills this in.
     #[test]
     #[ignore = "continuous validation requires the loader sub-slice + a pinned reference engine"]
     fn corpus_outputs_diverge_within_tolerance() {

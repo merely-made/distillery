@@ -1,24 +1,7 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A prompt's image placeholders, repeated to the tokens each image takes
-//! (inkling-body D30).
-
 use super::body::Body;
 use crate::infer::InferError;
 use crate::infer::image::Image;
 
-/// `ids` with each image placeholder repeated to its image's token count.
-/// The prompt names one placeholder per image, in the images' order; a
-/// different number is refused. No images leaves `ids` as they are.
-///
-/// # Errors
-/// When the body takes no images or refuses one, the images disagree on the
-/// placeholder id, or the prompt's placeholders and the images differ in
-/// number.
 pub(super) fn expand<M: Body>(model: &M, ids: Vec<u32>, images: &[Image]) -> Result<Vec<u32>, InferError> {
     let Some(first) = images.first() else {
         return Ok(ids);

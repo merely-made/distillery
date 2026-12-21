@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! `mesh.delayed/v1` — the scheduler's rehearsal resource.
-//!
-//! A deterministic hash chain with a configurable pause between links. It
-//! exists so lease lifecycle, cooperative cancellation, and checkpoint control
-//! can be proven against a *real* adapter long before a GPU or remote resource
-//! is allowed near the registry — which is the gate the lease plan sets.
-//!
-//! Its output depends only on the input and the unit count, never on how long
-//! each unit took, so it still claims [`VerificationClass::ExactBytes`].
-
 use crate::ident::{ImplementationId, ResourceId};
 use crate::namespace::{BoxFuture, JobNamespaceView};
 use crate::resource::{
@@ -22,17 +6,14 @@ use crate::resource::{
 };
 use crate::spec::{ResourceRequirements, VerificationClass};
 
-/// The granted input slot.
 pub const PAYLOAD: &str = "payload";
 
-/// A hash chain with cooperative pauses.
 pub struct DelayedResource {
     descriptor: ResourceDescriptor,
     units: u64,
     unit_delay_ms: u64,
 }
 
-/// What preparation carried into execution.
 struct Chain {
     seed: Vec<u8>,
     units: u64,
@@ -40,9 +21,6 @@ struct Chain {
 }
 
 impl DelayedResource {
-    /// `units` links, pausing `unit_delay_ms` between each. A zero delay still
-    /// yields to the runtime at every boundary, so cancellation is observable
-    /// without any wall-clock dependence.
     pub fn new(units: u64, unit_delay_ms: u64) -> Self {
         Self {
             descriptor: ResourceDescriptor {
@@ -57,9 +35,6 @@ impl DelayedResource {
         }
     }
 
-    /// The answer a run of `units` links over `seed` must produce. Verification
-    /// re-runs the adapter; this is here so a test can state the expectation
-    /// independently of the thing under test.
     pub fn expected(seed: &[u8], units: u64) -> Vec<u8> {
         let mut state = seed.to_vec();
         for _ in 0..units {
@@ -103,8 +78,6 @@ impl MeshResource for DelayedResource {
             let mut state = chain.seed;
             control.report(0, chain.units);
             for unit in 0..chain.units {
-                // One cooperative point per link. A checkpoint request stops
-                // here and says where; a cancel throws the work away.
                 match control.signal() {
                     ControlSignal::Continue => {},
                     ControlSignal::Checkpoint => {

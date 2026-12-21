@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! BERT multi-head self-attention.
-//!
-//! ```text
-//! Attention(Q, K, V) = softmax(Q · K^T / sqrt(d_k)) · V
-//! ```
-//!
-//! Combined into [`BertAttention`] which wraps [`BertSelfAttention`]
-//! (Q/K/V + scaled-dot-product) and [`BertSelfOutput`] (output projection +
-//! residual + LayerNorm), mirroring HuggingFace's `BertAttention` shape
-//! exactly so safetensors weight names map one-to-one.
-
 use burn::module::Module;
 use burn::nn::{LayerNorm, LayerNormConfig, Linear, LinearConfig};
 use burn::tensor::activation::softmax;
@@ -22,8 +5,6 @@ use burn::tensor::{Device, Tensor};
 
 use super::config::BertConfig;
 
-/// Multi-head scaled-dot-product self-attention. Outputs raw context vectors;
-/// the residual + LayerNorm step lives in [`BertSelfOutput`].
 #[derive(Module, Debug)]
 pub struct BertSelfAttention {
     query: Linear,
@@ -47,9 +28,6 @@ impl BertSelfAttention {
         }
     }
 
-    /// Construct from pre-loaded Q/K/V weights. Note: HF stores Linear
-    /// weights as `[out, in]`; if a future check shows Burn expects
-    /// `[in, out]`, transpose at the safetensors-extraction boundary.
     pub fn from_loaded(
         config: &BertConfig,
         loaded: &super::loaded::LoadedBertLayer,
@@ -76,10 +54,6 @@ impl BertSelfAttention {
         }
     }
 
-    /// Forward pass.
-    ///
-    /// - `hidden`: `[batch, seq_len, hidden_size]`
-    /// - returns: `[batch, seq_len, hidden_size]`
     pub fn forward(&self, hidden: Tensor<3>) -> Tensor<3> {
         let [batch, seq_len, hidden_size] = hidden.dims();
         let num_heads = self.num_heads;
@@ -89,8 +63,6 @@ impl BertSelfAttention {
         let k = self.key.forward(hidden.clone());
         let v = self.value.forward(hidden);
 
-        // Reshape for multi-head: [B, S, H] -> [B, S, num_heads, head_dim] ->
-        // [B, num_heads, S, head_dim]
         let q = q
             .reshape([batch, seq_len, num_heads, head_dim])
             .swap_dims(1, 2);
@@ -101,24 +73,18 @@ impl BertSelfAttention {
             .reshape([batch, seq_len, num_heads, head_dim])
             .swap_dims(1, 2);
 
-        // Scaled-dot-product: Q @ K^T / sqrt(d_k)
         let scale = (head_dim as f32).sqrt();
         let scores = q.matmul(k.swap_dims(2, 3)).div_scalar(scale);
         let attn = softmax(scores, 3);
 
-        // Apply attention to V: [B, num_heads, S, head_dim]
         let context = attn.matmul(v);
 
-        // Reshape back: [B, num_heads, S, head_dim] -> [B, S, num_heads, head_dim]
-        // -> [B, S, hidden_size]
         context
             .swap_dims(1, 2)
             .reshape([batch, seq_len, hidden_size])
     }
 }
 
-/// Output projection + residual + LayerNorm. Mirrors HF's `BertSelfOutput`
-/// so safetensors keys (`output.dense`, `output.LayerNorm`) map directly.
 #[derive(Module, Debug)]
 pub struct BertSelfOutput {
     dense: Linear,
@@ -155,14 +121,12 @@ impl BertSelfOutput {
         }
     }
 
-    /// `LayerNorm(dense(attn) + residual)`.
     pub fn forward(&self, attn: Tensor<3>, residual: Tensor<3>) -> Tensor<3> {
         let projected = self.dense.forward(attn);
         self.layer_norm.forward(projected + residual)
     }
 }
 
-/// Combined attention block: self-attention → output projection.
 #[derive(Module, Debug)]
 pub struct BertAttention {
     self_attention: BertSelfAttention,
@@ -198,8 +162,6 @@ impl BertAttention {
 mod tests {
     use super::*;
     use crate::embed::bert::config::MINILM_L6_V2;
-
-    // backend chosen per call site via Device
 
     fn config() -> BertConfig {
         let mut c = MINILM_L6_V2.clone();

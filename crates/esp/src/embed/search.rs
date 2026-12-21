@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! `SemanticSearch` — thin facade combining a [`crate::embed::EmbeddingProvider`]
-//! and a [`crate::embed::VectorIndex`]. Hosts wire the facade into command palettes,
-//! search bars, focus pickers, etc. without re-implementing the
-//! embed-then-query pattern at every site.
-
 use std::hash::Hash;
 
 use crate::embed::VectorIndex;
@@ -16,7 +5,6 @@ use crate::embed::index::{IndexError, IndexVector};
 use crate::embed::provider::{EmbedError, EmbeddingProvider, SimilarityMetric};
 use crate::embed::sparse::{SparseIndex, SparseVector};
 
-/// Errors returned by [`SemanticSearch`] operations.
 #[derive(Debug)]
 pub enum SearchError {
     Embed(EmbedError),
@@ -46,34 +34,15 @@ impl std::fmt::Display for SearchError {
 
 impl std::error::Error for SearchError {}
 
-/// Search facade. Owns a provider and an index; offers convenience methods
-/// for ingesting nodes and querying.
-///
-/// The facade does not own node-text storage — callers pass node text at
-/// ingestion time (typically from the host's own graph model). On query, the
-/// facade embeds the query string and delegates to the index.
-///
-/// ## Which store
-///
-/// A provider offering [`EmbeddingProvider::embed_sparse`] is stored sparsely;
-/// every other provider is stored densely. The methods below read the same
-/// either way — the choice shows only in [`Self::is_sparse`] and in which of
-/// [`Self::index`] / [`Self::sparse_index`] holds the entries. Scores are
-/// unaffected: a sparse vector omits only terms worth exactly zero.
 pub struct SemanticSearch<K: Hash + Eq + Clone, P: EmbeddingProvider> {
     provider: P,
     index: VectorIndex<K>,
-    /// `Some` when the provider has a sparse path, and then the only store
-    /// holding entries; `index` stays empty.
     sparse: Option<SparseIndex<K>>,
 }
 
 impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
-    /// Construct from an embedding provider. The store is built with the
-    /// provider's dimensions and metric, sparse if the provider offers it.
     pub fn new(provider: P) -> Self {
         let (dimensions, metric) = (provider.dimensions(), provider.metric());
-        // The empty batch answers "is there a sparse path" without embedding.
         let sparse = provider
             .embed_sparse(&[])
             .is_some()
@@ -85,10 +54,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         }
     }
 
-    /// Construct from an existing provider and pre-built dense index. Forces
-    /// the dense store even for a sparse-capable provider: the caller supplied
-    /// the entries, so the caller picked the representation.
-    /// Errors if the index dimensions do not match the provider.
     pub fn with_index(provider: P, index: VectorIndex<K>) -> Result<Self, SearchError> {
         check_dimensions(&provider, index.dimensions())?;
         Ok(Self {
@@ -98,7 +63,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         })
     }
 
-    /// [`Self::with_index`] over a pre-built sparse index.
     pub fn with_sparse_index(provider: P, index: SparseIndex<K>) -> Result<Self, SearchError> {
         check_dimensions(&provider, index.dimensions())?;
         let (dimensions, metric) = (provider.dimensions(), provider.metric());
@@ -109,8 +73,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         })
     }
 
-    /// Embed through the provider's sparse path, which construction
-    /// established exists.
     fn embed_sparse(&self, texts: &[&str]) -> Result<Vec<SparseVector>, SearchError> {
         match self.provider.embed_sparse(texts) {
             Some(result) => Ok(result?),
@@ -120,7 +82,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         }
     }
 
-    /// Ingest a single node by embedding its text and inserting under `key`.
     pub fn ingest(&mut self, key: K, text: &str) -> Result<(), SearchError> {
         if self.sparse.is_some() {
             let vector = self.embed_sparse(&[text])?.pop().ok_or_else(empty_batch)?;
@@ -135,7 +96,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         Ok(())
     }
 
-    /// Ingest a batch of node-text pairs in one provider call.
     pub fn ingest_batch(&mut self, items: &[(K, &str)]) -> Result<(), SearchError> {
         if items.is_empty() {
             return Ok(());
@@ -156,7 +116,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         Ok(())
     }
 
-    /// Remove a node from the store by key. Reports whether it was there.
     pub fn forget(&mut self, key: &K) -> bool {
         match self.sparse.as_mut() {
             Some(sparse) => sparse.remove(key).is_some(),
@@ -164,7 +123,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         }
     }
 
-    /// Embed `query` and return the top-`k` matching node keys with scores.
     pub fn search(&self, query: &str, k: usize) -> Result<Vec<(K, f32)>, SearchError>
     where
         K: Ord,
@@ -177,8 +135,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         Ok(self.index.nearest(&vector, k)?)
     }
 
-    /// Top-`k` for an already-embedded dense query, whichever store is in use.
-    /// A sparse store sees the query's non-zeros, which scores identically.
     pub fn nearest(&self, query: &[f32], k: usize) -> Result<Vec<(K, f32)>, SearchError>
     where
         K: Ord,
@@ -189,11 +145,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         })
     }
 
-    /// Raw metric score of a dense query against *every* entry, unranked.
-    ///
-    /// The whole-store form callers need when the scores drive something other
-    /// than a ranking — a scalar field, a heatmap — and the reason such a
-    /// caller need not know which store is in use.
     pub fn scores(&self, query: &[f32]) -> Vec<(K, f32)> {
         let metric = self.metric();
         match self.sparse.as_ref() {
@@ -217,7 +168,6 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         }
     }
 
-    /// Number of indexed nodes.
     pub fn len(&self) -> usize {
         match self.sparse.as_ref() {
             Some(sparse) => sparse.len(),
@@ -229,41 +179,30 @@ impl<K: Hash + Eq + Clone, P: EmbeddingProvider> SemanticSearch<K, P> {
         self.len() == 0
     }
 
-    /// Whether entries are held sparsely — i.e. in [`Self::sparse_index`]
-    /// rather than [`Self::index`].
     pub fn is_sparse(&self) -> bool {
         self.sparse.is_some()
     }
 
-    /// The metric both stores score under (the provider's).
     pub fn metric(&self) -> SimilarityMetric {
         self.provider.metric()
     }
 
-    /// Borrow the underlying provider (e.g. for ad-hoc embedding outside the
-    /// search facade — used by the field-bridge integration).
     pub fn provider(&self) -> &P {
         &self.provider
     }
 
-    /// Borrow the dense index. Empty when [`Self::is_sparse`] — the entries
-    /// are in [`Self::sparse_index`] then.
     pub fn index(&self) -> &VectorIndex<K> {
         &self.index
     }
 
-    /// Mutable dense index access for advanced use; prefer [`Self::ingest`] /
-    /// [`Self::forget`] for the common case.
     pub fn index_mut(&mut self) -> &mut VectorIndex<K> {
         &mut self.index
     }
 
-    /// Borrow the sparse index, present exactly when [`Self::is_sparse`].
     pub fn sparse_index(&self) -> Option<&SparseIndex<K>> {
         self.sparse.as_ref()
     }
 
-    /// Mutable counterpart to [`Self::sparse_index`].
     pub fn sparse_index_mut(&mut self) -> Option<&mut SparseIndex<K>> {
         self.sparse.as_mut()
     }
@@ -375,8 +314,6 @@ mod tests {
         assert!(!s.is_sparse());
     }
 
-    // --- the sparse lane ------------------------------------------------
-
     fn lexical() -> LexicalEmbeddingProvider {
         LexicalEmbeddingProvider::new(256).unwrap()
     }
@@ -396,7 +333,6 @@ mod tests {
         s.ingest_batch(&DOCS).unwrap();
         assert_eq!(s.len(), DOCS.len());
         assert_eq!(s.sparse_index().unwrap().len(), DOCS.len());
-        // The dense side is the empty one, not a duplicate copy.
         assert!(s.index().is_empty());
         assert!(s.forget(&1));
         assert_eq!(s.len(), DOCS.len() - 1);
@@ -409,7 +345,6 @@ mod tests {
         assert!(s.sparse_index().is_none());
     }
 
-    /// The facade's public reads must not depend on which store it picked.
     #[test]
     fn sparse_and_dense_stores_rank_identically() {
         let mut sparse = SemanticSearch::<u32, _>::new(lexical());

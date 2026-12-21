@@ -1,22 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The prediction head beside a separate PyTorch transcription of vLLM's
-//! drafter on the small model (inkling-body P5, D38). The fixture holds, per
-//! prompt token, the four main-model states the head reads, and for drafts
-//! after 1, 5, 20 and 39 tokens the block's hidden rows, base and final
-//! logits, Markov states and greedy tokens.
-
 use std::path::PathBuf;
 
 use burn::tensor::{Device, Int, Tensor, TensorData};
 use esp::infer::decoder::Body;
 use esp::infer::inkling::{Checkpoint, Draft, DraftPlacement, InklingConfig, InklingModel, InklingSettings, InklingState};
 
-/// As `inkling_tiny.rs`.
 const TOLERANCE: f32 = 1e-4;
 
 fn directory() -> PathBuf {
@@ -73,7 +60,6 @@ fn apart(ours: &[Vec<f32>], theirs: &[Vec<f32>]) -> f32 {
         .fold(0.0, f32::max)
 }
 
-/// Read `tokens` in `pieces`, returning the head's features of every token.
 fn read(model: &InklingModel, state: &mut InklingState, tokens: &[i64], pieces: &[usize]) -> Vec<Vec<f32>> {
     let (mut at, mut features) = (0, Vec::new());
     for &piece in pieces {
@@ -127,8 +113,6 @@ fn drafts_match_the_reference() {
     }
 }
 
-/// The context kept across uneven reads (past the local layers' window) gives
-/// the draft one whole read gives.
 #[test]
 fn a_prompt_read_in_pieces_drafts_as_one_read_whole() {
     let (reference, model) = (reference(), model(DraftPlacement::Body));
@@ -165,7 +149,6 @@ fn a_draft_needs_a_read_token_and_a_known_anchor() {
     assert!(model.draft(&state, model.vocab_size() as u32).is_err());
     let drafted = model.config().mtp_config.as_ref().unwrap().drafted();
     assert_eq!(model.draft(&state, 3).unwrap().tokens.len(), drafted);
-    // A rewind to the start empties the head's context with it.
     model.rewind(&mut state, 0);
     assert!(model.draft(&state, 1).is_err());
 }

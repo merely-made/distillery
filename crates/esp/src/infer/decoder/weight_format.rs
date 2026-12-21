@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Explicit, versioned weight representations. Packed projections are stored
-//! in HF [out, in] order and transposed by metadata at load. Embeddings and
-//! norms retain their HF order.
-
 use crate::infer::InferError;
 use burn::tensor::quantization::{QuantScheme, QuantStore, QuantValue, ScaleDtype};
 use burn::tensor::{DType, Device, Tensor, TensorData};
@@ -20,7 +10,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WeightFormat {
-    /// The original loader, including its deliberate widening of HF halves.
     #[default]
     F32,
     F16,
@@ -132,9 +121,6 @@ pub(crate) fn values(view: &TensorView<'_>) -> Result<Vec<f32>, InferError> {
     Ok(values)
 }
 
-/// Convert one bounded HF artifact at import, never on a generation pass.
-/// Quantized buffers contain little-endian packed signed integers followed
-/// by f32 block scales. Their U8 safetensors shape is the encoded byte count.
 pub fn convert_artifact(bytes: &[u8], format: WeightFormat) -> Result<Vec<u8>, InferError> {
     let tensors = SafeTensors::deserialize(bytes).map_err(invalid)?;
     let mut buffers = Vec::new();
@@ -143,8 +129,6 @@ pub fn convert_artifact(bytes: &[u8], format: WeightFormat) -> Result<Vec<u8>, I
         let projection = view.shape().len() == 2 && name != "model.embed_tokens.weight";
         if let Some(scheme) = format.scheme().filter(|_| projection) {
             let [rows, cols]: [usize; 2] = view.shape().try_into().map_err(invalid)?;
-            // Pack along K within each HF output row. Transposition at load
-            // changes metadata, keeping packing and scales on the same axis.
             if !cols.is_multiple_of(32) {
                 return Err(invalid(format!(
                     "{name}: projection input width {cols} must be divisible by 32"
@@ -344,9 +328,6 @@ mod tests {
         } else {
             assert!(matches!(weights.dtype(), DType::QFloat(_)));
         }
-        // Decode the stored representation on the host, independently of the
-        // GPU matmul kernel. This separates quantization loss from arithmetic
-        // correctness, including the full-size workgroup-memory regression.
         let reference: Vec<f32> = if let Some(scheme) = format.scheme() {
             let view = tensors.tensor("projection.weight").unwrap();
             let data = TensorData::try_from_bytes_vec(
@@ -408,8 +389,6 @@ mod tests {
 
     #[test]
     fn cpu_preserves_halves_and_multiplies_packed_blocks() {
-        // Burn 0.23's CPU backend (flex) supports the packed schemes the
-        // ndarray backend refused, so they are checked like the halves.
         for format in [
             WeightFormat::F16,
             WeightFormat::Bf16,

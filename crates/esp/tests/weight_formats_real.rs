@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
 #![cfg(all(
     feature = "decoder-flex",
     feature = "model-session",
@@ -127,7 +122,6 @@ fn measure_real_weight_format() {
         assert_eq!(loader, "burn-wgpu");
         #[cfg(feature = "decoder-wgpu")]
         {
-            // The best GPU, its class confirmed: discrete, else integrated.
             let (kind, _facts) = esp::infer::decoder::best_gpu().unwrap();
             DecoderDevice::wgpu(kind)
         }
@@ -140,7 +134,6 @@ fn measure_real_weight_format() {
     let reference: serde_json::Value =
         serde_json::from_slice(include_bytes!("smollm2_360m_reference.json")).unwrap();
     for (name, hash) in reference["artifacts"].as_object().unwrap() {
-        // The largest source is 724 MB; hash using a bounded reader.
         use std::io::Read;
         let mut file = std::fs::File::open(directory.join(name)).unwrap();
         let mut digest = Sha256::new();
@@ -370,8 +363,6 @@ fn measure_real_weight_format() {
         },
     );
     let provider = load(store.clone(), qualified_row, &device, &loader, false);
-    // Qualification changes the model envelope, so candidate checkpoints also
-    // cannot be resumed silently under the newly published row.
     assert_ne!(provider.session_identity().unwrap(), candidate_session);
     let err = provider
         .generate_checkpointed(&request, Some(&paused), &mut |_| Ok(()), &mut || false)

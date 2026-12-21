@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use std::io::Cursor;
 
 use half::f16;
@@ -16,8 +10,6 @@ fn string(out: &mut Vec<u8>, text: &str) {
     out.extend(text.as_bytes());
 }
 
-/// A file with one metadata string and the given tensors:
-/// `(name, dims, type id, relative offset, data)`.
 fn file(tensors: &[(&str, &[u64], u32, u64, Vec<u8>)]) -> Vec<u8> {
     let mut out = b"GGUF".to_vec();
     out.extend(3u32.to_le_bytes());
@@ -98,12 +90,10 @@ fn malformed_files_are_refused() {
     version[4] = 9;
     assert!(refusal(version).contains("gguf version 9"));
 
-    // A metadata count the file cannot hold.
     let mut count = good.clone();
     count[16..24].copy_from_slice(&(1u64 << 19).to_le_bytes());
     refusal(count);
 
-    // A string length the file cannot hold: no allocation, a refusal.
     let mut length = good.clone();
     length[24..32].copy_from_slice(&u64::MAX.to_le_bytes());
     assert!(refusal(length).contains("exceeds the file"));
@@ -126,7 +116,6 @@ fn malformed_files_are_refused() {
 #[test]
 fn q4_0_puts_low_nibbles_first() {
     let mut block = f16::from_f32(2.0).to_le_bytes().to_vec();
-    // Byte j: low nibble j, high nibble 15 - j.
     block.extend((0u8..16).map(|j| j | ((15 - j) << 4)));
     let out = decode(TensorType::Q4_0, &block);
     assert_eq!(out.len(), 32);
@@ -134,7 +123,6 @@ fn q4_0_puts_low_nibbles_first() {
     assert_eq!((out[16], out[31]), (14.0, -16.0), "values 16..32: high");
 }
 
-/// Pack eight 6-bit scales and eight 6-bit minimums as llama.cpp does.
 fn pack_scales(scales: [u8; 8], mins: [u8; 8]) -> [u8; 12] {
     let mut packed = [0u8; 12];
     for j in 0..4 {
@@ -153,7 +141,6 @@ fn q4_k_reads_each_sub_block_with_its_own_scale_and_minimum() {
     let mut block = f16::from_f32(0.5).to_le_bytes().to_vec();
     block.extend(f16::from_f32(0.25).to_le_bytes());
     block.extend(pack_scales(SCALES, MINS));
-    // Value i of sub-block j is the nibble (i + j) % 16.
     for pair in 0..4 {
         block.extend((0..32).map(|i| {
             (((i + 2 * pair) % 16) | (((i + 2 * pair + 1) % 16) << 4)) as u8
@@ -175,7 +162,6 @@ fn q5_k_takes_the_fifth_bit_of_sub_block_j_from_bit_j() {
     let mut block = f16::from_f32(0.5).to_le_bytes().to_vec();
     block.extend(f16::from_f32(0.25).to_le_bytes());
     block.extend(pack_scales(SCALES, MINS));
-    // Value i of sub-block j is (i + 3 j) % 32.
     let value = |j: usize, i: usize| ((i + 3 * j) % 32) as u8;
     block.extend((0..32).map(|i| (0..8).fold(0u8, |bits, j| bits | ((value(j, i) >> 4) << j))));
     for pair in 0..4 {
@@ -196,7 +182,6 @@ fn q5_k_takes_the_fifth_bit_of_sub_block_j_from_bit_j() {
 
 #[test]
 fn q6_k_reads_four_runs_per_half_with_sixteen_scales() {
-    // Value n of the block is the 6-bit quant (n * 7) % 64, scale n / 16.
     let quant = |n: usize| ((n * 7) % 64) as u8;
     let scales: [i8; 16] = std::array::from_fn(|s| s as i8 * 3 - 20);
     let mut block = vec![0u8; 210];

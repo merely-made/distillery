@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One way in for every separation architecture: say which one and where its files
-//! are, and get the contract back.
-
 use std::path::Path;
 
 use super::Device;
@@ -19,8 +10,6 @@ use crate::audio::weights::{Weights, WeightsError};
 const WEIGHTS: &str = "weights";
 const CONFIG: &str = "config";
 
-/// The separation architectures this module knows by name, whether or not this
-/// build of esp contains them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Architecture {
@@ -29,9 +18,6 @@ pub enum Architecture {
 }
 
 impl Architecture {
-    /// From the `architecture` of a row in
-    /// [`AUDIO_MODELS_MANIFEST`](crate::audio::AUDIO_MODELS_MANIFEST):
-    /// `"bs_roformer"` or `"htdemucs"`.
     #[must_use]
     pub fn from_manifest(name: &str) -> Option<Self> {
         match name {
@@ -41,7 +27,6 @@ impl Architecture {
         }
     }
 
-    /// The name the manifest uses.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -50,7 +35,6 @@ impl Architecture {
         }
     }
 
-    /// Whether this build of esp was compiled with the architecture.
     #[must_use]
     pub fn is_built(self) -> bool {
         match self {
@@ -60,20 +44,16 @@ impl Architecture {
     }
 }
 
-/// Why [`load`] returned no model.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum LoadError {
-    /// The architecture is known, and this build of esp leaves it out.
     #[error("{architecture} is not in this build of esp; it needs the `{feature}` feature")]
     NotBuilt {
         architecture: &'static str,
         feature: &'static str,
     },
-    /// No entry of `files` has a role the architecture needs.
     #[error("no file with the role `{role}` was given")]
     MissingFile { role: &'static str },
-    /// The architecture does not run in the precision asked for.
     #[error("{architecture} does not run in {precision:?} precision")]
     Precision {
         architecture: &'static str,
@@ -83,27 +63,10 @@ pub enum LoadError {
     Config(#[from] ConfigError),
     #[error(transparent)]
     Weights(#[from] WeightsError),
-    /// The files were read, and describe a model this code cannot run.
     #[error("the model cannot be run: {0}")]
     Invalid(String),
 }
 
-/// Loads a separation model from its files onto the caller's device.
-///
-/// `files` are a manifest row's artifacts on disk, each with the row's `role` for
-/// it. BS-RoFormer takes `"weights"` (the checkpoint, or the safetensors
-/// [`convert_to_half`](super::convert_to_half) makes of it) and `"config"` (its
-/// `.yaml`). Entries with other roles are ignored. No file is hashed here; checking
-/// files against the manifest is the host's step, before this one.
-///
-/// `precision` is taken as given: an architecture that cannot run in it is an
-/// error, never a silent change to another precision.
-///
-/// # Errors
-///
-/// If the architecture is not in this build, a file it needs is not among `files`,
-/// it does not run in `precision`, or its config or weights cannot be read or
-/// describe a model that cannot be run.
 pub fn load(
     architecture: Architecture,
     files: &[ModelFile<'_>],
@@ -143,7 +106,6 @@ fn htdemucs(
     })
 }
 
-/// The first of `files` with `role`.
 fn file<'a>(files: &[ModelFile<'a>], role: &'static str) -> Result<&'a Path, LoadError> {
     files
         .iter()
@@ -156,8 +118,6 @@ fn invalid(what: String) -> Result<(), LoadError> {
     Err(LoadError::Invalid(what))
 }
 
-/// Refuses a config that would panic or never finish in the chunking, the STFT or
-/// the model. [`Config::from_yaml`] does not check these, and hosts rely on that.
 fn runnable(config: &Config) -> Result<(), LoadError> {
     let (n_fft, hop, chunk) = (config.stft_n_fft, config.stft_hop_length, config.chunk_size);
     let half_window = n_fft / 2;
@@ -212,7 +172,6 @@ fn runnable(config: &Config) -> Result<(), LoadError> {
 mod tests {
     use super::*;
 
-    /// The config of the tiny fixture in `tests/fixtures/roformer`.
     fn tiny_config() -> Config {
         Config {
             dim: 16,

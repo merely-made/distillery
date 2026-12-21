@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A read-only Chronicle projection of a Distillery job board.
-//!
-//! The caller supplies an admitted session and explicit input generation,
-//! scene epoch, and revision. Chronicle reads that observation, serves cards,
-//! and retains one honest contiguous transition. It never owns the board,
-//! starts a resident, or changes a job.
-
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, MutexGuard},
@@ -40,27 +27,19 @@ use crate::ResidentReceipt;
 
 const DEFAULT_SESSION: &str = "distillery.chronicle/v1";
 const SOURCE_NAMESPACE: &str = "distillery.chronicle";
-/// Shelfmark adapter id for the Distillery Chronicle board authority.
 pub const CHRONICLE_SHELFMARK_ADAPTER: &str = "distillery.chronicle/v1";
-/// Shelfmark projection id for the authored Distillery Chronicle definition.
 pub const CHRONICLE_SHELFMARK_PROJECTION: &str = "distillery.chronicle";
-/// Shelfmark reading id for the folded job board rendered as a Chronicle.
 pub const CHRONICLE_SHELFMARK_READING: &str = "chronicle";
 const CHRONICLE_SHELFMARK_INPUT: &str = "board";
 
-/// A caller-owned materialization version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChronicleRevision {
-    /// The source generation used to construct the score and scene.
     pub generation: u64,
-    /// Stable scene-index lifetime.
     pub epoch: SceneEpoch,
-    /// Monotonic scene-delivery revision inside [`Self::epoch`].
     pub revision: Revision,
 }
 
 impl ChronicleRevision {
-    /// Build an explicit source generation, epoch, and revision.
     pub const fn new(generation: u64, epoch: u64, revision: u64) -> Self {
         Self {
             generation,
@@ -70,31 +49,20 @@ impl ChronicleRevision {
     }
 }
 
-/// Why Chronicle could not answer a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChronicleEndpointError {
-    /// The caller named another projection session.
     WrongSession,
-    /// The caller selected a score Chronicle did not offer.
     UnsupportedScore,
-    /// The caller requested a resource absent from this observation.
     NoSuchResource,
-    /// The caller tried to replace the observation non-monotonically.
     InvalidRevision,
 }
 
-/// Why a Distillery Chronicle shelfmark could not be honored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChronicleShelfmarkError {
-    /// The envelope is malformed or names another projection.
     Invalid(String),
-    /// The shelfmark does not contain the Chronicle board input.
     MissingBoardInput,
-    /// The cited authority generation differs from this endpoint.
     GenerationMismatch {
-        /// Generation cited by the shelfmark.
         expected: String,
-        /// Generation emitted by the resolved Chronicle endpoint.
         found: String,
     },
 }
@@ -129,23 +97,14 @@ impl std::fmt::Display for ChronicleEndpointError {
 
 impl std::error::Error for ChronicleEndpointError {}
 
-/// The shared Distillery observation behind its admitted Chronicle endpoints.
-///
-/// A resident owns this observer for the lifetime of its board and observation
-/// tick. Carrier reconnects create fresh [`ChronicleEndpoint`] values from it,
-/// retaining the current snapshot and one honest contiguous diff without
-/// sharing a caller's admitted session.
 #[derive(Clone)]
 pub struct ChronicleObserver(Arc<Mutex<ChronicleObservation>>);
 
 impl ChronicleObserver {
-    /// Read the current board and receipt stream into a new shared observation.
     pub fn new(board: &JobBoard, receipts: &[ResidentReceipt], version: ChronicleRevision) -> Self {
         Self::new_at_tick(board, receipt_tick(receipts), version)
     }
 
-    /// Read the current board and explicit observation tick into a new shared
-    /// observation.
     pub fn new_at_tick(
         board: &JobBoard,
         observation_tick: u64,
@@ -159,10 +118,6 @@ impl ChronicleObserver {
         )))
     }
 
-    /// Bind a newly admitted endpoint to this retained observation.
-    ///
-    /// The session remains endpoint-local. It is never retained in the shared
-    /// observation or copied from an earlier carrier connection.
     pub fn endpoint(&self, session: ProjectionSession) -> ChronicleEndpoint {
         ChronicleEndpoint {
             observer: self.clone(),
@@ -171,11 +126,6 @@ impl ChronicleObserver {
         }
     }
 
-    /// Replace the observed board and receipts with a later same-epoch state.
-    ///
-    /// When the scene's stable tables remain unchanged, this retains exactly
-    /// one replayable diff. A topology change intentionally discards that
-    /// history so reconnecting carriers receive a snapshot instead.
     pub fn observe(
         &self,
         board: &JobBoard,
@@ -185,7 +135,6 @@ impl ChronicleObserver {
         self.observe_at_tick(board, receipt_tick(receipts), version)
     }
 
-    /// Replace the observed board with a later explicit observation tick.
     pub fn observe_at_tick(
         &self,
         board: &JobBoard,
@@ -211,7 +160,6 @@ impl ChronicleObserver {
         Ok(())
     }
 
-    /// The latest product-owned materialization version.
     pub fn revision(&self) -> ChronicleRevision {
         self.state().version
     }
@@ -223,7 +171,6 @@ impl ChronicleObserver {
     }
 }
 
-/// One session-bound view of a shared Chronicle observation.
 pub struct ChronicleEndpoint {
     observer: ChronicleObserver,
     session: ProjectionSession,
@@ -231,7 +178,6 @@ pub struct ChronicleEndpoint {
 }
 
 impl ChronicleEndpoint {
-    /// Read a board and receipt stream into the caller's admitted session.
     pub fn new(
         session: ProjectionSession,
         board: &JobBoard,
@@ -241,8 +187,6 @@ impl ChronicleEndpoint {
         Self::new_at_tick(session, board, receipt_tick(receipts), version)
     }
 
-    /// Read a board and explicit observation tick into the caller's admitted
-    /// session.
     pub fn new_at_tick(
         session: ProjectionSession,
         board: &JobBoard,
@@ -252,9 +196,6 @@ impl ChronicleEndpoint {
         ChronicleObserver::new_at_tick(board, observation_tick, version).endpoint(session)
     }
 
-    /// Read an unauthenticated local observation under Distillery's default id.
-    ///
-    /// A carrier host should bind its negotiated session with [`Self::new`].
     pub fn with_default_session(
         board: &JobBoard,
         receipts: &[ResidentReceipt],
@@ -263,8 +204,6 @@ impl ChronicleEndpoint {
         Self::with_default_session_at_tick(board, receipt_tick(receipts), version)
     }
 
-    /// Read an unauthenticated local observation with an explicit tick under
-    /// Distillery's default id.
     pub fn with_default_session_at_tick(
         board: &JobBoard,
         observation_tick: u64,
@@ -278,7 +217,6 @@ impl ChronicleEndpoint {
         )
     }
 
-    /// The offered request for this session.
     pub fn request(&self) -> ProjectionRequest {
         ProjectionRequest {
             version: ProtocolVersion::V1,
@@ -287,23 +225,14 @@ impl ChronicleEndpoint {
         }
     }
 
-    /// The caller-owned state version currently being served.
     pub fn revision(&self) -> ChronicleRevision {
         self.observer.revision()
     }
 
-    /// The resolved authority generation cited by a Chronicle shelfmark.
-    ///
-    /// The current endpoint contract carries this as the explicit numeric
-    /// generation stamped into [`Score::generation`]. A checkpoint hash cannot
-    /// be claimed here because W0/W1 observations do not retain an accepted
-    /// mesh `RetentionCheckpoint` identity.
     pub fn dataset_generation(&self) -> String {
         self.observer.revision().generation.to_string()
     }
 
-    /// Cite the current Chronicle board so another endpoint can reconstitute
-    /// it and check that the authority has not moved.
     pub fn shelfmark(&self) -> ShelfmarkV1 {
         let mut shelfmark = ShelfmarkV1::new(CHRONICLE_SHELFMARK_PROJECTION);
         shelfmark.inputs.insert(
@@ -316,21 +245,14 @@ impl ChronicleEndpoint {
         shelfmark
     }
 
-    /// Verify a cited Chronicle against this endpoint's current board.
     pub fn verify_shelfmark(&self, shelfmark: &ShelfmarkV1) -> Result<(), ChronicleShelfmarkError> {
         verify_chronicle_shelfmark(shelfmark, &self.dataset_generation())
     }
 
-    /// The product-free timeline score supplied to the scene solver.
     pub fn score(&self) -> Score {
         self.observer.state().score.clone()
     }
 
-    /// Replace this source's observation with a strictly later same-epoch one.
-    ///
-    /// When job identities retain their stable scene slots, the endpoint keeps
-    /// one contiguous diff. A changed topology returns a snapshot on resume:
-    /// a source may not relabel old item slots merely to manufacture a replay.
     pub fn observe(
         &mut self,
         board: &JobBoard,
@@ -340,7 +262,6 @@ impl ChronicleEndpoint {
         self.observe_at_tick(board, receipt_tick(receipts), version)
     }
 
-    /// Replace this source's observation with a strictly later explicit tick.
     pub fn observe_at_tick(
         &mut self,
         board: &JobBoard,
@@ -536,9 +457,6 @@ fn materialize(
     }
 }
 
-/// Verify a Chronicle shelfmark against an independently observed board
-/// generation. The caller supplies the found authority generation because the
-/// envelope layer does not own the board or its resolver.
 pub fn verify_chronicle_shelfmark(
     shelfmark: &ShelfmarkV1,
     found_generation: &str,
@@ -558,11 +476,6 @@ pub fn verify_chronicle_shelfmark(
     verify_chronicle_shelfmark_input(input, found_generation)
 }
 
-/// Build the Distillery-owned shelfmark input for one host-composed dataset.
-///
-/// The authority record is opaque here so a combined Chronicle can cite, for
-/// example, Distillery's board and Djinn's resident log separately while both
-/// retain the same input semantics.
 pub fn chronicle_shelfmark_input(
     authority_record: impl Into<String>,
     generation: impl Into<String>,
@@ -579,7 +492,6 @@ pub fn chronicle_shelfmark_input(
     }
 }
 
-/// Verify one host-composed Chronicle input against its resolved generation.
 pub fn verify_chronicle_shelfmark_input(
     input: &ShelfmarkInputV1,
     found_generation: &str,
@@ -606,10 +518,6 @@ fn receipt_tick(receipts: &[ResidentReceipt]) -> u64 {
 }
 
 fn score_for(jobs: &[&Job], tick: u64, generation: u64) -> Score {
-    // Chronicle cards are substantially taller than the generic timeline's
-    // default row gap. Keep the observation tick on the shared time axis, but
-    // give coincident jobs enough vertical pitch to remain individually
-    // legible in a viewer that honors the score positions.
     let mut score = Score::new(Arrangement::Timeline(Timeline {
         row_gap: CHRONICLE_CARD_ROW_GAP,
         ..Timeline::default()
@@ -1095,9 +1003,6 @@ mod tests {
             )
             .expect("later observation");
 
-        // This is a fresh endpoint value, as a carrier factory makes after a
-        // reconnect. Its admitted session is local, while its state is the
-        // resident-owned observer that survived the first value.
         let mut reconnected = observer.endpoint(session.clone());
         assert_eq!(
             reconnected.poll_notice().expect("reconnect bell"),

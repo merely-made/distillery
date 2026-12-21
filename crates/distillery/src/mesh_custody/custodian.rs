@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! [`MeshCustody`] over the installed custodian (persona document D52):
-//! the headless host calls it as app `distillery`, like every other app.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,12 +9,8 @@ use personae::{DeviceKeyProvider, DeviceKeypair, IdentityError, IdentityProvider
 
 use super::{CustodyError, MESH_DEVICE_LABEL, MeshCustody, MeshDocuments, this_device_document};
 
-/// The app name the host connects to the custodian as.
 pub const CUSTODY_APP: &str = "distillery";
 
-/// What the host declares: the custody route, status, the lock watch the
-/// client keeps, and the device-key and document operations, for the one
-/// device label [`MESH_DEVICE_LABEL`].
 pub fn declaration() -> AppDeclaration {
     AppDeclaration {
         routes: vec![NamePattern::exact(CUSTODY_ROUTE)],
@@ -45,7 +32,6 @@ pub fn declaration() -> AppDeclaration {
     }
 }
 
-/// This device's mesh keys and documents, asked of the custodian.
 pub struct CustodianMesh {
     identity: Arc<CustodyIdentity>,
     device_name: Option<String>,
@@ -53,8 +39,6 @@ pub struct CustodianMesh {
 }
 
 impl CustodianMesh {
-    /// Over a connected custody identity. `device_name` names this machine
-    /// only if it has no device identity yet.
     pub fn new(identity: Arc<CustodyIdentity>, device_name: Option<String>) -> Self {
         Self {
             identity,
@@ -63,7 +47,6 @@ impl CustodianMesh {
         }
     }
 
-    /// The custody identity underneath.
     pub fn identity(&self) -> &CustodyIdentity {
         &self.identity
     }
@@ -117,8 +100,6 @@ impl MeshCustody for CustodianMesh {
             .map_err(identity_error)
     }
 
-    /// Lists this device's `mesh` author and carrier keys (D34) until one
-    /// publish succeeds, then reads the documents and picks this device's.
     fn documents(&self) -> Result<MeshDocuments, CustodyError> {
         let persona = self.persona().0;
         if !self.published.load(Ordering::SeqCst) {

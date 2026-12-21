@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A strict GGUF reader: header, metadata, tensor table, tensor data decoded
-//! to `f32`. An import format at the edge; nothing here executes.
-//!
-//! Every length read from the file is bounded by the size of the file before
-//! anything is allocated, and a tensor type outside [`TensorType`] is refused
-//! by name. The design follows the reader in eidola-ai/qwen3-burn (MIT OR
-//! Apache-2.0); the block layouts are those of llama.cpp (MIT). The code is
-//! this crate's own.
-
 mod blocks;
 mod convert;
 
@@ -24,7 +9,6 @@ use std::io::{Read, Seek, SeekFrom};
 use crate::infer::InferError;
 
 const MAGIC: [u8; 4] = *b"GGUF";
-/// More metadata entries or tensors than any model carries.
 const MAX_ENTRIES: u64 = 1 << 20;
 const MAX_DIMS: u32 = 4;
 const MAX_NESTING: u8 = 2;
@@ -33,7 +17,6 @@ fn bad(detail: impl Into<String>) -> InferError {
     InferError::InvalidWeights(format!("gguf: {}", detail.into()))
 }
 
-/// A metadata value, with the integer and float widths folded together.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Unsigned(u64),
@@ -78,7 +61,6 @@ impl Value {
     }
 }
 
-/// The tensor encodings this reader decodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TensorType {
     F32,
@@ -111,7 +93,6 @@ impl TensorType {
         })
     }
 
-    /// `(values, bytes)` of one block.
     pub fn block(self) -> (u64, u64) {
         match self {
             Self::F32 => (1, 4),
@@ -124,7 +105,6 @@ impl TensorType {
         }
     }
 
-    /// The name llama.cpp gives the type.
     pub fn name(self) -> &'static str {
         match self {
             Self::F32 => "F32",
@@ -139,19 +119,15 @@ impl TensorType {
     }
 }
 
-/// One row of the tensor table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TensorInfo {
-    /// Dimensions in GGUF order: the reverse of the PyTorch shape.
     pub dims: Vec<u64>,
     pub kind: TensorType,
-    /// Bytes from the start of the file.
     pub offset: u64,
     pub values: u64,
     pub bytes: u64,
 }
 
-/// A parsed GGUF file over its source.
 pub struct Gguf<R> {
     source: R,
     version: u32,
@@ -161,7 +137,6 @@ pub struct Gguf<R> {
 
 struct Cursor<'a, R> {
     source: &'a mut R,
-    /// The length of the file: no count read from it may exceed this.
     length: u64,
 }
 
@@ -179,7 +154,6 @@ impl<R: Read> Cursor<'_, R> {
     fn u64(&mut self) -> Result<u64, InferError> {
         Ok(u64::from_le_bytes(self.bytes()?))
     }
-    /// A count of things at least `each` bytes long, which the file must hold.
     fn count(&mut self, each: u64) -> Result<usize, InferError> {
         let count = self.u64()?;
         if count
@@ -218,7 +192,6 @@ impl<R: Read> Cursor<'_, R> {
                     return Err(bad("arrays nest too deeply"));
                 }
                 let element = self.u32()?;
-                // Strings and arrays carry at least a u64; the rest one byte.
                 let count = self.count(if matches!(element, 8 | 9) { 8 } else { 1 })?;
                 let mut values = Vec::with_capacity(count);
                 for _ in 0..count {
@@ -235,8 +208,6 @@ impl<R: Read> Cursor<'_, R> {
 }
 
 impl<R: Read + Seek> Gguf<R> {
-    /// Read the header, metadata and tensor table, and check that the bytes
-    /// of every tensor lie inside the file.
     pub fn open(mut source: R) -> Result<Self, InferError> {
         let io = |error: std::io::Error| bad(error.to_string());
         let length = source.seek(SeekFrom::End(0)).map_err(io)?;
@@ -353,8 +324,6 @@ impl<R: Read + Seek> Gguf<R> {
         &self.tensors
     }
 
-    /// The values of a tensor as `f32`, in the element order of the file.
-    /// Refuses a tensor larger than `limit` bytes as stored.
     pub fn read_f32(&mut self, name: &str, limit: u64) -> Result<Vec<f32>, InferError> {
         let info = self
             .tensors

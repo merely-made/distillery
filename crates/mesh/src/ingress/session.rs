@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use muniment::Backend;
 use p2panda_core::cbor::{decode_cbor_strict, encode_cbor};
 use std::sync::{Arc, Mutex, atomic::Ordering};
@@ -84,8 +78,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> RecordIngress<B> {
         let mut stream = super::budget::BudgetStream::new(stream, &self.counters);
         let limits = self.config.policy.limits.clamped();
         let hello = notochord::read_frame(&mut stream, limits.max_hello_bytes).await?;
-        // Sample owner time after the bounded hello read. Check and reserve the
-        // policy's admitted-session count atomically, separately from raw slots.
         let (reply, principal, lease) = {
             let mut count = self.admitted.lock().unwrap();
             let (reply, outcome) = notochord::admit(

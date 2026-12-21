@@ -1,16 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-
-"""Reference fixtures for the Inkling 2 Mini checkpoint reader (inkling-body P1).
-
-Expert weights are decoded by transformers' own load-time operation and the
-tokenizer is the reference's. Run with the reference environment (D16):
-
-    python reference_inkling.py MODEL_DIR OUTPUT_JSON
-"""
 import hashlib
 import json
 from pathlib import Path
@@ -23,7 +10,6 @@ from safetensors import safe_open
 from transformers import AutoTokenizer
 from transformers.core_model_loading import Inkling2LoopDequantizeExperts, Interleave
 
-# (layer, expert): NVFP4 layers 0 to 19, MXFP8 layers 20 to 23.
 SAMPLES = [(0, 0), (7, 127), (19, 64), (20, 5), (23, 127)]
 TEXTS = [
     "The capital of France is",
@@ -51,7 +37,6 @@ def sha256(path):
 
 
 def bits(tensor):
-    """The little-endian bf16 bytes of a tensor the reference made."""
     assert tensor.dtype == torch.bfloat16
     return tensor.contiguous().view(torch.int16).numpy().tobytes()
 

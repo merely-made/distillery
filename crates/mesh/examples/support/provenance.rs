@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Resolve exact external package identities from the compiled workspace lock.
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -26,9 +18,6 @@ struct LockPackage {
     dependencies: Vec<String>,
 }
 
-/// Return exact selected package identities from the compiled workspace lock.
-/// Each requested name must be reachable from `mere-mesh` in the lock graph and resolve
-/// to exactly one git-sourced package entry.
 pub fn selected_git_packages(lock: &[u8], names: &[&str]) -> Result<Vec<Value>> {
     let lock = std::str::from_utf8(lock)?;
     let lock: Lockfile = toml::from_str(lock)?;
@@ -46,8 +35,6 @@ pub fn selected_git_packages(lock: &[u8], names: &[&str]) -> Result<Vec<Value>> 
         .into());
     }
 
-    // Networking is supplied through Stickleback, so validate the selected
-    // dependency closure rather than assuming the network crate is direct.
     let root_index = lock
         .package
         .iter()
@@ -91,10 +78,6 @@ pub fn selected_git_packages(lock: &[u8], names: &[&str]) -> Result<Vec<Value>> 
             );
         }
 
-        // A direct root selection wins over unrelated versions elsewhere in
-        // the workspace. Cargo's dependency string binds version/source when
-        // the name alone is ambiguous. Delegated libraries must be unique in
-        // the reachable closure.
         let direct = roots[0]
             .dependencies
             .iter()

@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Where a checkpoint's tensor bytes come from: a safetensors file on disk, or
-//! the layer library's pieces (`library_source`). The checkpoint and the head
-//! file keep their tensor tables; a source only hands back bytes as stored.
-
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -23,28 +13,21 @@ const HEADER_LIMIT: u64 = 16 * 1024 * 1024;
 
 pub(super) type Tensors = BTreeMap<String, TensorInfo>;
 
-/// Bytes of named tensors, as stored.
 pub(super) trait TensorSource: Send {
-    /// Fill `out` with bytes `range` of tensor `name`, whose table entry is
-    /// `info`; `range` counts from the tensor's first byte.
     fn read_into(&mut self, name: &str, info: &TensorInfo, range: Range<usize>, out: &mut [u8])
     -> Result<(), InferError>;
 
-    /// The head file's source and table, or an error when there is none.
     fn draft(&mut self) -> Result<(Box<dyn TensorSource>, Tensors), InferError>;
 }
 
-/// A safetensors file, read by seeking.
 pub(super) struct FileSource {
     file: File,
     data_start: u64,
-    /// The directory the head file is looked for in.
     directory: Option<std::path::PathBuf>,
     draft_name: &'static str,
 }
 
 impl FileSource {
-    /// The length prefix and header, before the first tensor.
     pub(super) fn header_bytes(&self) -> u64 {
         self.data_start
     }
@@ -70,9 +53,6 @@ impl TensorSource for FileSource {
     }
 }
 
-/// Open a safetensors file and check that its data is one gapless run of its
-/// tensors, each its declared size. `directory` is where a head file is
-/// looked for later; `label` names the file in errors.
 pub(super) fn open_safetensors(
     path: &Path,
     directory: Option<&Path>,
@@ -98,8 +78,6 @@ pub(super) fn open_safetensors(
     Ok((source, tensors))
 }
 
-/// The table of a safetensors header whose data takes `data_bytes`, refused
-/// unless the tensors fill the data exactly, in order, without gaps.
 pub(super) fn gapless(header: &[u8], data_bytes: u64, label: &str) -> Result<Tensors, InferError> {
     let metadata: Metadata = serde_json::from_slice(header).map_err(bad_weights)?;
     let mut infos: Vec<(String, TensorInfo)> =

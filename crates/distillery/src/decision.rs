@@ -1,36 +1,14 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One model decision over an esp provider (agent harness brief, section 2;
-//! decision-driver D4, D7, D10).
-//!
-//! The offered operations are one JSON Schema. It is compiled into the
-//! provider's output grammar, so the model can only produce a decision the
-//! schema admits; the text is then parsed and checked against the schema
-//! again before it is returned. Generation is greedy, and the recorded token
-//! IDs replay to the same decision. Chat templating happens above this seam:
-//! `prompt` is already rendered. This module knows nothing of who asks or of
-//! what a decision authorizes.
-
 use esp::infer::Image;
 use esp::infer::provider::GenerationCheckpoint;
 use esp::infer::schema::{grammar_from_schema, validate_against_schema};
 use esp::infer::{GenerationRequest, InferError, InferenceProvider};
 use serde_json::Value;
 
-/// A decision and the record that reproduces it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelDecision {
-    /// The decision, parsed and checked against the offered operations.
     pub value: Value,
-    /// The provider's model and loader, as its capability names them.
     pub provider: String,
-    /// Tokens the model generated, forced syntax included.
     pub tokens: u64,
-    /// Request, prompt IDs and generated IDs; enough to replay the turn.
     pub checkpoint: GenerationCheckpoint,
 }
 
@@ -76,12 +54,6 @@ fn finish(
     })
 }
 
-/// Ask `provider` for one decision among `operations`.
-///
-/// # Errors
-/// When the schema is outside the supported subset, the provider refuses
-/// constrained or checkpointed generation, generation fails, or the decision
-/// does not finish within `max_tokens`.
 pub fn decide(
     provider: &dyn InferenceProvider,
     prompt: &str,
@@ -91,12 +63,6 @@ pub fn decide(
     decide_until(provider, prompt, operations, max_tokens, &|| false)
 }
 
-/// [`decide`], stopping at a token boundary once `stop` returns true. A
-/// stopped turn is [`InferError::Interrupted`], never a fragment.
-///
-/// # Errors
-/// As [`decide`], and when `stop` ends generation before the decision is
-/// complete.
 pub fn decide_until(
     provider: &dyn InferenceProvider,
     prompt: &str,
@@ -107,13 +73,6 @@ pub fn decide_until(
     decide_until_with_images(provider, prompt, &[], operations, max_tokens, stop)
 }
 
-/// [`decide_until`] for a prompt that places `images`, one placeholder each in
-/// order. The decision's record keeps each image's size and hash, never its
-/// pixels.
-///
-/// # Errors
-/// As [`decide_until`], and when the provider cannot take images or the
-/// prompt's placeholders and the images differ in number.
 pub fn decide_until_with_images(
     provider: &dyn InferenceProvider,
     prompt: &str,
@@ -135,15 +94,10 @@ pub fn decide_until_with_images(
     finish(provider, operations, checkpoint)
 }
 
-/// Why a [`ModelDecider`] produced no decision, in terms a caller that does
-/// not name esp can act on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DecideError {
-    /// The operations or the request are outside what this model path serves.
     Unsupported(String),
-    /// The model's output is not a decision among the offered operations.
     Invalid(String),
-    /// Generation failed or did not finish.
     Failed(String),
 }
 
@@ -164,13 +118,6 @@ pub use inkling::streamed_blob_id;
 #[cfg(feature = "inference-inkling")]
 pub use inkling::inkling_gpu_decider;
 
-/// Load a decoder from its config, tokenizer and safetensors bytes onto the
-/// first discrete GPU, else the first integrated one, and bind it to `render`. The rendered prompt is taken
-/// literally; `template_eos` names an end-of-turn token the base config
-/// lacks. The placement the runtime bound is part of the provider identity.
-///
-/// # Errors
-/// When no discrete or integrated adapter would be bound or the decoder does not load.
 #[cfg(feature = "inference-gpu")]
 pub fn gpu_decider(
     config: &[u8],
@@ -204,13 +151,6 @@ pub fn gpu_decider(
     )
 }
 
-/// Re-derive a decision from its recorded checkpoint. The provider prefills
-/// the recorded prompt and token IDs and checks them against the grammar; no
-/// model choice is made again.
-///
-/// # Errors
-/// When the checkpoint does not belong to `operations`, is incomplete, or its
-/// tokens violate the grammar or decode to different text.
 pub fn replay(
     provider: &dyn InferenceProvider,
     operations: &Value,
@@ -219,12 +159,6 @@ pub fn replay(
     replay_with_images(provider, operations, recorded, &[])
 }
 
-/// [`replay`] of a decision made with images. `images` must be the recorded
-/// ones, pixels included: the record keeps only each image's size and hash,
-/// and a different, missing or extra image is refused.
-///
-/// # Errors
-/// As [`replay`], and when `images` differ from the recorded ones.
 pub fn replay_with_images(
     provider: &dyn InferenceProvider,
     operations: &Value,
@@ -262,8 +196,6 @@ mod tests {
     use std::ops::ControlFlow;
     use std::sync::Mutex;
 
-    /// Emits a fixed decision one byte per token and consults `stop` before
-    /// each token, as a checkpointing provider does.
     struct Typist {
         capability: ModelCapability,
         emitted: Mutex<usize>,

@@ -1,22 +1,12 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Declared, inert chat templates. Strings are literal data, never programs.
-
 use super::{BoundModelSession, GenerationRequest, InferError, InferenceProvider, ModelCapability};
 use eidetic::typed::TypedPayload;
 use eidetic::{ManifestId, SchemaRef};
 use serde::{Deserialize, Serialize};
 use std::ops::ControlFlow;
 
-/// The only template grammar understood by this renderer.
 pub const PROMPT_TEMPLATE_SCHEMA: &str = "esp.prompt-template/v1";
 const PROMPT_TEMPLATE_SCHEMA_PAYLOAD: &[u8] = br#"{"format":"mere-native","schema_id":"esp.prompt-template/v1","body":{"version":1,"description":"Literal role delimiters, beginning and end of sequence, context delimiters and generation stops for a single answering turn.","required":["schema","bos","eos","system","user","assistant","system_prompt","context","stop"],"additional_properties":false}}"#;
 
-/// Literal delimiters around a role's content.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoleTemplate {
@@ -24,10 +14,6 @@ pub struct RoleTemplate {
     pub suffix: String,
 }
 
-/// A total template for a system instruction, optional context and one ask.
-/// BOS is inserted once at the start. EOS is a generation stop, never appended
-/// to the unfinished assistant turn. Tokenizer postprocessing must not add BOS
-/// again; the library loader disables it when it binds the template.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PromptTemplate {
@@ -71,7 +57,6 @@ impl PromptTemplate {
         Ok(())
     }
 
-    /// No interpolation occurs inside content, including delimiter-looking text.
     pub fn render(&self, question: &str, context: &str) -> Result<String, InferError> {
         self.validate()?;
         if question.trim().is_empty() {
@@ -106,8 +91,6 @@ impl PromptTemplate {
     }
 }
 
-/// Actor-compatible wrapper: renders a raw question and executes only against
-/// the exact bound session and the exact template bytes loaded from Eidetic.
 pub struct SessionProvider<P> {
     bound: BoundModelSession<P>,
     template: PromptTemplate,
@@ -127,7 +110,6 @@ impl<P: InferenceProvider> SessionProvider<P> {
                 "max_tokens must be greater than zero".into(),
             ));
         }
-        // Validate the exact hash before announcing a ready provider.
         bound.prepare(GenerationRequest::default(), &template_bytes)?;
         Ok(Self {
             bound,
@@ -150,9 +132,6 @@ impl<P: InferenceProvider> SessionProvider<P> {
         rendered.prompt = self.template.render(&request.prompt, context)?;
         zeroize::Zeroize::zeroize(&mut rendered.context);
         rendered.max_tokens = request.max_tokens.min(self.max_tokens);
-        // Grammar acceptance terminates constrained documents. Template stops
-        // must not truncate their JSON strings. Explicit caller stops remain
-        // in the request and are refused by the constrained decoder.
         if rendered.output_grammar.is_none() {
             for stop in self.template.stops() {
                 if !rendered.stop.contains(&stop) {
@@ -174,12 +153,7 @@ impl<P: InferenceProvider> InferenceProvider for SessionProvider<P> {
         commit: &mut dyn FnMut(&super::provider::GenerationCheckpoint) -> Result<(), InferError>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<super::provider::GenerationCheckpoint, InferError> {
-        // Resume with the exact saved request, including seed and stops.
         let prepared = match resume {
-            // The record holds no pixels: the caller's images stand in and
-            // are checked against the record where the provider resumes. The
-            // caller's acceptance rule is carried; the provider checks it
-            // against the recorded one (inkling-body D44).
             Some(checkpoint) => self.bound.prepare(
                 GenerationRequest {
                     images: request.images.clone(),

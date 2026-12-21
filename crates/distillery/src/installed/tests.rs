@@ -13,7 +13,6 @@ use crate::RetentionSettings;
 const MESH: [u8; 32] = [0xD1; 32];
 const PROTECTION: &str = "released by the test custodian";
 
-/// A test lane holding only the attested mesh key.
 fn released(seed: u8) -> Arc<dyn IdentityProvider> {
     Arc::new(attested::Release::issue([seed; 32]).into_provider())
 }
@@ -122,8 +121,6 @@ fn the_personal_mesh_is_derived_stably_and_is_not_the_author_or_the_transport() 
         "a derived mesh id must not drift across opens: nothing stores it"
     );
 
-    // A different profile is a different personal mesh, which is what makes
-    // the derivation safe to do without asking.
     let other = ProfileId("burner".into());
     InstalledAuthority::configure(directory.path(), other).unwrap();
     let burner =
@@ -136,8 +133,6 @@ async fn binding_requires_mesh_and_device_facts_from_the_caller() {
     bind_loopback(0x64).await;
 }
 
-/// A host running its works in a `LocalSet` on a multi-thread runtime, as
-/// Graphshell's resident tests do, binds an attested resident.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_attested_resident_binds_inside_a_local_set() {
     tokio::task::LocalSet::new().run_until(bind_loopback(0x65)).await;
@@ -181,7 +176,6 @@ async fn bind_loopback(seed: u8) {
         })
         .await
         .unwrap();
-    // The settings' loopback bind reaches the endpoint (long-runs L2).
     let sockets = resident.transport().carrier().bound_sockets();
     assert!(
         !sockets.is_empty() && sockets.iter().all(|s| s.ip().is_loopback()),
@@ -194,8 +188,6 @@ async fn bind_loopback(seed: u8) {
     resident.shutdown().await.unwrap();
 }
 
-/// A custody that knows its persona's master key and nothing else, as a
-/// machine that holds no master (D41) knows it.
 struct MasterOnly([u8; 32]);
 
 impl MeshCustody for MasterOnly {
@@ -218,8 +210,6 @@ impl MeshCustody for MasterOnly {
 
 #[test]
 fn the_personal_mesh_id_is_fixed_by_the_persona_alone() {
-    // Computed apart: Ed25519 from a seed of 0x1e, its did:key, the
-    // version 5 UUID, then blake3's derive_key under the context.
     const MASTER: &str = "acdb0e29743f0ccb8686d0a104cb96e05abefec1538765e7595869f7dc8c49aa";
     const ID: &str = "d215648e49f8eeb6f24901e47f0a8bb4f07930e40c5772fd9816da42008624ed";
     let directory = tempfile::tempdir().unwrap();
@@ -229,7 +219,6 @@ fn the_personal_mesh_id_is_fixed_by_the_persona_alone() {
     assert_eq!(hex(held.master_public_key()), MASTER);
     assert_eq!(hex(held.personal_mesh_id().unwrap()), ID);
 
-    // A machine with no master finds the same mesh.
     let custody = Arc::new(MasterOnly(held.master_public_key()));
     let listed = InstalledAuthority::open_custody(directory.path(), custody, PROTECTION).unwrap();
     assert_eq!(hex(listed.personal_mesh_id().unwrap()), ID);
@@ -238,7 +227,6 @@ fn the_personal_mesh_id_is_fixed_by_the_persona_alone() {
         Err(InstalledError::NotAttested)
     ));
 
-    // Negative control: another persona is another mesh.
     let other = InstalledAuthority::open(directory.path(), released(0x1f), PROTECTION).unwrap();
     assert_ne!(hex(other.personal_mesh_id().unwrap()), ID);
 }

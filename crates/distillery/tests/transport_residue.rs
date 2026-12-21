@@ -1,23 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! What a bound Distillery lane keeps of the persona's master (vault lock
-//! rulings 2, 24, 44 and 92): castellan's residue tracker, included by path, in one
-//! process.
-//!
-//! Distillery opens no vault. This fixture supplies only the attested mesh
-//! key, not a retained signer or a live custodian. The installed authority
-//! binds the resident over it. The armed window covers rebuilding that release and
-//! binding; after it, nothing may hold the master, live or freed uncleared.
-//! The transport identity, the mesh author key since ruling 92, must still
-//! be live: that shows the instrument sees the transport's key, and that the
-//! transport is the released key and not the master.
-//!
-//! No libtest harness: the allocator is process-wide.
-
 #[path = "support/attested.rs"]
 mod attested;
 #[path = "support/residue.rs"]
@@ -109,7 +89,6 @@ fn main() {
     arm();
     phase(1);
     let root = dir.path().to_path_buf();
-    // Spawned, so the task's frames are heap allocations the tracker sees.
     let task = runtime.spawn(async move { bind(&root, release).await });
     let resident = runtime.block_on(task).unwrap();
     phase(2);
@@ -130,7 +109,6 @@ fn main() {
         if transport_live { "yes" } else { "no" }
     );
 
-    // The lane still works without the vault: the host answers as the author.
     assert_eq!(
         resident.authority().host().me(),
         Ed25519Keypair::from_seed(transport).public_key().to_bytes(),

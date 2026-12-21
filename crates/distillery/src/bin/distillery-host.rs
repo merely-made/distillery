@@ -1,40 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! `distillery-host`: a resident Distillery host started from a TOML file.
-//!
-//! ```text
-//! distillery-host --settings host.toml            run until Ctrl-C
-//! distillery-host --settings host.toml --check    print the effective settings
-//! ```
-//!
-//! The file is written by a person; see `distillery-host.example.toml` beside
-//! this source for every key. Unknown keys are refused. `--check` reads the
-//! file, binds nothing, and prints the identity source and the carrier key
-//! other hosts list under `[discovery] peers`, or says custody is locked or
-//! unreachable.
-//!
-//! The identity is `[identity] source = "custodian"`: the host connects to
-//! the installed custodian as app `distillery` and takes this device's keys
-//! and documents from it (persona document D52). The custodian must speak as
-//! `profile`. `source = "seed-file"` reads a master seed from disk and is
-//! accepted only in builds with the `seed-identity` feature, for tests and
-//! fixtures.
-//!
-//! A host started while the custodian is locked or not running stays up,
-//! off the network, and asks again every `identity.retry_secs` until it
-//! answers; `identity.wait_for_custody = false` makes it exit instead.
-//!
-//! On start the host prints one `listening` line with its carrier key, its
-//! author key, its persona's did:key, the mesh id and a ticket. Other hosts
-//! name this persona in `accept_personas` by that did:key; `--check` prints
-//! it too, with the personas this host accepts. A peer listing this host needs the carrier key
-//! and one of the addresses in the ticket; the port is chosen by the system
-//! each run unless `port` is set.
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -90,7 +53,6 @@ fn main() -> ExitCode {
 }
 
 async fn run(settings: HostSettings) -> Result<(), AppError> {
-    // D62: a host the custodian does not answer waits for it, off the network.
     let mut last = String::new();
     let started = app::start_when_custody_answers(&settings, |error| {
         let said = error.to_string();

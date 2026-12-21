@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Contiguous resident decoder stages. Transport and lease authority belong
-//! to the host; a stage owns only its layer weights and transient KV cache.
-//! The wire between stages is protocol v2 (`wire`).
-
 mod layers;
 pub mod wire;
 
@@ -23,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use super::{DecoderConfig, WeightFormat};
 use crate::infer::InferError;
 
-/// Half-open absolute layer range. Adjacent stages cover the model once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LayerRange {
@@ -42,9 +31,6 @@ impl LayerRange {
     }
 }
 
-/// Available layer memory after the host reserves shared weights, KV for the
-/// chosen context, activation buffers and backend overhead. Device ids must
-/// be distinct authenticated personal-device identities.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StageCapacity {
     pub device: [u8; 32],
@@ -57,9 +43,6 @@ pub struct StageAssignment {
     pub range: LayerRange,
 }
 
-/// Runtime weights plus the complete context's KV payload for one layer.
-/// Hosts must separately reserve shared weights, activations, allocator and
-/// backend overhead. These are tensor payload counts, not process RSS limits.
 pub fn layer_resident_bytes(
     config: &DecoderConfig,
     format: WeightFormat,
@@ -79,8 +62,6 @@ pub fn layer_resident_bytes(
                 detail: "only f32 expert execution is qualified".into(),
             });
         }
-        // Reserve the complete bank, and the larger dense MLP for a hybrid
-        // configuration when its dense width exceeds that bank.
         let bank = h
             .saturating_mul(3)
             .saturating_mul(
@@ -133,8 +114,6 @@ pub fn layer_resident_bytes(
     .map_err(|_| InferError::InvalidConfig("stage resident payload size overflow".into()))
 }
 
-/// Assign contiguous ranges without oversubscribing a device. Costs are
-/// runtime resident weight sizes, not compressed disk artifact sizes.
 pub fn assign_ranges(
     costs: &[u64],
     devices: &[StageCapacity],
@@ -176,23 +155,16 @@ pub fn assign_ranges(
     ))
 }
 
-/// Synchronous actor-thread seam. A host transports bounded hidden states;
-/// every fresh generation/resume starts at zero and rebuilds all stage KV.
 pub trait StageExecutor: std::fmt::Debug + Send + Sync {
-    /// Hosts supplying remote stages must bind their complete chain to the
-    /// exact session being loaded. Bare decoder stages have no session owner.
     fn session_id(&self) -> Option<&str> {
         None
     }
-    /// Complete model chains return last-position f32 logits. Individual
-    /// layer stages used below the host protocol return hidden states.
     fn returns_logits(&self) -> bool {
         false
     }
     fn forward(&self, hidden: Tensor<3>, start: usize) -> Result<Tensor<3>, InferError>;
 }
 
-/// Tensor type exposed to host stage adapters without a separate Burn edge.
 pub type StageHidden = Tensor<3>;
 
 #[cfg(test)]

@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Delivering a job's inputs inside its run, with a record of each.
-
 use std::time::{Duration, Instant};
 
 use mesh::{BlobRef, JobControl, JobId, JobSpec, LeaseActivity};
@@ -14,23 +6,8 @@ use crate::mesh_host::courier::BlobCourier;
 use crate::mesh_host::delivery::{Delivery, DeliveryLog, DeliveryOutcome};
 use crate::mesh_host::host::BlobSpace;
 
-/// Input names that carry a manifest: a JSON list of [`BlobRef`]s, each a
-/// piece to deliver. A job holds at most 32 named inputs, far fewer than a
-/// stage's weight pieces, so one manifest names any number of them.
 pub const PIECES_INPUT: &str = "pieces";
 
-/// Bring every input a job names onto this device, then say so.
-///
-/// Called **inside** the spawned run, after the lease is granted: fetching
-/// before the grant spends bandwidth on races the device may lose. Transfer
-/// time is therefore lease time, which is exactly why the run reports
-/// [`LeaseActivity::Fetching`] while it happens — a downloading device and a
-/// stalled one must not look the same to the ring.
-///
-/// Progress is whole blobs: bytes of finished inputs against all the bytes
-/// the inputs name. The transport reports no bytes inside one fetch. Each
-/// input's outcome lands on `log`; the next tick turns it into a step. An
-/// owner reclaim stops the fetch at the next `cancel_poll`.
 pub async fn deliver_inputs(
     job: JobId,
     spec: &JobSpec,
@@ -106,8 +83,6 @@ async fn fetch_one(
         _ = cancelled => None,
         found = courier.fetch_reported(blob, from) => Some(found),
     };
-    // A failure here is deliberately not fatal: `run_job` will fail on the
-    // missing input with the error that says so precisely.
     match result {
         None => {
             record(log, job, blob, DeliveryOutcome::Cancelled { attempts: 0 }, started);
@@ -119,7 +94,6 @@ async fn fetch_one(
             record(log, job, blob, DeliveryOutcome::Delivered { from, attempts }, started);
             true
         },
-        // No lane, nothing tried: nothing to record.
         Some(Ok(report)) if report.attempts == 0 => false,
         Some(Ok(report)) => {
             let outcome = DeliveryOutcome::Failed {
@@ -140,8 +114,6 @@ async fn fetch_one(
     }
 }
 
-/// The pieces a delivered manifest names. A manifest that cannot be read is
-/// treated as naming nothing; the stage then fails on its missing piece.
 async fn manifest_pieces(blobs: &dyn BlobSpace, manifest: &BlobRef) -> Vec<BlobRef> {
     match blobs.as_source().fetch(manifest).await {
         Ok(Some(bytes)) => serde_json::from_slice(&bytes).unwrap_or_default(),

@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A published Qwen3 GGUF converted and run beside the original checkpoint
-//! (inkling-body P1g). Needs both on disk:
-//!
-//! `ESP_QWEN3_DIR=/path/to/Qwen3-0.6B ESP_QWEN3_GGUF=/path/to/file.gguf cargo test --release -p esp --features decoder,gguf --test gguf_qwen3 -- --ignored --nocapture`
-
 use std::path::{Path, PathBuf};
 
 use esp::infer::decoder::DecoderProvider;
@@ -55,20 +44,17 @@ fn a_published_gguf_converts_tokenizes_and_generates_as_the_original() {
     let converted = tempfile::tempdir().unwrap();
     esp::infer::gguf::convert_to_directory(&source, converted.path(), 8 << 30).unwrap();
 
-    // The config says the same model.
     let config = |directory: &Path| -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(directory.join("config.json")).unwrap()).unwrap()
     };
     let (ours, theirs) = (config(converted.path()), config(&original));
     for (key, value) in ours.as_object().unwrap() {
-        // 1000000 and 1000000.0 are one number.
         match (value.as_f64(), theirs[key].as_f64()) {
             (Some(a), Some(b)) => assert_eq!(a, b, "config {key}"),
             _ => assert_eq!(value, &theirs[key], "config {key}"),
         }
     }
 
-    // The rebuilt tokenizer encodes and decodes as the original does.
     let tokenizer = |directory: &Path| tokenizers::Tokenizer::from_file(directory.join("tokenizer.json")).unwrap();
     let (ours, theirs) = (tokenizer(converted.path()), tokenizer(&original));
     let mut tokens = 0;
@@ -87,7 +73,6 @@ fn a_published_gguf_converts_tokenizes_and_generates_as_the_original() {
     }
     println!("tokenizer: {} texts, {tokens} tokens, identical", TEXTS.len());
 
-    // The same next-token choice, and how far the scores moved.
     let prompt = "<|im_start|>user\nWhat is the capital of France? Answer in one word.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
     let ours = provider(converted.path(), "gguf").with_literal_prompt();
     let theirs = provider(&original, "original").with_literal_prompt();

@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The custodian identity (persona document D52): the host connects to the
-//! installed custodian as app `distillery`, declaring what it uses, and
-//! takes this device's keys and documents from it.
-
 use std::sync::Arc;
 
 use castellan_client::custody_identity::CustodyIdentity;
@@ -16,7 +6,6 @@ use ostiary::app_admission::configured_app_endpoint;
 use super::{AppError, HostSettings, InstalledAuthority};
 use crate::mesh_custody::{CUSTODY_APP, CustodianMesh, MeshCustody, declaration};
 
-/// Connect as app `distillery` and check the profile custody speaks as.
 fn connect(settings: &HostSettings) -> Result<Arc<CustodyIdentity>, AppError> {
     let endpoint = settings
         .identity
@@ -49,7 +38,6 @@ fn mesh(settings: &HostSettings, identity: Arc<CustodyIdentity>) -> CustodianMes
     CustodianMesh::new(identity, settings.identity.device_name.clone())
 }
 
-/// This device's carrier key, which peers list, and its persona's master key.
 pub fn keys(settings: &HostSettings) -> Result<([u8; 32], [u8; 32]), AppError> {
     let custody = mesh(settings, connect(settings)?);
     let key = custody.carrier_keypair().map_err(|error| {
@@ -61,7 +49,6 @@ pub fn keys(settings: &HostSettings) -> Result<([u8; 32], [u8; 32]), AppError> {
     Ok((carrier, custody.master_public_key()))
 }
 
-/// The installed authority over this device's keys in custody.
 pub async fn open(settings: &HostSettings) -> Result<InstalledAuthority, AppError> {
     let owned = settings.clone();
     let identity = tokio::task::spawn_blocking(move || connect(&owned))

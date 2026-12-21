@@ -1,69 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! eidetic-recall — the browsing-derivation rehearsal bin (plan slices E2-E4).
-//!
-//! Ingests real browser data into `BrowsingTrace` codicils in a fjall store,
-//! mints the lexical trail index from them, and answers from the terminal:
-//! recall ("where did I read about X?"), the recent corridor, time windows,
-//! co-occurrence, and the fast-column reports. The proof surface for
-//! "derive useful information from your own browsing" until the shell
-//! adopts it.
-//!
-//! ```text
-//! eidetic-recall --db <dir> ingest-bookmarks <file> [--owner <tag>]
-//! eidetic-recall --db <dir> ingest-history <jsonl> [--owner <tag>]
-//! eidetic-recall --db <dir> index                  # (re-)mint the trail index
-//! eidetic-recall --db <dir> search <query> [n]     # BM25 recall
-//! eidetic-recall --db <dir> embed-index            # mint the vector index (BERT)
-//! eidetic-recall --db <dir> recall <query> [n]     # fused BM25 + vector recall
-//! eidetic-recall --db <dir> report                 # top domains + visits/day
-//! eidetic-recall --db <dir> corridor [n]
-//! eidetic-recall --db <dir> window <start_ms> <end_ms>
-//! eidetic-recall --db <dir> co <url-a> <url-b>
-//! eidetic-recall --db <dir> stats
-//! ```
-//!
-//! Build this example with the `recall-example` feature.
-//! `embed-index` and `recall` load a separately supplied sentence-embedding
-//! model from `--model-dir` (default `models/all-MiniLM-L6-v2`, relative to
-//! the working directory) on Burn's CPU backend, or the WGPU backend with
-//! `--backend wgpu`; the minted `VectorIndex` codicil persists
-//! through eidetic's typed layer, and `recall` fuses the lexical and vector
-//! rankings by reciprocal rank (the E4 seam, both engines live).
-//!
-//! The index lives beside the store at `<db>.index` (override with
-//! `--index <dir>`); it is derived state — `index` re-mints it from the
-//! trace corpus, and `search` re-mints automatically when an index format
-//! mismatch refuses the on-disk one.
-//!
-//! **Bookmarks**: any Chrome/Chromium `Bookmarks` JSON or Netscape bookmark
-//! HTML export (every browser's "export bookmarks" menu emits one of these).
-//!
-//! **History**: one JSON object per line, each an `ImportedHistoryVisitItem`
-//! (the import crate's interchange type — no new vocabulary). Browsers keep
-//! history in SQLite, so a one-liner exports it; Firefox example:
-//!
-//! ```text
-//! sqlite3 places.sqlite "SELECT json_object(
-//!   'page', json_object('canonical_url', p.url, 'normalized_title', p.title,
-//!     'raw_url', NULL, 'raw_title', NULL, 'favicon_url', NULL),
-//!   'visit_id', CAST(v.id AS TEXT),
-//!   'visited_at_unix_secs', CAST(v.visit_date/1000000 AS INTEGER),
-//!   'visit_count_hint', p.visit_count,
-//!   'transition', NULL,
-//!   'referring_url', (SELECT p2.url FROM moz_historyvisits v2
-//!     JOIN moz_places p2 ON p2.id = v2.place_id WHERE v2.id = v.from_visit),
-//!   'session_context', NULL)
-//! FROM moz_historyvisits v JOIN moz_places p ON p.id = v.place_id
-//! ORDER BY v.visit_date;" > history.jsonl
-//! ```
-//!
-//! (Copy `places.sqlite` out of the profile first if Firefox is running.)
-
 use eidetic::import::{
     HistoryTransitionKind, ImportedBookmarkItem, ImportedHistoryVisitItem, ImportedPageSeed,
     parse_bookmark_items,
@@ -81,11 +15,8 @@ use esp::embed::VectorIndex;
 use esp::embed::provider::EmbeddingProvider;
 use muniment::FjallStore;
 
-/// Texts per embedding batch (CPU-friendly).
 const EMBED_BATCH: usize = 16;
 
-/// Events per stored trace segment when ingesting (large imports become a
-/// series of traces, not one giant codicil).
 const SEGMENT: usize = 512;
 
 fn page_of(seed: &ImportedPageSeed) -> PageRef {
@@ -95,8 +26,6 @@ fn page_of(seed: &ImportedPageSeed) -> PageRef {
     }
 }
 
-/// Bookmarks carry no traversal order — they land as `Imported` origin
-/// events at their creation time, sorted.
 fn events_from_bookmarks(items: &[ImportedBookmarkItem]) -> Vec<TraceEvent> {
     let mut events: Vec<TraceEvent> = items
         .iter()
@@ -113,9 +42,6 @@ fn events_from_bookmarks(items: &[ImportedBookmarkItem]) -> Vec<TraceEvent> {
     events
 }
 
-/// History visits keep their real traversal kind where the source recorded
-/// one (the trace-level provenance already says "imported"); referrers
-/// become `from` pages.
 fn transition_of(kind: Option<&HistoryTransitionKind>) -> TraceTransition {
     match kind {
         Some(HistoryTransitionKind::Link) => TraceTransition::LinkClick,
@@ -145,7 +71,6 @@ fn events_from_history(items: &[ImportedHistoryVisitItem]) -> Vec<TraceEvent> {
     events
 }
 
-/// Chunk chronological events into SEGMENT-sized traces.
 fn traces_from_events(owner: &str, events: Vec<TraceEvent>) -> Vec<BrowsingTrace> {
     events
         .chunks(SEGMENT)
@@ -173,7 +98,6 @@ fn print_event(e: &TraceEvent) {
     );
 }
 
-/// (Re-)mint the trail index from the stored trace corpus.
 fn mint_index(memory: &BrowsingMemory, index_dir: &str) -> Result<TrailIndex, String> {
     let traces: Vec<&BrowsingTrace> = memory.traces().collect();
     let index = TrailIndex::rebuild(index_dir, traces.iter().copied())
@@ -181,9 +105,6 @@ fn mint_index(memory: &BrowsingMemory, index_dir: &str) -> Result<TrailIndex, St
     Ok(index)
 }
 
-/// Distinct pages across the corpus, url → text to embed (title when known,
-/// the url itself otherwise; first-seen title wins, matching the window
-/// read's rule).
 fn distinct_pages(memory: &BrowsingMemory) -> Vec<(String, String)> {
     let mut by_url = std::collections::BTreeMap::new();
     for trace in memory.traces() {
@@ -199,8 +120,6 @@ fn distinct_pages(memory: &BrowsingMemory) -> Vec<(String, String)> {
     by_url.into_iter().collect()
 }
 
-/// Deduplicate a ranked hit list down to a URL ranking (first occurrence
-/// keeps the rank — the trail index has one document per *visit*).
 fn url_ranking(hits: &[eidetic_search::Hit]) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     hits.iter()
@@ -213,9 +132,6 @@ fn load_provider(model_dir: &str, backend: &str) -> Result<Box<dyn EmbeddingProv
     let t = std::time::Instant::now();
     let provider: Box<dyn EmbeddingProvider> = match backend {
         "cpu" => esp::embed::bert::load_cpu(model_dir),
-        // A command-line tool owns no renderer, so it boots a device of its
-        // own: the first discrete GPU, as `load_wgpu` itself did before it
-        // took the caller's device.
         "wgpu" => esp::embed::bert::load_wgpu(
             model_dir,
             esp::embed::bert::Device::wgpu(esp::embed::bert::DeviceKind::DiscreteGpu(0)),
@@ -230,7 +146,6 @@ fn load_provider(model_dir: &str, backend: &str) -> Result<Box<dyn EmbeddingProv
     Ok(provider)
 }
 
-/// The newest stored vector-index codicil, if any.
 async fn load_vector_index(store: &mut FjallStore) -> Result<Option<VectorIndex<String>>, String> {
     let manifests = esp::embed::persistence::list_from_eidetic::<String>(store)
         .await
@@ -243,8 +158,6 @@ async fn load_vector_index(store: &mut FjallStore) -> Result<Option<VectorIndex<
         .map_err(|e| format!("load vector index: {e}"))
 }
 
-/// Open the index; on an index format mismatch, re-mint from the corpus
-/// (the index is derived state — refusal then re-mint is the contract).
 async fn open_or_mint(store: &mut FjallStore, index_dir: &str) -> Result<TrailIndex, String> {
     match TrailIndex::open(index_dir) {
         Ok(index) => Ok(index),
@@ -428,7 +341,6 @@ async fn run() -> Result<(), String> {
             let n = rest.get(2).and_then(|s| s.parse().ok()).unwrap_or(10);
             let pool = n.max(20);
 
-            // Lexical half.
             let trail = open_or_mint(&mut store, &index_dir).await?;
             let hits = trail
                 .search(query, pool)
@@ -439,7 +351,6 @@ async fn run() -> Result<(), String> {
                 .filter_map(|h| h.title.clone().map(|t| (h.url.clone(), t)))
                 .collect();
 
-            // Vector half.
             let Some(vector_index) = load_vector_index(&mut store).await? else {
                 return Err("no vector index yet — run `embed-index` first".to_string());
             };
@@ -452,7 +363,6 @@ async fn run() -> Result<(), String> {
                 .map_err(|e| format!("nearest: {e:?}"))?;
             let vector: Vec<String> = nearest.iter().map(|(url, _)| url.clone()).collect();
 
-            // The E4 seam, both engines live.
             let fused = fuse(&lexical, &vector, 60.0, (1.0, 1.0));
             println!(
                 "{} fused hit(s) for {query:?} (lexical + vector):",

@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The Inkling body joined to the shared drafting step (inkling-body P5, D40
-//! to D42, D51) on the small model in `fixtures/inkling_tiny`, on the CPU.
-//! Under exact match a run with the head placed on the CPU commits what a run
-//! with it off commits, through the provider and the plain loop. The small
-//! random head is rarely right, so a wrapper that drafts the known
-//! continuation proves the accepting path on the real rewind and row read.
-
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,8 +12,6 @@ use esp::infer::provider::GenerationCheckpoint;
 use esp::infer::{GenerationRequest, InferError, InferenceProvider};
 use tokenizers::Tokenizer;
 
-/// Rows read together against one at a time: a batch-size difference, as in
-/// `inkling_tiny_rewind.rs`.
 const ROWS_TOLERANCE: f32 = 1e-5;
 
 fn directory() -> PathBuf {
@@ -37,7 +22,6 @@ fn json(name: &str) -> serde_json::Value {
     serde_json::from_slice(&std::fs::read(directory().join(name)).unwrap()).unwrap()
 }
 
-/// The reference prompt (40 ids) and its 12-token greedy continuation.
 fn reference() -> (Vec<u32>, Vec<u32>) {
     let reference = json("reference.json");
     let ids = |key: &str| -> Vec<u32> { serde_json::from_value(reference[key].clone()).unwrap() };
@@ -48,7 +32,6 @@ fn words(ids: &[u32]) -> String {
     ids.iter().map(|id| format!("t{id}")).collect::<Vec<_>>().join(" ")
 }
 
-/// Words `t0` to `t36`, one per id the model scores.
 fn tokenizer() -> Tokenizer {
     let vocab: Vec<String> = (0..37).map(|i| format!("\"t{i}\": {i}")).collect();
     let json = format!(
@@ -59,8 +42,6 @@ fn tokenizer() -> Tokenizer {
     Tokenizer::from_bytes(json.as_bytes()).unwrap()
 }
 
-/// The small model with the head at `draft`; with the image fixture's
-/// placeholder id when `image` is set.
 fn model(draft: DraftPlacement, image: bool) -> InklingModel {
     let mut config = json("config.json");
     if image {
@@ -90,7 +71,6 @@ fn images() -> Vec<Image> {
         .collect()
 }
 
-/// As `inkling_image_provider.rs`: each image's run of placeholders as one.
 const IMAGE_PROMPT: &str = "t13 t23 t0 t32 t7 t1 t11 t5 t36 t35 t0 t20 t21 t28 t36 t35 t13 t0 t30 t33 t2 t16";
 
 fn request(prompt: String, max_tokens: usize, temperature: f32, images: Vec<Image>) -> GenerationRequest {
@@ -99,14 +79,12 @@ fn request(prompt: String, max_tokens: usize, temperature: f32, images: Vec<Imag
         max_tokens,
         temperature,
         top_p: (temperature > 0.0).then_some(0.95),
-        // 42 samples the end token first on the reference prompt.
         seed: (temperature > 0.0).then_some(7),
         images,
         ..Default::default()
     }
 }
 
-/// A run of `request` paused once `at` tokens are committed.
 fn pause<M: Body>(provider: &DecoderProvider<M>, request: &GenerationRequest, at: usize) -> GenerationCheckpoint {
     let n = Cell::new(0);
     let mut commit = |cp: &GenerationCheckpoint| -> Result<(), InferError> {
@@ -116,9 +94,6 @@ fn pause<M: Body>(provider: &DecoderProvider<M>, request: &GenerationRequest, at
     provider.generate_checkpointed(request, None, &mut commit, &mut || n.get() >= at).unwrap()
 }
 
-/// `drafted` pauses at every boundary and resumes to `off`'s whole run, and
-/// its whole run equals `off`'s. A pause made by `off` resumes under
-/// `drafted` too (D44: off and exact replay each other).
 fn every_boundary<A: Body, B: Body>(off: &DecoderProvider<A>, drafted: &DecoderProvider<B>, request: &GenerationRequest) -> usize {
     let whole = off.generate_checkpointed(request, None, &mut |_| Ok(()), &mut || false).unwrap();
     let ours = drafted.generate_checkpointed(request, None, &mut |_| Ok(()), &mut || false).unwrap();
@@ -223,9 +198,6 @@ fn largest(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
 }
 
-/// One `read_rows` of a checked block against reading its ids one at a time,
-/// and its last row against `read` of the same ids; at starts inside and past
-/// both windows.
 #[test]
 fn rows_read_together_agree_with_rows_read_one_at_a_time() {
     let (prompt, continuation) = reference();
@@ -249,7 +221,6 @@ fn rows_read_together_agree_with_rows_read_one_at_a_time() {
         singly_worst = singly_worst.max(largest(&rows, &one_at_a_time));
         last_worst = last_worst.max(largest(&rows[7 * vocab..], &last));
         assert_eq!(model.position(&together), start + 8);
-        // The head's context the row read keeps drafts as the single reads' does.
         let anchor = all[start + 8];
         let (a, b) = (Body::draft(&model, &together, anchor, &mut argmax).unwrap(), Body::draft(&model, &singly, anchor, &mut argmax).unwrap());
         assert_eq!(a, b, "start {start}");
@@ -283,7 +254,6 @@ fn off_drafts_nothing_and_on_drafts_once_something_is_read() {
     assert_eq!((counts.reads, counts.rows, counts.drafts, counts.drafted), (1, 2, 1, drafted.len()));
 }
 
-/// How the wrapper's drafts relate to the known run.
 #[derive(Clone, Copy, Debug)]
 enum Mode {
     Right,
@@ -291,9 +261,6 @@ enum Mode {
     Wrong,
 }
 
-/// The Inkling model with a drafter that reads its guesses from `script` (the
-/// prompt then the tokens of a run made without drafting). Reads, rows and
-/// rewinds are the model's own.
 struct Scripted {
     inner: InklingModel,
     script: Vec<u32>,
@@ -356,10 +323,6 @@ impl Body for Scripted {
     }
 }
 
-/// Drafts that are right make reads drop while the tokens stay those of a
-/// run without drafting; wrong or partly right drafts are dropped through the
-/// model's rewind. Greedy and seeded, through the plain loop and, at every
-/// pause boundary, the provider.
 #[test]
 fn right_drafts_are_accepted_with_fewer_reads_and_the_same_tokens() {
     let (prompt, _) = reference();
@@ -379,9 +342,6 @@ fn right_drafts_are_accepted_with_fewer_reads_and_the_same_tokens() {
             let tokens = generate_ids_with(&body, &prompt, max_new, body.eos_token_ids(), &mut picker(), &mut |_| std::ops::ControlFlow::Continue(()));
             assert_eq!(tokens, expected, "{mode:?}, seed {seed:?}");
             let counts = counters.counts();
-            // The prompt is one read; every later read commits one token and
-            // the drafts accepted after it. The loop reads after each token
-            // but the last it may choose.
             let steps = counts.reads - 1;
             let advanced = if tokens.len() == max_new { tokens.len() - 1 } else { tokens.len() };
             println!(
@@ -397,7 +357,6 @@ fn right_drafts_are_accepted_with_fewer_reads_and_the_same_tokens() {
             }
         }
 
-        // The provider pauses inside accepted runs and inside dropped ones.
         let off_provider = provider(model(DraftPlacement::Off, false));
         for mode in [Mode::Right, Mode::RightFor(3)] {
             let request = request(words(&prompt), 16, if seed.is_some() { 0.85 } else { 0.0 }, vec![]);

@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use esp_test_support::decoder as fixture;
 
 use eidetic::typed::{TypedPayload, save_typed};
@@ -54,7 +48,6 @@ fn a_model_row_loads_its_exact_template_and_runs_a_bound_request() {
         let mut template =
             PromptTemplate::from_bytes(include_bytes!("../templates/smollm2-instruct-v1.json"))
                 .unwrap();
-        // Short literal turns fit the synthetic model's 16-token context.
         template.system_prompt.clear();
         template.user.prefix = "t1 ".into();
         template.user.suffix = " t2 ".into();

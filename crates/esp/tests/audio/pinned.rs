@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Rows of `esp::audio::AUDIO_MODELS_MANIFEST` for the real-model tests, and the
-//! check that the files in a directory are the ones a row pins.
-
-// Each test crate that includes this file uses a different subset.
 #![allow(dead_code)]
 
 use std::io::Read;
@@ -17,7 +7,6 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-/// Row `id` of the manifest.
 pub fn manifest_row(id: &str) -> Result<Value> {
     let manifest: Value = serde_json::from_str(esp::audio::AUDIO_MODELS_MANIFEST)?;
     manifest["models"]
@@ -27,7 +16,6 @@ pub fn manifest_row(id: &str) -> Result<Value> {
         .with_context(|| format!("no row {id} in the audio manifest"))
 }
 
-/// The file name of the row's first artifact with `role`.
 pub fn artifact_file<'a>(row: &'a Value, role: &str) -> Result<&'a str> {
     row["artifacts"]
         .as_array()
@@ -36,7 +24,6 @@ pub fn artifact_file<'a>(row: &'a Value, role: &str) -> Result<&'a str> {
         .with_context(|| format!("no artifact with the role {role}"))
 }
 
-/// The list of strings at `key`.
 pub fn strings(row: &Value, key: &str) -> Vec<String> {
     row[key]
         .as_array()
@@ -49,7 +36,6 @@ pub fn strings(row: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Fails unless every artifact of `row` is in `dir` with the row's size and SHA-256.
 pub fn assert_pinned(row: &Value, dir: &Path) -> Result<()> {
     for artifact in row["artifacts"].as_array().context("artifacts")? {
         let name = artifact["file"].as_str().context("file")?;

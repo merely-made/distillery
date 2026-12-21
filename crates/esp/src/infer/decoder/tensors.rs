@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Safetensors bytes → Burn tensors, with dtype decode.
-//!
-//! The `embed::bert::safetensors_io` pattern (validate rank/shape/bytes,
-//! decode little-endian, hand to Burn), widened for the llama-family
-//! reality: HF checkpoints in this class ship **bfloat16** (TinyLlama,
-//! Llama 3.2) or f16, so BF16/F16 decode to f32 here at the boundary.
-//! Weights live as f32 in memory regardless of the on-disk dtype;
-//! This is the legacy f32 corridor. Explicit half and packed library rows use
-//! `weight_format`, whose format is part of the session identity.
-
 use burn::tensor::{Device, Tensor, TensorData};
 use safetensors::tensor::{Dtype, TensorView};
 
@@ -39,7 +23,6 @@ fn decode_f32(dtype: Dtype, bytes: &[u8]) -> Result<Vec<f32>, InferError> {
     }
 }
 
-/// Read a tensor of known rank `D`, validating shape and decoding dtype.
 pub fn extract<const D: usize>(
     view: &TensorView<'_>,
     expected_shape: [usize; D],
@@ -65,7 +48,6 @@ pub fn extract<const D: usize>(
     ))
 }
 
-/// Read a 1-D tensor (an RmsNorm gamma).
 pub fn extract_1d(
     view: &TensorView<'_>,
     len: usize,
@@ -74,9 +56,6 @@ pub fn extract_1d(
     extract::<1>(view, [len], device)
 }
 
-/// Read a 2-D tensor in HF `[out, in]` orientation and transpose to
-/// Burn's `[in, out]` — the same transpose-at-the-boundary rule
-/// `embed::bert` documents.
 pub fn extract_2d_transposed(
     view: &TensorView<'_>,
     hf_rows_out: usize,
@@ -86,8 +65,6 @@ pub fn extract_2d_transposed(
     Ok(extract::<2>(view, [hf_rows_out, hf_cols_in], device)?.transpose())
 }
 
-/// Read a 2-D tensor as stored (an embedding lookup table, which stays
-/// `[vocab, hidden]`).
 pub fn extract_2d(
     view: &TensorView<'_>,
     rows: usize,
@@ -100,8 +77,6 @@ pub fn extract_2d(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // backend chosen per call site via Device
 
     fn f32_bytes(values: &[f32]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_le_bytes()).collect()
@@ -129,7 +104,6 @@ mod tests {
     #[test]
     fn transposed_extraction_flips_hf_orientation() {
         let device = Device::flex();
-        // HF [out=2, in=3], row-major [1 2 3 | 4 5 6].
         let bytes = f32_bytes(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         let view = TensorView::new(Dtype::F32, vec![2, 3], &bytes).unwrap();
         let t: Tensor<2> = extract_2d_transposed(&view, 2, 3, &device).unwrap();

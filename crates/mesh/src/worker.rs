@@ -1,24 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The worker's decision function.
-//!
-//! [`next_action`] is pure — board, identity, and what this host is offering
-//! *at one reading of its clock* in; one action out — so the loop is testable
-//! without networking or sleeping. The host drives it: the `mesh-peer` bin now,
-//! turnstone's compute actor later.
-//!
-//! The priority order is the whole social contract. Owner reclaim comes first
-//! and is not negotiable; keeping a lease alive comes before doing more work;
-//! finishing what you hold comes before taking on more. A device never claims
-//! work it cannot run, and never keeps work its owner has asked for back.
-//!
-//! Execution itself lives in [`crate::registry`]: one route for every wire
-//! generation.
-
 use crate::board::{Job, JobBoard, JobId, JobState};
 use crate::lease::{LeaseId, ReclaimReason};
 use crate::policy::{DeviceConditions, DevicePolicy};
@@ -27,26 +6,18 @@ use crate::registry::ResourceRegistry;
 use crate::resources::legacy_resource_id;
 use crate::spec::HostFacts;
 
-/// What this device is offering, as of one reading of its own clock.
-///
-/// The host rebuilds this each tick from fresh conditions and a fresh clock
-/// reading; nothing below the host boundary asks the OS anything.
 #[derive(Clone, Copy)]
 pub struct HostOffer<'a> {
     pub registry: &'a ResourceRegistry,
     pub facts: HostFacts,
     pub policy: &'a DevicePolicy,
     pub conditions: DeviceConditions,
-    /// This device's clock reading for the tick.
     pub now_ms: u64,
-    /// How this observer treats lease time.
     pub lease: LeasePolicy,
-    /// Jobs this device already has in flight.
     pub running: &'a [JobId],
 }
 
 impl<'a> HostOffer<'a> {
-    /// A device that is idle, unconstrained, and holding nothing, at time zero.
     pub fn new(registry: &'a ResourceRegistry, facts: HostFacts, policy: &'a DevicePolicy) -> Self {
         Self {
             registry,
@@ -59,7 +30,6 @@ impl<'a> HostOffer<'a> {
         }
     }
 
-    /// The clock reading this decision is made against.
     pub fn at(mut self, now_ms: u64) -> Self {
         self.now_ms = now_ms;
         self
@@ -80,20 +50,14 @@ impl<'a> HostOffer<'a> {
         self
     }
 
-    /// Why the owner wants the device back, if they do. Applies to work already
-    /// running, so being at capacity is deliberately not one of these.
     pub fn must_stop(&self) -> Option<ReclaimReason> {
         self.policy.withholding(&self.conditions)
     }
 
-    /// Whether this device will take on anything new right now.
     pub fn accepting(&self) -> bool {
         self.must_stop().is_none() && !self.policy.at_capacity(&self.conditions)
     }
 
-    /// Whether this device could run `job` at all: it has the adapter, the host
-    /// fits the requirements, and the owner's policy allows the resource and
-    /// its interruption promise.
     pub fn can_run(&self, job: &Job) -> bool {
         if let Some(spec) = &job.spec {
             return self.policy.accepts(spec) && self.registry.offers(spec, &self.facts);
@@ -113,44 +77,29 @@ impl<'a> HostOffer<'a> {
     }
 }
 
-/// What the worker loop should do next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerAction {
-    /// The owner wants this device back. Stop the run and author the revoke;
-    /// nothing outranks this.
     Reclaim {
         job: JobId,
         lease: LeaseId,
         reason: ReclaimReason,
     },
-    /// A held lease is due for a heartbeat. Silence is what other devices read
-    /// as a lapse, so this comes before starting anything else.
     Heartbeat { job: JobId, lease: LeaseId },
-    /// You won the claim race for `epoch`: bind yourself to the job inside the
-    /// window the author signed.
     Grant {
         job: JobId,
         epoch: u32,
         granted_at_ms: u64,
         expires_at_ms: u64,
     },
-    /// Run a job you hold (or, on an unleased job, one you won).
     Execute(JobId),
-    /// Propose yourself. Racing another device's claim is fine — the board
-    /// resolves the winner deterministically.
     Claim(JobId),
-    /// Nothing to do.
     Idle,
 }
 
-/// The next thing `me` (an author/verifying key) should do against `board`.
 pub fn next_action(board: &JobBoard, me: &[u8; 32], offer: &HostOffer<'_>) -> WorkerAction {
     next_action_with_availability(board, me, offer, &[])
 }
 
-/// Make the same pure decision with an owner-sampled list of unavailable jobs.
-/// Withdrawal suppresses new claim/grant/execute actions. Existing owner
-/// reclaim and heartbeat obligations retain their original priority.
 pub fn next_action_with_availability(
     board: &JobBoard,
     me: &[u8; 32],
@@ -163,9 +112,6 @@ pub fn next_action_with_availability(
         .map(|job| (job, job.lease_at(offer.now_ms, &offer.lease)))
         .collect();
 
-    // 1) The owner's hardware, back to the owner. Before anything else, and
-    //    regardless of the job's checkpoint class: a grace window changes how
-    //    the handoff happens, not who has authority.
     if let Some(reason) = offer.must_stop() {
         for (job, phase) in &phases {
             if phase.held_by(me)
@@ -181,7 +127,6 @@ pub fn next_action_with_availability(
         }
     }
 
-    // 2) Keep held leases alive before doing anything that takes longer.
     for (job, phase) in &phases {
         if let LeasePhase::Held {
             lease,
@@ -199,8 +144,6 @@ pub fn next_action_with_availability(
         }
     }
 
-    // 3) Finish what you hold. A leased job needs a live lease; an unleased one
-    //    keeps M2's claim-winner rule.
     for (job, phase) in &phases {
         let mine = match phase {
             LeasePhase::Unleased => {
@@ -217,7 +160,6 @@ pub fn next_action_with_availability(
         return WorkerAction::Idle;
     }
 
-    // 4) Bind yourself to a job whose claim race you have already won.
     for (job, phase) in &phases {
         let Some(epoch) = phase.open_epoch() else {
             continue;
@@ -235,9 +177,6 @@ pub fn next_action_with_availability(
         }
     }
 
-    // 5) Propose yourself for anything open you have not already claimed for
-    //    this epoch. (A one-device mesh still round-trips: self-execution stays
-    //    allowed, which keeps the smallest setup useful and the demo honest.)
     for (job, phase) in &phases {
         if !can_run(job) {
             continue;
@@ -271,8 +210,6 @@ mod tests {
 
     const MESH: [u8; 32] = [0x4d; 32];
 
-    /// One author's chained log, so tests read as a sequence of events rather
-    /// than a pile of seq/backlink bookkeeping.
     struct Log {
         keypair: Ed25519Keypair,
         seq: u32,
@@ -458,8 +395,6 @@ mod tests {
         );
     }
 
-    /// Claim → grant → execute, then the same board a moment later wants a
-    /// heartbeat instead.
     #[test]
     fn a_leased_job_is_claimed_granted_executed_and_kept_alive() {
         let mut asker = Log::new(1);
@@ -506,7 +441,6 @@ mod tests {
             WorkerAction::Execute(id)
         );
 
-        // Once it is running, the lease needs feeding, not restarting.
         let running = [id];
         assert_eq!(
             next_action(&board, &me, &offer.at(1_500).running(&running)),
@@ -543,7 +477,6 @@ mod tests {
         let board = JobBoard::fold(MESH, [&post, &claim, &grant]);
         let running = [id];
 
-        // Heartbeat is overdue, so without the owner this would be a heartbeat.
         let spare = HostOffer::new(&registry, HostFacts::cpu(4096), &policy)
             .at(30_000)
             .running(&running);
@@ -552,7 +485,6 @@ mod tests {
             WorkerAction::Heartbeat { job: id, lease }
         );
 
-        // The human comes back to the keyboard.
         let reclaimed = spare.observing(DeviceConditions::spare().in_use());
         assert_eq!(
             next_action(&board, &me, &reclaimed),
@@ -584,7 +516,6 @@ mod tests {
             granted_at_ms: 1_000,
             expires_at_ms: 61_000,
         });
-        // The second device claims only after the first lease's window ends.
         let late_claim = second.author(&MeshEvent::JobClaimed {
             job: id.0,
             at_ms: 61_000,
@@ -593,12 +524,10 @@ mod tests {
         let offer = HostOffer::new(&registry, HostFacts::cpu(4096), &policy)
             .with_lease_policy(LeasePolicy { max_skew_ms: 0 });
 
-        // While the first lease is live, the late claimant does nothing.
         assert_eq!(
             next_action(&board, &second.me(), &offer.at(20_000)),
             WorkerAction::Idle
         );
-        // Once it has expired, the second device is the eligible winner.
         assert_eq!(
             next_action(&board, &second.me(), &offer.at(61_000)),
             WorkerAction::Grant {
@@ -608,7 +537,6 @@ mod tests {
                 expires_at_ms: 121_000
             }
         );
-        // The first device's original claim is not eligible for epoch 1.
         assert_eq!(
             next_action(&board, &first.me(), &offer.at(61_000)),
             WorkerAction::Claim(id),
@@ -724,8 +652,6 @@ mod tests {
 
     #[test]
     fn heartbeat_progress_travels_from_the_control_handle() {
-        // The worker decides *when* to heartbeat; the payload comes from the
-        // run itself, so a heartbeat cannot claim progress that did not happen.
         let (handle, control) = crate::resource::JobControl::new();
         control.report(4, 10);
         control.hold_checkpoint(true);

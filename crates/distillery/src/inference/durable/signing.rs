@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The run journal signs through the mesh author (persona document D69):
-//! one author key per device signs the mesh and its journal, in this
-//! process or held elsewhere, as `mesh::wire` signs (D55). A header names
-//! the author's persona when it has one (D53).
-
 use super::*;
 use p2panda_core::operation::Builder;
 use stickleback::{NamesPersona, sign_elsewhere};
@@ -19,8 +8,6 @@ impl NamesPersona for RunExt {
     }
 }
 
-/// Sign `address` and the builder's body under `author`'s key, wherever it
-/// is. A refusal writes nothing and says why.
 pub(super) fn sign(
     author: &MeshAuthor,
     builder: Builder<RunExt>,
@@ -56,9 +43,6 @@ mod tests {
             .backlink(None)
     }
 
-    /// D53, D4: a header that names no persona keeps the bytes it had at
-    /// `d9a1076`, captured there with the keypair signing in place. The hash
-    /// is BLAKE3 over the encoded header, so equal hashes are equal bytes.
     #[test]
     fn a_header_naming_no_persona_keeps_its_bytes() {
         let author = MeshAuthor::in_process(&Ed25519Keypair::from_seed([2; 32]));
@@ -71,7 +55,6 @@ mod tests {
         assert_eq!(header.extensions.persona_key(), None);
     }
 
-    /// An author with a persona names it, and the bytes change with it.
     #[test]
     fn an_author_with_a_persona_names_it() {
         let key = Ed25519Keypair::from_seed([2; 32]);
@@ -87,8 +70,6 @@ mod tests {
         );
     }
 
-    /// D60: while the signer refuses, an append fails as a locked one does
-    /// and writes nothing; the same append succeeds once it signs again.
     #[test]
     fn a_refused_signature_writes_nothing_and_the_append_succeeds_later() {
         let key = Ed25519Keypair::from_seed([5; 32]);

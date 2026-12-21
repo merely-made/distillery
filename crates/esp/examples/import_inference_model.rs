@@ -1,10 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Explicit host-side import. The resident itself resolves local artifacts only.
 use eidetic::typed::save_typed;
 use eidetic::{ModelLibrary, PrivacyClass, ProvenanceRecord, Timestamp, TrustEnvelope};
 use esp::infer::{library::InferenceModelRow, prompt::PromptTemplate};
@@ -23,7 +16,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let template = PromptTemplate::from_bytes(&std::fs::read(&args[2])?)?;
     let config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(directory.join("config.json"))?)?;
-    // Refuse unsupported math before writing a large artifact to the library.
     esp::infer::decoder::DecoderConfig::from_json_bytes(&serde_json::to_vec(&config)?)?;
     let architecture = config["model_type"]
         .as_str()

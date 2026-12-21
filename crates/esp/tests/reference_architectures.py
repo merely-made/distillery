@@ -1,14 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-
-"""Independent Transformers fixtures; no download or model-supplied code.
-
-Run with the pinned reference environment, passing the output directory.
-Weights deliberately exercise nonzero biases and nonuniform QK norms.
-"""
 import hashlib
 import json
 from pathlib import Path

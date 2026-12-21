@@ -1,21 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-"""The published Inkling 2 Mini checkpoint run by the reference on fixed
-prompts (inkling-body P2, D15), in float32 on the CPU.
-
-The reference decodes every expert at load, 98 GB as float32. Here its expert
-module is replaced by one with the same forward pass that reads an expert
-from the file when a token is routed to it, decoding with the reference's own
-load-time operation. Everything else is the reference unchanged.
-
-    python -I reference_inkling_scores.py MODEL_DIR OUTPUT_JSON
-
-Made with torch 2.15.0, transformers 5.25.1, safetensors 0.8.0.
-"""
-
 import json
 import sys
 import time
@@ -31,9 +13,8 @@ from transformers import AutoTokenizer
 from transformers.core_model_loading import Inkling2LoopDequantizeExperts, Interleave
 
 CONTINUATION = 8
-HELD = 48  # experts kept decoded, 32 MB each
+HELD = 48
 TOP = 5
-# Fixed columns of the scores recorded beside the top ones.
 SAMPLED = [0, 1, 2, 17, 198, 1000, 4096, 31337, 65535, 100000, 150000, 199999, 200005, 200006, 200057]
 TEXTS = [
     "The capital of France is",
@@ -44,7 +25,6 @@ CHAT = [{"role": "user", "content": "Name the largest planet in the solar system
 
 
 class AsFloat32:
-    """Tells the reference's decoder which type to produce."""
 
     def get_parameter(self, _name):
         return torch.empty(0, dtype=torch.float32)
@@ -54,7 +34,6 @@ TYPES = {"U8": torch.uint8, "F32": torch.float32, "BF16": torch.bfloat16, "F8_E4
 
 
 class Source:
-    """Byte ranges of the weight file, read without mapping all 19.5 GB."""
 
     def __init__(self, path):
         self.file = open(path, "rb")
@@ -67,7 +46,6 @@ class Source:
         self.reads = 0
 
     def rows(self, name, first, count):
-        """`count` items along the first dimension, from item `first`."""
         info = self.tensors[name]
         dtype, shape = TYPES[info["dtype"]], info["shape"]
         begin, end = info["data_offsets"]
@@ -104,14 +82,11 @@ class Source:
 
 
 class PagedExperts(nn.Module):
-    """`Inkling2LoopExperts` with each expert's weights read when it is hit."""
 
     def __init__(self, config):
         super().__init__()
         self.num_experts = config.n_routed_experts
         self.act_fn = reference.Inkling2LoopSoftcappedSwiGLU(config)
-        # Unregistered, so nothing is loaded into them; the reference's
-        # initializer writes to them.
         self.gate_up_proj = torch.empty(0)
         self.down_proj = torch.empty(0)
         self.source = None

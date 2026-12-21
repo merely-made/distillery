@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Private evidence briefs in the graph owner's existing snapshot transaction.
-//! The owner must serialize graph writes and custody changes through the save;
-//! these synchronous gates alone do not provide a lock against an external
-//! custodian. Prepared deltas are never a durability acknowledgement.
-
 use crate::workshop::{Error, revalidate_acceptance, validate_private_proposal};
 use crate::workshop_destination::{
     graph_revision, identifiers, ledger_identity, ledger_identity_for, require_complete,
@@ -53,9 +42,6 @@ fn request(
     }
     encoded(&(acceptance, proposal))
 }
-// Routing contains only stable namespace/correlation identifiers. It lets the
-// human's retained note outlive the helper's private journal. These identifiers
-// are authenticated by the encryption context; changing one cannot reroute bytes.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Routing {
@@ -174,8 +160,6 @@ fn witness(request: &[u8], resource: &str) -> Result<String, Error> {
     .to_string())
 }
 
-/// Query only after fresh custody admission. A removed note does not remove its
-/// operation receipt; an exact conflicting request never receives that receipt.
 pub fn query_graph(
     graph: &Graph,
     owner: &Owner,
@@ -219,8 +203,6 @@ pub enum Preparation {
     },
 }
 
-/// Prepare a single snapshot mutation. The owner validates the candidate and
-/// atomically saves it under the same exclusive graph and custody admission.
 pub fn prepare_graph(
     graph: &Graph,
     owner: &Owner,
@@ -308,8 +290,6 @@ pub fn prepare_graph(
     })
 }
 
-/// Read the retained note only after the exact operation and its owner have
-/// been admitted. A deleted surface is not recreated from operation evidence.
 pub fn open_note(
     graph: &Graph,
     owner: &Owner,
@@ -342,9 +322,6 @@ pub fn open_note(
     String::from_utf8(clear).map_err(|_| Error::Conflict)
 }
 
-/// Read a human-owned result using only the retained graph and operation ID.
-/// No helper installation, run journal, or live helper is required. Custody and
-/// exact graph/owner admission are still required, and a deleted note stays gone.
 pub fn open_retained_note(
     graph: &Graph,
     owner: &Owner,
@@ -376,9 +353,6 @@ pub fn open_retained_note(
     Ok((receipt, note))
 }
 
-/// Open a retained result by its Resource identity, independently of helper
-/// state. Routing is only a lookup hint until both encrypted records and the
-/// original result surface are checked by the owner's private reader.
 pub fn open_result_resource(
     graph: &Graph,
     owner: &Owner,
@@ -415,8 +389,6 @@ pub fn open_result_resource(
     Ok(result)
 }
 
-/// Check both ledger and retained note in the staged candidate before the
-/// owner persists it. This is a structural check, not a storage receipt.
 pub fn verify_graph_effect(
     graph: &Graph,
     owner: &Owner,
@@ -437,7 +409,6 @@ mod tests {
     use servitor::{Cap, Mode, Subject};
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    // Deterministic test double, not a cryptographic implementation.
     struct TestProtection {
         open: AtomicBool,
     }

@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The provider's durable loop under rejection sampling (inkling-body D48,
-//! D49). Each committed token, and a terminating eos, takes one sampling
-//! position, as under exact match, so `draws` equals the committed count and
-//! the resume check is unchanged. While a step's tokens are being committed
-//! the checkpoint names where the step began; a resume rebuilds the state
-//! there, redoes the step from the same streams, refuses unless it gives the
-//! tokens already committed, and commits the rest.
-
 use std::sync::atomic::Ordering::Relaxed;
 
 use super::body::Body;
@@ -20,8 +6,6 @@ use super::rejection_step::{Rejecting, Watch, first_token, host_rows};
 use super::sample::Sampler;
 use crate::infer::provider::{Acceptance, GenerationCheckpoint, GenerationRequest, InferError};
 
-/// Refuse a step start that cannot be: under another rule, on a finished run,
-/// or outside the committed tokens.
 pub(super) fn check_step(cp: &GenerationCheckpoint, rule: Acceptance) -> Result<(), InferError> {
     match cp.step_start {
         Some(start) if rule != Acceptance::Rejection || cp.complete || start == 0 || start >= cp.token_ids.len() => {
@@ -31,7 +15,6 @@ pub(super) fn check_step(cp: &GenerationCheckpoint, rule: Acceptance) -> Result<
     }
 }
 
-/// The provider's score counters and test faults, seen from a step.
 struct Watched<'p, M: Body>(&'p DecoderProvider<M>);
 
 impl<M: Body> Watch for Watched<'_, M> {
@@ -55,8 +38,6 @@ impl<M: Body> Watch for Watched<'_, M> {
 }
 
 impl<M: Body> DecoderProvider<M> {
-    /// Continue `cp` under rejection. `prefix` is the prompt then the
-    /// committed tokens; `observer` has seen them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn generate_rejecting(
         &self,

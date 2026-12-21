@@ -1,6 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
 use super::{DecideError, ModelDecision};
 use eidetic::{Hash, ManifestId};
 use esp::infer::Image;
@@ -14,7 +11,6 @@ use serde_json::Value;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-/// Prompt renderer and the exact template whose source a model session binds.
 pub struct ChatPrompt {
     template: Arc<ChatTemplate>,
     system: String,
@@ -22,11 +18,6 @@ pub struct ChatPrompt {
     variables: Value,
 }
 
-/// Select the model's chat template and render switches from its tokenizer
-/// configuration. The output grammar independently constrains each decision.
-///
-/// # Errors
-/// Returns an error when the configuration lacks a parseable chat template.
 pub fn chat_prompt(
     tokenizer_config: &[u8],
     system: String,
@@ -41,8 +32,6 @@ pub fn chat_prompt(
     })
 }
 
-/// A prompt renderer over a template the caller already holds, for a model
-/// whose template is not in its tokenizer configuration.
 pub fn chat_prompt_from_template(
     template: ChatTemplate,
     system: String,
@@ -58,26 +47,15 @@ pub fn chat_prompt_from_template(
 }
 
 impl ChatPrompt {
-    /// The end-of-turn token used by the selected template.
     pub fn eos(&self) -> &str {
         self.template.eos()
     }
 
 
-    /// Render the authorized context with the selected system turn and request.
-    ///
-    /// # Errors
-    /// Returns the template's render or variable validation failure.
     pub fn render(&self, context: &str) -> Result<String, DecideError> {
         self.render_with_images(context, 0)
     }
 
-    /// [`Self::render`] with `images` image parts ahead of the user's text, so
-    /// the prompt carries one placeholder per image, in order. The pixels ride
-    /// in the generation request.
-    ///
-    /// # Errors
-    /// Returns the template's render or variable validation failure.
     pub fn render_with_images(&self, context: &str, images: usize) -> Result<String, DecideError> {
         let text = format!("{context}\n{}", self.ask);
         let user = if images == 0 {
@@ -92,8 +70,6 @@ impl ChatPrompt {
     }
 }
 
-/// Accepts already-rendered prompts. Preparation checks the very same template
-/// that rendered the turn. ESP owns session validation and checkpoint identity.
 struct DecisionProvider<P> {
     bound: BoundModelSession<P>,
     template: Arc<ChatTemplate>,
@@ -134,17 +110,12 @@ impl<P: InferenceProvider> InferenceProvider for DecisionProvider<P> {
     }
 }
 
-/// A provider bound to the renderer and exact artifacts used for a model decision.
 pub struct ModelDecider {
     provider: Box<dyn InferenceProvider>,
     prompt: ChatPrompt,
 }
 
 impl ModelDecider {
-    /// Bind an adapter-free provider loaded from the given content identities.
-    ///
-    /// # Errors
-    /// Returns an error if the provider cannot be bound to a valid session.
     pub fn bind<P: InferenceProvider + 'static>(
         provider: P,
         base_model_ref: ManifestId,
@@ -165,11 +136,6 @@ impl ModelDecider {
         Self::from_session(bound, prompt)
     }
 
-    /// Attach the renderer to an existing session after checking the exact
-    /// template bytes against its declared template hash.
-    ///
-    /// # Errors
-    /// Returns an error if the renderer's template differs from the session.
     pub fn from_session<P: InferenceProvider + 'static>(
         bound: BoundModelSession<P>,
         prompt: ChatPrompt,
@@ -186,10 +152,6 @@ impl ModelDecider {
         })
     }
 
-    /// Render the context and make one validated decision.
-    ///
-    /// # Errors
-    /// Returns a render, generation or operation-schema validation error.
     pub fn decide(
         &self,
         context: &str,
@@ -199,10 +161,6 @@ impl ModelDecider {
         self.decide_until(context, operations, max_tokens, &|| false)
     }
 
-    /// Make one decision with cancellation checked at token boundaries.
-    ///
-    /// # Errors
-    /// As [`Self::decide`]. An interrupted turn returns a failure.
     pub fn decide_until(
         &self,
         context: &str,
@@ -213,12 +171,6 @@ impl ModelDecider {
         self.decide_until_with_images(context, &[], operations, max_tokens, stop)
     }
 
-    /// [`Self::decide_until`] about `images`, which the user's turn shows
-    /// ahead of its text. The decision's record keeps each image's size and
-    /// hash, never its pixels.
-    ///
-    /// # Errors
-    /// As [`Self::decide_until`], and when the provider cannot take images.
     pub fn decide_until_with_images(
         &self,
         context: &str,
@@ -238,10 +190,6 @@ impl ModelDecider {
         )?)
     }
 
-    /// Revalidate the recorded tokens under this exact session and operation schema.
-    ///
-    /// # Errors
-    /// Returns an error for a different session, schema or invalid checkpoint.
     pub fn replay(
         &self,
         operations: &Value,
@@ -250,11 +198,6 @@ impl ModelDecider {
         Ok(super::replay(self.provider.as_ref(), operations, recorded)?)
     }
 
-    /// [`Self::replay`] of a decision made with images. `images` must be the
-    /// recorded ones with their pixels; any other is refused.
-    ///
-    /// # Errors
-    /// As [`Self::replay`], and when `images` differ from the recorded ones.
     pub fn replay_with_images(
         &self,
         operations: &Value,

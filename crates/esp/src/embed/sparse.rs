@@ -1,40 +1,12 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Sparse vectors — the same space as the dense one, stored by its non-zeros.
-//!
-//! A feature-hashed title has as many non-zero buckets as it has distinct
-//! token n-grams (about ten), whatever the dimension; dense pays for every
-//! bucket. [`SparseVector`] pays 8 bytes per non-zero instead, and
-//! [`SparseIndex`] is [`VectorIndex`] over it — one `nearest`, one
-//! [`SimilarityMetric`].
-//!
-//! Scores are *bit-identical* to the dense ones, not merely close: every
-//! omitted term contributes exactly `0.0` to a sum whose non-zero terms are
-//! visited in the same ascending-index order. Dense stays for the batched
-//! matmul (`index-burn`) and for model-backed providers.
-
 use serde::{Deserialize, Serialize};
 
 use crate::embed::index::{IndexError, IndexVector, VectorIndex};
 use crate::embed::provider::SimilarityMetric;
 
-/// A [`VectorIndex`] over sparse vectors.
 pub type SparseIndex<K> = VectorIndex<K, SparseVector>;
 
-/// Bytes one entry costs on the heap, before any `HashMap` overhead.
 const ENTRY_BYTES: usize = std::mem::size_of::<(u32, f32)>();
 
-/// A vector held as its non-zero `(index, weight)` pairs, ascending by index.
-///
-/// `dimensions` is carried so the vector still knows its space (the index's
-/// mismatch check, and [`Self::to_dense`]). The invariants the scoring code
-/// relies on: indices are strictly ascending and all `< dimensions`, and no
-/// stored weight is exactly `0.0`, so one vector has one sparse form. The
-/// public constructors establish all three.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SparseVector {
     dimensions: usize,
@@ -42,9 +14,6 @@ pub struct SparseVector {
 }
 
 impl SparseVector {
-    /// Build from arbitrary `(index, weight)` pairs: sorted, duplicate indices
-    /// summed, entries that sum to zero dropped, out-of-range indices rejected.
-    /// Surviving weights are taken as given — see [`Self::l2_normalize`].
     pub fn from_pairs(dimensions: usize, mut pairs: Vec<(u32, f32)>) -> Result<Self, IndexError> {
         if pairs.iter().any(|&(i, _)| i as usize >= dimensions) {
             return Err(IndexError::DimensionMismatch {
@@ -56,8 +25,6 @@ impl SparseVector {
                     .unwrap_or(0),
             });
         }
-        // Stable, so pairs at one index keep their arrival order and the sum
-        // below reproduces a dense `+=` accumulation exactly.
         pairs.sort_by_key(|&(i, _)| i);
         coalesce(&mut pairs);
         pairs.retain(|&(_, w)| w != 0.0);
@@ -67,8 +34,6 @@ impl SparseVector {
         })
     }
 
-    /// Build from pairs already sorted, coalesced and stripped of zeros. The
-    /// hot construction path; the invariants are the caller's to hold.
     pub(crate) fn from_sorted(dimensions: usize, entries: Vec<(u32, f32)>) -> Self {
         Self {
             dimensions,
@@ -76,7 +41,6 @@ impl SparseVector {
         }
     }
 
-    /// Take the non-zeros of a dense vector. Exact `0.0` entries are dropped.
     pub fn from_dense(dense: &[f32]) -> Self {
         Self {
             dimensions: dense.len(),
@@ -93,7 +57,6 @@ impl SparseVector {
         self.dimensions
     }
 
-    /// Number of stored (non-zero) entries.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -102,18 +65,14 @@ impl SparseVector {
         self.entries.is_empty()
     }
 
-    /// The stored pairs, ascending by index.
     pub fn entries(&self) -> &[(u32, f32)] {
         &self.entries
     }
 
-    /// Heap bytes this vector holds: `8 · entries` (a `(u32, f32)` each), plus
-    /// the 32-byte struct itself inline. Dense costs `4 · dimensions`.
     pub fn heap_bytes(&self) -> usize {
         self.entries.capacity() * ENTRY_BYTES
     }
 
-    /// Materialize the dense form.
     pub fn to_dense(&self) -> Vec<f32> {
         let mut dense = vec![0.0f32; self.dimensions];
         for &(i, w) in &self.entries {
@@ -122,14 +81,10 @@ impl SparseVector {
         dense
     }
 
-    /// L2 length, summed over the stored entries in ascending index order —
-    /// the same order and the same terms the dense sum sees.
     pub fn norm(&self) -> f32 {
         self.entries.iter().map(|&(_, w)| w * w).sum::<f32>().sqrt()
     }
 
-    /// Scale to unit L2 length in place. A no-op on the zero vector, matching
-    /// the dense normalizer.
     pub fn l2_normalize(&mut self) {
         let norm = self.norm();
         if norm > f32::EPSILON {
@@ -139,7 +94,6 @@ impl SparseVector {
         }
     }
 
-    /// Dot product by sorted merge.
     pub fn dot(&self, other: &Self) -> f32 {
         let (mut i, mut j) = (0usize, 0usize);
         let mut acc = 0.0f32;
@@ -159,7 +113,6 @@ impl SparseVector {
         acc
     }
 
-    /// Cosine similarity. `0.0` when either side is degenerate, as dense does.
     pub fn cosine(&self, other: &Self) -> f32 {
         let (na, nb) = (self.norm(), other.norm());
         if na <= f32::EPSILON || nb <= f32::EPSILON {
@@ -168,8 +121,6 @@ impl SparseVector {
         self.dot(other) / (na * nb)
     }
 
-    /// Euclidean distance by sorted merge: unmatched indices contribute their
-    /// own square, matched ones the squared difference.
     pub fn euclidean(&self, other: &Self) -> f32 {
         let (mut i, mut j) = (0usize, 0usize);
         let mut acc = 0.0f32;
@@ -225,7 +176,6 @@ impl IndexVector for SparseVector {
     }
 }
 
-/// Sum runs of equal indices in a sorted pair list, in place.
 fn coalesce(pairs: &mut Vec<(u32, f32)>) {
     let mut write = 0usize;
     let mut read = 0usize;
@@ -254,7 +204,6 @@ mod tests {
     fn from_pairs_sorts_coalesces_and_range_checks() {
         let v = SparseVector::from_pairs(8, vec![(5, 1.0), (1, 2.0), (5, -0.5)]).unwrap();
         assert_eq!(v.entries(), [(1, 2.0), (5, 0.5)]);
-        // A bucket that cancels exactly is not stored at all.
         let cancelled = SparseVector::from_pairs(8, vec![(3, 1.0), (3, -1.0), (6, 1.0)]).unwrap();
         assert_eq!(cancelled.entries(), [(6, 1.0)]);
         assert!(SparseVector::from_pairs(4, vec![(4, 1.0)]).is_err());

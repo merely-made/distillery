@@ -1,32 +1,12 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Who may write a run journal (persona document D68).
-//!
-//! Inside a graph's key group the host's [`RunGroupProtection`] admits.
-//! Outside one, this journal's own author is admitted, and any other author
-//! only when the mesh board's directory ([`Writers`]) resolves it to this
-//! journal's persona: a listed device, or an attested one until P5 (D58).
-//! A header that names a persona must name this one (D53). An author the
-//! directory does not know yet is refused as [`UNLISTED`] and fetched again
-//! when the directory changes.
-
 use super::*;
 use mesh::Writers;
 
-/// The refusal of an author the directory resolves to nobody, yet.
 pub(super) const UNLISTED: &str = "writer-unlisted";
 
 #[derive(Clone)]
 pub(super) struct Policy {
     pub(super) space: [u8; 32],
-    /// This journal's own author key.
     pub(super) author: [u8; 32],
-    /// This journal's persona master key and who writes for it. `None`
-    /// inside a group, whose protection admits.
     pub(super) writers: Option<([u8; 32], Writers)>,
     pub(super) group: Option<Arc<dyn RunGroupProtection>>,
     pub(super) key: Arc<Mutex<Option<Zeroizing<[u8; 32]>>>>,
@@ -53,8 +33,6 @@ impl OperationPolicy<RunExt> for Policy {
             ));
         }
         if let Some(group) = &self.group {
-            // Verify the attested writer and authenticated group envelope before
-            // insertion. Merely knowing this topic or endpoint grants nothing.
             let clear = Zeroizing::new(
                 group
                     .admit(
@@ -66,16 +44,11 @@ impl OperationPolicy<RunExt> for Policy {
             );
             let mut delta: Delta = serde_json::from_slice(&clear)
                 .map_err(|error| Reject::new("invalid-checkpoint", error.to_string()))?;
-            // The parsed suffix is not needed for admission. Clear it even if
-            // the address or parent check below refuses the operation.
             delta.tokens.zeroize();
             delta.text.zeroize();
             delta
                 .check_semantics()
                 .map_err(|error| Reject::new("checkpoint-semantics", error))?;
-            // Never persist a dangling cross-device child. A crash while
-            // catching up must leave a causally closed store that can reopen;
-            // LogSync can offer the child again after its parent is admitted.
             if let Some(parent) = &delta.parent {
                 let parent: Hash = parent
                     .parse()
@@ -108,8 +81,6 @@ impl OperationPolicy<RunExt> for Policy {
 }
 
 impl Policy {
-    /// Outside a group: this journal's own author, or a writer the
-    /// directory resolves to this journal's persona.
     fn admit_writer(&self, op: &Operation<RunExt>) -> Result<(), Reject> {
         let wrong = || {
             Reject::new(
@@ -138,8 +109,6 @@ impl Policy {
         }
     }
 
-    /// The directory as admission reads it, to tell a change that raced a
-    /// refusal.
     pub(super) fn directory_now(&self) -> Option<Arc<mesh::DeviceDirectory>> {
         self.writers.as_ref().map(|(_, writers)| writers.current())
     }

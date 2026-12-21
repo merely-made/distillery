@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 #![cfg(feature = "flora")]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -256,8 +250,6 @@ async fn signed_round_aggregates_publishes_adopts_and_replays_after_restart() {
     let aggregate = aggregate_exact(FloraRequest {
         output_name: "community aggregate".into(),
         rank_budget: round.rank_budget,
-        // Reverse arrival order deliberately; Distillery must canonicalize by
-        // the stable participant ids derived above.
         contributions: vec![bob_fixture.contribution, alice_fixture.contribution],
     })
     .unwrap();

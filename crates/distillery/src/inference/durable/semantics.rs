@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The markers an entry carries for readers that must refuse it rather than
-//! misread it (inkling-body D50). An entry holds a list: what its recall or
-//! images need, and `acceptance/rejection-v1` when the run's tokens came by
-//! rejection sampling. No marker is left out; one marker is written as the
-//! single string older entries hold, so an entry that needs no new marker
-//! keeps its bytes and older readers still read it; two or more are a list,
-//! which older readers refuse.
-
 use esp::infer::Acceptance;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -33,7 +19,6 @@ const KNOWN: [&str; 10] = [
     "recall/quoted-candidate-review-v1",
 ];
 
-/// An entry's required-semantics markers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Markers(pub(super) Vec<String>);
 
@@ -53,8 +38,6 @@ impl Markers {
         out
     }
 
-    /// Refuse a marker this reader does not know, and, beside a full
-    /// record, any list other than the one the record needs.
     pub(super) fn check(&self, record: Option<&RunRecord>) -> Result<(), String> {
         if self.0.iter().any(|m| !KNOWN.contains(&m.as_str())) {
             return Err("unsupported inference checkpoint semantics".into());
@@ -91,8 +74,6 @@ impl<'de> Deserialize<'de> for Markers {
     }
 }
 
-/// Whether the run's tokens come by rejection sampling: the rule its
-/// checkpoint names, or before any checkpoint the rule its request asks for.
 fn rejection(record: &RunRecord) -> bool {
     match &record.checkpoint {
         Some(cp) => cp.acceptance == Acceptance::Rejection,
@@ -100,7 +81,6 @@ fn rejection(record: &RunRecord) -> bool {
     }
 }
 
-/// The markers `record` needs.
 pub(super) fn required(record: &RunRecord) -> Markers {
     let mut out: Vec<String> = base(record).into_iter().map(str::to_string).collect();
     if rejection(record) {
@@ -109,9 +89,6 @@ pub(super) fn required(record: &RunRecord) -> Markers {
     Markers(out)
 }
 
-/// The marker a record needed before D50: images, else what its recall
-/// needs. Images are kept as size and hash; a reader that does not know that
-/// must refuse the entry rather than run or replay it without them.
 fn base(record: &RunRecord) -> Option<&'static str> {
     if !record.request.images.is_empty() {
         return Some(IMAGES);
@@ -206,8 +183,6 @@ mod tests {
         }
     }
 
-    /// Neither, images, rejection and both: the markers each needs, their
-    /// written form, and a trip through the journal.
     #[test]
     fn markers_for_images_rejection_both_and_neither_round_trip() {
         let none = serde_json::Value::Null;
@@ -216,7 +191,6 @@ mod tests {
             (true, Some(Acceptance::Off), vec![IMAGES], serde_json::json!(IMAGES)),
             (false, Some(Acceptance::Rejection), vec![REJECTION], serde_json::json!(REJECTION)),
             (true, Some(Acceptance::Rejection), vec![IMAGES, REJECTION], serde_json::json!([IMAGES, REJECTION])),
-            // Before any checkpoint the request's own rule counts.
             (false, None, vec![], none.clone()),
         ] {
             let mut record = record(images, rule);
@@ -241,8 +215,6 @@ mod tests {
         }
     }
 
-    /// An entry written before the list reads as it did; a reader from before
-    /// refuses an entry that needs rejection.
     #[test]
     fn old_entries_read_and_old_readers_refuse_rejection() {
         let imaged = record(true, Some(Acceptance::Off));
@@ -257,7 +229,6 @@ mod tests {
         json["required_semantics"] = serde_json::Value::Null;
         assert!(serde_json::from_value::<Delta>(json).unwrap().required_semantics.is_empty());
 
-        // The reader before D50: one optional string from a fixed set.
         #[derive(Deserialize)]
         #[allow(dead_code)]
         struct Legacy {
@@ -272,8 +243,6 @@ mod tests {
         }
     }
 
-    /// A run paused inside a rejection step and reloaded from the store,
-    /// through token entries, keeps where the step began.
     #[test]
     fn a_step_start_survives_token_entries_and_a_reload() {
         let journal = PersonaRunJournal::new(MemoryBackend::new(), [7; 32], MeshAuthor::in_process(&Ed25519Keypair::from_seed([2; 32])), [0x11; 32], Writers::default(), "a".into(), [9; 32]);
@@ -303,10 +272,8 @@ mod tests {
             entry.required_semantics = Markers::of(markers);
             assert!(entry.check_semantics().is_err(), "{markers:?}");
         }
-        // Order does not matter.
         entry.required_semantics = Markers::of(&[REJECTION, IMAGES]);
         entry.check_semantics().unwrap();
-        // A token entry, with no record, needs only known markers.
         entry.record = None;
         entry.required_semantics = Markers::of(&["future/v9"]);
         assert!(entry.check_semantics().is_err());

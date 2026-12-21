@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Immutable model sessions and adapter-loader contracts.
-//!
-//! A session binds content identities and an ordered adapter set before a
-//! request reaches an [`InferenceProvider`]. The provider remains the portable
-//! streaming execution seam; loaders build session-bound providers without
-//! mutating adapter state shared by other residents.
-
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 
@@ -20,56 +7,36 @@ use serde::{Deserialize, Serialize};
 use super::provider::{GenerationCheckpoint, SessionIdentity};
 use super::{GenerationRequest, InferError, InferenceProvider};
 
-/// One adapter selected for a session, in application order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AdapterSelection {
-    /// Content-addressed adapter manifest.
     pub manifest_ref: ManifestId,
-    /// User-selected multiplier applied after the adapter's own alpha/rank scale.
     pub scale: f32,
 }
 
-/// Immutable compatibility envelope for one loaded model session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelSession {
-    /// Content-addressed base-model manifest.
     pub base_model_ref: ManifestId,
-    /// Runtime-visible model id expected from the provider.
     pub model_id: String,
-    /// Exact tokenizer blob referenced by the base and every adapter.
     pub tokenizer_ref: ManifestId,
-    /// Hash of the prompt/chat template bytes used above the provider seam.
     pub prompt_template_hash: Hash,
-    /// Quantization contract; `None` means unquantized resident weights.
     pub quantization: Option<String>,
-    /// Exact runtime loader id.
     pub loader: String,
-    /// Ordered adapter composition selected by the user or caller.
     pub adapters: Vec<AdapterSelection>,
 }
 
-/// A request prepared against one exact [`ModelSession`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PreparedGenerationRequest {
-    /// Content identity of the session that prepared this request.
     pub session_id: ManifestId,
-    /// Full rendered prompt and sampling controls for the provider.
     pub request: GenerationRequest,
 }
 
-/// A resolved adapter manifest plus the opaque runtime artifacts it names.
 pub struct AdapterArtifact<'a> {
-    /// Manifest identity expected by the session's ordered selection.
     pub manifest_ref: ManifestId,
-    /// Loaded, schema-checked adapter manifest.
     pub manifest: &'a ModelAdapterManifest,
-    /// Runtime-specific adapter configuration bytes.
     pub config_bytes: &'a [u8],
-    /// Opaque adapter weight bytes.
     pub weight_bytes: &'a [u8],
 }
 
-/// Validation failures while constructing or using an immutable session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelSessionError(String);
 
@@ -94,7 +61,6 @@ impl From<ModelSessionError> for InferError {
 }
 
 impl ModelSession {
-    /// Validate the session's own unambiguous identity fields.
     pub fn validate(&self) -> Result<(), ModelSessionError> {
         if self.model_id.trim().is_empty() {
             return Err(ModelSessionError::new("model_id is empty"));
@@ -120,7 +86,6 @@ impl ModelSession {
         Ok(())
     }
 
-    /// Validate exact, ordered adapter manifests against this session.
     pub fn validate_adapters(
         &self,
         artifacts: &[AdapterArtifact<'_>],
@@ -185,7 +150,6 @@ impl ModelSession {
         Ok(())
     }
 
-    /// Content identity of the complete ordered session envelope.
     pub fn id(&self) -> Result<ManifestId, ModelSessionError> {
         self.validate()?;
         let bytes = serde_json::to_vec(self).map_err(|error| {
@@ -195,7 +159,6 @@ impl ModelSession {
     }
 }
 
-/// A provider bound to one immutable session envelope.
 pub struct BoundModelSession<P> {
     session: ModelSession,
     session_id: ManifestId,
@@ -203,7 +166,6 @@ pub struct BoundModelSession<P> {
 }
 
 impl<P: InferenceProvider> BoundModelSession<P> {
-    /// Bind a loaded provider after adapter compatibility has been validated.
     pub fn bind(session: ModelSession, provider: P) -> Result<Self, ModelSessionError> {
         let capability = provider.capability();
         if capability.model_id != session.model_id {
@@ -231,23 +193,18 @@ impl<P: InferenceProvider> BoundModelSession<P> {
         })
     }
 
-    /// Immutable session envelope.
     pub fn session(&self) -> &ModelSession {
         &self.session
     }
 
-    /// Content identity of [`Self::session`].
     pub fn session_id(&self) -> ManifestId {
         self.session_id
     }
 
-    /// Underlying runtime provider.
     pub fn provider(&self) -> &P {
         &self.provider
     }
 
-    /// Bind an already-rendered request to the exact template bytes used above
-    /// the provider seam.
     pub fn prepare(
         &self,
         request: GenerationRequest,
@@ -266,7 +223,6 @@ impl<P: InferenceProvider> BoundModelSession<P> {
         })
     }
 
-    /// Execute a request only when it was prepared for this exact session.
     pub fn generate_prepared(
         &self,
         prepared: &PreparedGenerationRequest,
@@ -274,7 +230,6 @@ impl<P: InferenceProvider> BoundModelSession<P> {
         self.generate_prepared_streaming(prepared, &mut |_| ControlFlow::Continue(()))
     }
 
-    /// Streaming counterpart to [`Self::generate_prepared`].
     pub fn generate_prepared_streaming(
         &self,
         prepared: &PreparedGenerationRequest,
@@ -295,7 +250,6 @@ impl<P: InferenceProvider> BoundModelSession<P> {
         Ok(())
     }
 
-    /// Exact identity used on every committed checkpoint.
     pub fn identity(&self) -> SessionIdentity {
         SessionIdentity {
             session_id: self.session_id.to_string(),
@@ -303,11 +257,6 @@ impl<P: InferenceProvider> BoundModelSession<P> {
         }
     }
 
-    /// Generate or replay checkpointed tokens in this session. Check the
-    /// session before the provider prefills or commits any token.
-    ///
-    /// # Errors
-    /// Returns an error on a session mismatch or a provider or commit failure.
     pub fn generate_prepared_checkpointed(
         &self,
         prepared: &PreparedGenerationRequest,
@@ -337,13 +286,9 @@ impl<P: InferenceProvider> BoundModelSession<P> {
     }
 }
 
-/// Runtime-specific adapter loader producing a session-bound provider.
 pub trait AdapterLoader {
-    /// Provider implementation produced by this loader.
     type Provider: InferenceProvider;
 
-    /// Load the exact ordered adapter artifacts without mutating any other
-    /// loaded session.
     fn load_session(
         &self,
         session: ModelSession,

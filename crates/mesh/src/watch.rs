@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Who hears what a mesh store accepts (persona document D70).
-//!
-//! Every write into a [`MeshStore`] goes through `accept_outcome`, whatever
-//! path brought it: sync, authoring, record ingress, a drop import. After
-//! it inserts an operation, each watcher of that operation's mesh is called
-//! with it, outside any lock the store holds. A watcher may hand back work
-//! to finish before the accept returns. Every clone of a store shares its
-//! watchers.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -23,10 +8,8 @@ use p2panda_core::Operation;
 use crate::store::MeshStore;
 use crate::wire::MeshExt;
 
-/// Work a watcher hands back, finished before the accept returns.
 pub type Heard = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// A watcher: told of each operation the store inserts on its mesh.
 pub type Watcher<B> =
     Arc<dyn Fn(&MeshStore<B>, &Operation<MeshExt>) -> Option<Heard> + Send + Sync>;
 
@@ -35,7 +18,6 @@ struct Table<B> {
     by_mesh: HashMap<[u8; 32], Vec<(u64, Watcher<B>)>>,
 }
 
-/// A store's watchers, keyed by mesh id and shared by its clones.
 pub struct Watchers<B> {
     table: Arc<Mutex<Table<B>>>,
 }
@@ -59,7 +41,6 @@ impl<B> Default for Watchers<B> {
     }
 }
 
-/// A registered watcher. Dropping it stops the watching.
 pub struct Watch {
     forget: Option<Box<dyn FnOnce() + Send + Sync>>,
 }
@@ -73,8 +54,6 @@ impl Drop for Watch {
 }
 
 impl<B: 'static> Watchers<B> {
-    /// Call `watcher` with each operation the store inserts on `mesh_id`,
-    /// until the returned [`Watch`] is dropped.
     pub fn watch(&self, mesh_id: [u8; 32], watcher: Watcher<B>) -> Watch {
         let id = {
             let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
@@ -106,8 +85,6 @@ impl<B: 'static> Watchers<B> {
 }
 
 impl<B> Watchers<B> {
-    /// Tell each watcher of `mesh_id` of `op`, and finish what they hand
-    /// back. The table's lock is released before any watcher runs.
     pub(crate) async fn tell(
         &self,
         store: &MeshStore<B>,

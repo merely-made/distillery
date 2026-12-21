@@ -1,17 +1,8 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 import init, { request_cancel, run_probe } from "./pkg/distillery_model_probe.js";
 
 let initialized;
 const trackedDevices = new Set();
 
-// wgpu 30's WebGPU backend currently panics while classifying an internal
-// browser GPU error. Preserve the browser's original error type and message in
-// the probe stream before handing it back to wgpu unchanged.
 if (navigator.gpu?.requestAdapter) {
   const requestAdapter = navigator.gpu.requestAdapter.bind(navigator.gpu);
   navigator.gpu.requestAdapter = async (...adapterArgs) => {

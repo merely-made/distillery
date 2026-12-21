@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The settings file a person writes for `distillery-host` (P6, D61, D62).
-//!
-//! TOML, because a person authors and reviews it. Unknown keys are refused.
-//! Nothing here opens a socket or a vault: parsing and validating are the
-//! whole job, so `--check` can print the effective settings on any machine.
-
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -21,7 +9,6 @@ use serde::Deserialize;
 
 use crate::mesh_host::delivery::DeliverySettings;
 
-/// A settings failure, in words a person can act on.
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
     #[error("settings file {path}: {message}")]
@@ -30,27 +17,16 @@ pub enum SettingsError {
     Invalid(String),
 }
 
-/// Everything `distillery-host` reads.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostSettings {
-    /// Where this host keeps its private state.
     pub data_root: PathBuf,
-    /// The mesh to join: 64 hex characters, the same on every device.
-    /// Absent: the personal mesh of the persona this host speaks for, which
-    /// needs no typing (persona document D56).
     #[serde(default)]
     pub mesh_id: Option<String>,
-    /// `"wildcard"` (every interface) or `"loopback"` (this machine only).
     #[serde(default = "default_bind")]
     pub bind: String,
-    /// The UDP port to listen on, so a peer's listed address survives a
-    /// restart. Absent or 0 lets the system choose one each run.
     #[serde(default)]
     pub port: Option<u16>,
-    /// The personas whose devices this host admits to its mesh (persona
-    /// document D57, D65), each as its master key's `did:key:z6Mk...`. This
-    /// host's own persona is always admitted. Empty: only its own.
     #[serde(default)]
     pub accept_personas: Vec<String>,
     pub identity: IdentitySettings,
@@ -70,36 +46,21 @@ fn default_bind() -> String {
     "wildcard".into()
 }
 
-/// Where the host's identity comes from.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IdentitySettings {
-    /// The Personae profile name this installation speaks as. The
-    /// custodian must speak as the same profile.
     pub profile: String,
-    /// `"custodian"`: this device's keys from the installed custodian
-    /// (persona document D52). `"seed-file"`, in builds with the
-    /// `seed-identity` feature only: a master seed kept on this disk, for
-    /// tests and fixtures.
     pub source: String,
-    /// The custodian's endpoint. Absent: the configured one.
     #[serde(default)]
     pub endpoint: Option<String>,
-    /// A name for this machine, used only if it has no device identity yet.
     #[serde(default)]
     pub device_name: Option<String>,
-    /// How long connecting to the custodian, and each call after it, may
-    /// take. Absent: 30 seconds.
     #[serde(default)]
     pub timeout_secs: Option<u64>,
-    /// Whether a host started while the custodian is locked or absent stays
-    /// up and waits for it (persona document D62). Absent: it waits.
     #[serde(default)]
     pub wait_for_custody: Option<bool>,
-    /// How often a waiting host asks the custodian again. Absent: 5 seconds.
     #[serde(default)]
     pub retry_secs: Option<u64>,
-    /// The seed file, for `"seed-file"`.
     #[serde(default)]
     pub path: Option<PathBuf>,
 }
@@ -136,39 +97,30 @@ impl IdentitySettings {
         }
     }
 
-    /// Whether the identity is the installed custodian.
     pub fn is_custodian(&self) -> bool {
         self.source == "custodian"
     }
 
-    /// How long a custody call may take.
     pub fn custody_timeout(&self) -> Duration {
         Duration::from_secs(self.timeout_secs.unwrap_or(30))
     }
 
-    /// Whether a host the custodian does not answer at start waits for it.
     pub fn waits_for_custody(&self) -> bool {
         self.wait_for_custody.unwrap_or(true)
     }
 
-    /// How often a waiting host asks again.
     pub fn custody_retry(&self) -> Duration {
         Duration::from_secs(self.retry_secs.unwrap_or(5))
     }
 }
 
-/// D62: peer finding is a setting.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiscoverySettings {
-    /// Look for peers on the local network.
     #[serde(default = "yes")]
     pub mdns: bool,
-    /// Known peers, by carrier key and address.
     #[serde(default)]
     pub peers: Vec<ListedPeer>,
-    /// D71: the longest this host waits before it dials again a peer whose
-    /// door refused it, in seconds.
     #[serde(default = "redial_ceiling_secs")]
     pub redial_ceiling_secs: u64,
 }
@@ -191,18 +143,13 @@ fn redial_ceiling_secs() -> u64 {
     murm_sync::REDIAL_CEILING.as_secs()
 }
 
-/// One peer a person listed.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListedPeer {
-    /// The peer's carrier key, the key its transport binds: 64 hex
-    /// characters, printed by its `--check`.
     pub key: String,
-    /// `host:port`, printed by its start-up line.
     pub addr: SocketAddr,
 }
 
-/// D57: how a delivery may run.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct CourierSettings {
@@ -235,11 +182,9 @@ impl CourierSettings {
     }
 }
 
-/// Lease terms this host applies when it reads other devices' leases.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct LeaseSettings {
-    /// Clock disagreement tolerated between devices, in milliseconds.
     pub max_skew_ms: u64,
 }
 
@@ -251,22 +196,17 @@ impl Default for LeaseSettings {
     }
 }
 
-/// The budget and the lending rules.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct DeviceSettings {
-    /// Memory this host offers to jobs, in MiB.
     pub memory_mib: u32,
-    /// Whether this host offers a GPU.
     pub gpu: bool,
     pub max_concurrent_jobs: u32,
     pub min_idle_ms: u64,
     pub min_battery_pct: u8,
     pub max_thermal_c: u16,
-    /// `"offline"`, `"metered"`, `"wifi"` or `"wired"`.
     pub min_network: String,
     pub reclaim_grace_ms: u64,
-    /// Resource ids this host will run. Empty means every registered one.
     pub allowed_resources: Vec<String>,
 }
 
@@ -314,12 +254,10 @@ impl DeviceSettings {
     }
 }
 
-/// The resident loop's cadences.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ResidentToml {
     pub tick_ms: u64,
-    /// Checkpoint cadence in seconds; `0` leaves maintenance manual.
     pub maintenance_secs: u64,
     pub blob_gc_secs: u64,
     pub collect_after_checkpoint: bool,
@@ -337,7 +275,6 @@ impl Default for ResidentToml {
 }
 
 impl HostSettings {
-    /// Read and validate a settings file.
     pub fn load(path: &Path) -> Result<Self, SettingsError> {
         let file = |message: String| SettingsError::File {
             path: path.display().to_string(),
@@ -349,8 +286,6 @@ impl HostSettings {
         Ok(settings)
     }
 
-    /// Check every value that has a rule, so a bad file fails before anything
-    /// binds.
     pub fn validate(&self) -> Result<(), SettingsError> {
         let bad = |m: String| Err(SettingsError::Invalid(m));
         self.mesh_id_bytes()?;
@@ -370,7 +305,6 @@ impl HostSettings {
         Ok(())
     }
 
-    /// The named mesh, or `None` for the persona's personal mesh.
     pub fn mesh_id_bytes(&self) -> Result<Option<[u8; 32]>, SettingsError> {
         self.mesh_id
             .as_deref()
@@ -378,8 +312,6 @@ impl HostSettings {
             .transpose()
     }
 
-    /// The master keys `accept_personas` names. A 64-hex entry is refused
-    /// with a message naming the did:key form (D65).
     pub fn accepted_personas(&self) -> Result<Vec<[u8; 32]>, SettingsError> {
         self.accept_personas.iter().map(|entry| persona_key(entry)).collect()
     }
@@ -388,13 +320,11 @@ impl HostSettings {
         self.bind == "loopback"
     }
 
-    /// The fixed listen port, if one is set (0 means system-chosen).
     pub fn listen_port(&self) -> Option<u16> {
         self.port.filter(|p| *p != 0)
     }
 }
 
-/// A persona's master key from its `did:key`.
 fn persona_key(entry: &str) -> Result<[u8; 32], SettingsError> {
     let entry = entry.trim();
     public_key_from_did_key(entry).map_err(|error| {
@@ -410,7 +340,6 @@ fn persona_key(entry: &str) -> Result<[u8; 32], SettingsError> {
     })
 }
 
-/// 64 hex characters to 32 bytes.
 pub fn hex32(text: &str, what: &str) -> Result<[u8; 32], SettingsError> {
     let text = text.trim();
     let bad = || SettingsError::Invalid(format!("{what} must be 64 hex characters"));
@@ -474,8 +403,6 @@ path = "seed.hex"
         assert!(parse(&format!("port = 70000\n{MIN}")).is_err());
     }
 
-    /// D71: the redial ceiling defaults to Murm's and a set value is carried
-    /// into the resident settings.
     #[test]
     fn the_redial_ceiling_defaults_to_murms_and_a_set_value_is_carried() {
         let ceiling = |s: &HostSettings| crate::mesh_host::app::resident_settings(s).redial_ceiling;
@@ -496,7 +423,6 @@ path = "seed.hex"
     #[test]
     fn bad_values_fail_before_anything_binds() {
         assert!(parse(&MIN.replace("0101", "zz01")).is_err());
-        // No mesh named: the persona's personal mesh (D56).
         let unnamed = MIN.lines().filter(|line| !line.starts_with("mesh_id"));
         let unnamed = parse(&unnamed.collect::<Vec<_>>().join("\n")).unwrap();
         assert_eq!(unnamed.mesh_id_bytes().unwrap(), None);
@@ -521,8 +447,6 @@ path = "seed.hex"
         assert!(parse(&MIN.replace("custodian", "vault")).is_err());
     }
 
-    /// D65: personas are named by did:key; hex is refused with a message
-    /// naming the form.
     #[test]
     fn accepted_personas_are_did_keys_and_hex_is_refused() {
         let master = personae::Ed25519Keypair::from_seed([7; 32]).public_key().to_bytes();

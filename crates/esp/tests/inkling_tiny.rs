@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The Inkling text decoder beside the reference on a small random model
-//! (inkling-body P2, D15). `reference_inkling_tiny.py` makes the fixture: the
-//! reference builds the model, writes it under the checkpoint's own names and
-//! records its scores for one prompt and its greedy continuation.
-
 use std::path::PathBuf;
 
 #[cfg(feature = "decoder-wgpu")]
@@ -16,12 +5,8 @@ use burn::tensor::{Device, Int, Tensor, TensorData};
 use esp::infer::decoder::Body;
 use esp::infer::inkling::{Checkpoint, InklingConfig, InklingModel, InklingSettings};
 
-/// The reference differs from itself by 4e-6 between a whole read and a
-/// cached one; rounding grows about a hundredfold through the model.
 const TOLERANCE: f32 = 1e-4;
 
-/// The device the checks run on: `ESP_INKLING_DEVICE=cpu` (default) or `gpu`
-/// (the discrete GPU; needs feature `decoder-wgpu`).
 fn device() -> Device {
     match std::env::var("ESP_INKLING_DEVICE").as_deref() {
         #[cfg(feature = "decoder-wgpu")]
@@ -33,8 +18,6 @@ fn device() -> Device {
     }
 }
 
-/// The settings that go with the device: the GPU's (half-float ordinary
-/// weights, experts as stored where the file stores them so) or the CPU's.
 fn settings(cache_bytes: usize) -> InklingSettings {
     match std::env::var("ESP_INKLING_DEVICE").as_deref() {
         Ok("gpu") => InklingSettings::gpu(cache_bytes, cache_bytes),
@@ -79,7 +62,6 @@ fn rows(scores: Tensor<2>) -> Vec<Vec<f32>> {
     flat.chunks(width).map(<[f32]>::to_vec).collect()
 }
 
-/// The largest difference between two tables of scores.
 fn apart(ours: &[Vec<f32>], theirs: &[Vec<f32>]) -> f32 {
     assert_eq!(ours.len(), theirs.len());
     ours.iter()
@@ -112,9 +94,6 @@ fn a_whole_prompt_scores_as_the_reference_scores_it() {
     assert_eq!(model.position(&state), reference.prompt.len());
 }
 
-/// The prompt arrives in uneven pieces, then one token at a time, with room
-/// for only one expert in memory, so every kept state and every expert read
-/// is exercised.
 #[test]
 fn a_cached_greedy_continuation_matches_token_for_token() {
     let (reference, model) = (reference(), model(&settings(0)));

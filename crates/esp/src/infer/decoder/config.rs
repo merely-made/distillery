@@ -1,30 +1,10 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! HF-config-driven decoder configuration.
-//!
-//! Parsed straight from a HuggingFace `config.json`, so the Llama block
-//! runs from the HF layout directly. This is the config the loader pairs
-//! with `model.safetensors` + `tokenizer.json`, the same artifact triple
-//! `embed`'s BERT uses.
-//!
-//! Supported blocks use pre-norm RMSNorm, grouped-query attention, split-half
-//! RoPE and SwiGLU. Declared variants add linear/Llama3 scaling, independent
-//! head width, sliding windows, biases, QK norms and Qwen2 routed/shared
-//! experts. Unknown families, scaling modes and unread tensors remain errors.
-
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::infer::provider::InferError;
 
-/// `model_type` values this decoder runs.
 const SUPPORTED_MODEL_TYPES: &[&str] = &["llama", "mistral", "qwen2", "qwen3", "qwen2_moe"];
 
-/// `architectures` entries this decoder runs.
 const SUPPORTED_ARCHITECTURES: &[&str] = &[
     "LlamaForCausalLM",
     "MistralForCausalLM",
@@ -50,8 +30,6 @@ fn one() -> usize {
     1
 }
 
-/// Supported static frequency transforms. Dynamic and YaRN variants remain
-/// refused rather than using a checkpoint with the wrong positional encoding.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RopeScaling {
     Linear {
@@ -180,10 +158,6 @@ impl RopeScaling {
     }
 }
 
-/// The config fields that decide whether a checkpoint is a Llama block at
-/// all. Every field is optional so synthetic test configs without them
-/// still parse; a field that is present must name something the decoder
-/// implements.
 #[derive(Debug, Deserialize)]
 struct ArchitectureFields {
     #[serde(default)]
@@ -224,9 +198,6 @@ fn unsupported(feature: &str, detail: impl Into<String>) -> InferError {
 }
 
 impl ArchitectureFields {
-    /// Refusals that must come before the dimension fields are parsed: a
-    /// multimodal or foreign config would otherwise surface as a misleading
-    /// missing-field error.
     fn refuse_foreign(&self) -> Result<(), InferError> {
         if self.text_config.is_some() {
             return Err(unsupported(
@@ -255,13 +226,11 @@ impl ArchitectureFields {
         Ok(())
     }
 
-    /// Refusals for features outside the implemented block.
     fn refuse_features(&self, config: &DecoderConfig) -> Result<(), InferError> {
         for (field, act) in [
             ("hidden_act", &self.hidden_act),
             ("hidden_activation", &self.hidden_activation),
         ] {
-            // HF treats "swish" and "silu" as the same function.
             if let Some(act) = act
                 && act != "silu"
                 && act != "swish"
@@ -316,8 +285,6 @@ impl ArchitectureFields {
     }
 }
 
-/// Architecture hyperparameters for a llama-family decoder, in HF
-/// `config.json` field names.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DecoderConfig {
     #[serde(skip)]
@@ -343,8 +310,6 @@ pub struct DecoderConfig {
     pub intermediate_size: usize,
     pub num_hidden_layers: usize,
     pub num_attention_heads: usize,
-    /// Grouped-query attention: number of shared key/value heads. Absent in
-    /// pre-GQA configs, where it equals `num_attention_heads` (plain MHA).
     #[serde(default)]
     pub num_key_value_heads: Option<usize>,
     pub max_position_embeddings: usize,
@@ -352,17 +317,12 @@ pub struct DecoderConfig {
     pub rms_norm_eps: f64,
     #[serde(default = "default_rope_theta")]
     pub rope_theta: f32,
-    /// Whether the LM head shares the token-embedding matrix (TinyLlama:
-    /// false; Llama 3.2 1B and SmolLM: true).
     #[serde(default)]
     pub tie_word_embeddings: bool,
-    /// End-of-sequence token id(s). HF configs carry either one int
-    /// (TinyLlama: 2) or a list (Llama 3.2); both parse.
     #[serde(default, deserialize_with = "one_or_many")]
     pub eos_token_id: Vec<u32>,
 }
 
-/// Accept `2`, `[2, 3]`, or absent.
 fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u32>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -386,8 +346,6 @@ fn default_rope_theta() -> f32 {
 }
 
 impl DecoderConfig {
-    /// Parse a HF `config.json` byte buffer, refusing any family or feature
-    /// the decoder does not implement.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, InferError> {
         let parse =
             |e: serde_json::Error| InferError::InvalidConfig(format!("config.json parse: {e}"));
@@ -430,12 +388,10 @@ impl DecoderConfig {
         Ok(config)
     }
 
-    /// Key/value head count, with the pre-GQA fallback.
     pub fn kv_heads(&self) -> usize {
         self.num_key_value_heads.unwrap_or(self.num_attention_heads)
     }
 
-    /// Per-head dimension.
     pub fn head_dim(&self) -> usize {
         self.head_dim
             .unwrap_or_else(|| self.hidden_size / self.num_attention_heads)
@@ -484,7 +440,6 @@ impl DecoderConfig {
         self.sliding_window
     }
 
-    /// Query heads served by each key/value head.
     pub fn kv_group_size(&self) -> usize {
         self.num_attention_heads / self.kv_heads()
     }
@@ -574,8 +529,6 @@ impl DecoderConfig {
 mod tests {
     use super::*;
 
-    /// The relevant subset of TinyLlama-1.1B-Chat-v1.0's real config.json,
-    /// including fields we ignore, to prove HF configs parse as-is.
     const TINYLLAMA_CONFIG: &str = r#"{
         "architectures": ["LlamaForCausalLM"],
         "hidden_act": "silu",
@@ -631,7 +584,6 @@ mod tests {
         assert_eq!(c.rope_theta, 10_000.0);
     }
 
-    /// A small valid config with `extra` merged in.
     fn tiny_with(extra: serde_json::Value) -> Vec<u8> {
         let mut base = serde_json::json!({
             "vocab_size": 32, "hidden_size": 8, "intermediate_size": 16,
@@ -653,11 +605,6 @@ mod tests {
 
     #[test]
     fn real_llama_block_fields_are_accepted() {
-        // The fields Llama-block configs carry, at their supported values.
-        // SmolLM2-135M-Instruct's real config states model_type, the
-        // architecture, hidden_act, a null rope_scaling and both biases
-        // false; head_dim, when a config states it, must equal
-        // hidden / heads.
         let json = serde_json::json!({
             "architectures": ["LlamaForCausalLM"], "model_type": "llama",
             "hidden_act": "silu", "rope_scaling": null, "attention_bias": false,
@@ -685,8 +632,6 @@ mod tests {
 
     #[test]
     fn multimodal_nesting_refused_before_missing_fields() {
-        // Gemma 3's multimodal config nests the decoder under text_config and
-        // has no top-level vocab_size; the refusal names the nesting.
         let json = br#"{"model_type": "llama", "text_config": {"hidden_size": 8}}"#;
         match DecoderConfig::from_json_bytes(json) {
             Err(InferError::Unsupported { feature, .. }) => {
@@ -764,7 +709,6 @@ mod tests {
         let c = DecoderConfig::from_json_bytes(&tiny_with(serde_json::json!({"sliding_window":8})))
             .unwrap();
         assert_eq!(c.layer_window(0), Some(8));
-        // Disabled, or no shorter than the context, it cannot take effect.
         DecoderConfig::from_json_bytes(&tiny_with(
             serde_json::json!({"sliding_window": 8, "use_sliding_window": false}),
         ))

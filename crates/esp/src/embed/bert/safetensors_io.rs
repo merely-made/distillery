@@ -1,25 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Convert raw safetensors tensor bytes into Burn `Tensor<D>` values.
-//!
-//! `safetensors` stores tensors as raw little-endian bytes plus a JSON
-//! header describing dtype + shape. This module is the bytes → tensor
-//! bridge: validate dtype + shape, decode F32 or F16 into Burn's f32 tensors,
-//! and reject every other published dtype explicitly.
-
 use burn::tensor::{Device, Tensor, TensorData};
 use half::f16;
 use safetensors::tensor::{Dtype, TensorView};
 
 use super::loader::LoaderError;
 
-/// Read a tensor of known rank `D` from a safetensors view, validating
-/// dtype and shape, and constructing a Burn `Tensor<D>` on the given
-/// device.
 pub fn extract<const D: usize>(
     view: &TensorView<'_>,
     expected_shape: [usize; D],
@@ -75,7 +59,6 @@ pub fn extract<const D: usize>(
     Ok(Tensor::from_data(tensor_data, device))
 }
 
-/// Read a 1-D tensor (bias / LayerNorm gamma / LayerNorm beta).
 pub fn extract_1d(
     view: &TensorView<'_>,
     expected_len: usize,
@@ -84,7 +67,6 @@ pub fn extract_1d(
     extract::<1>(view, [expected_len], device)
 }
 
-/// Read a 2-D tensor (Linear weight, Embedding weight).
 pub fn extract_2d(
     view: &TensorView<'_>,
     expected_rows: usize,
@@ -98,8 +80,6 @@ pub fn extract_2d(
 mod tests {
     use super::*;
     use safetensors::tensor::TensorView;
-
-    // backend chosen per call site via Device
 
     fn make_view<'a>(dtype: Dtype, shape: Vec<usize>, data: &'a [u8]) -> TensorView<'a> {
         TensorView::new(dtype, shape, data).expect("valid TensorView")
@@ -127,7 +107,6 @@ mod tests {
     #[test]
     fn extract_2d_round_trips_f32() {
         let device = Device::flex();
-        // 2x3: row-major [1, 2, 3 | 4, 5, 6]
         let values = [1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0];
         let bytes = f32_bytes(&values);
         let view = make_view(Dtype::F32, vec![2, 3], &bytes);
@@ -178,8 +157,6 @@ mod tests {
 
     #[test]
     fn extract_2d_with_realistic_dimensions() {
-        // MiniLM word embedding shape: [vocab_size, hidden_size]. Try a
-        // smaller analog to verify multi-dim layouts round-trip cleanly.
         let device = Device::flex();
         let mut values = Vec::with_capacity(16 * 8);
         for i in 0..(16 * 8) {
@@ -193,9 +170,4 @@ mod tests {
         assert_eq!(back, values);
     }
 
-    // Note: a "buggy view" (shape inconsistent with byte-count) is
-    // unconstructable — `TensorView::new` validates that itself and
-    // returns `InvalidTensorView` before our code sees it. So our
-    // byte-count check inside `extract` is defense-in-depth that's not
-    // separately testable here. Documented for future maintainers.
 }
