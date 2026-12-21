@@ -80,7 +80,7 @@ repository = "https://github.com/merely-made/distillery"
 cambium = { version = ">=0.6.1", git = "https://github.com/merely-made/cambium.git", branch = "main" }
 cambium-desktop = { version = ">=0.1.0", git = "https://github.com/merely-made/cambium.git", branch = "main" }
 chirograph = { version = ">=0.1.0", git = "https://github.com/merely-made/graphshell.git", branch = "main" }
-sceno = { version = ">=0.1.0", git = "https://github.com/merely-made/graphshell.git", branch = "main" }
+sceno = { version = ">=0.1.0", git = "https://github.com/merely-made/scenograph.git", branch = "main" }
 kernel = { package = "incipit-graph", version = "0.1.0", git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 incipit-session = { version = "0.1.0", git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 mere = { version = "0.1.0", git = "https://github.com/merely-made/mere.git", branch = "main", default-features = false }
@@ -108,9 +108,21 @@ eidetic = { git = "https://github.com/merely-made/eidetic.git", branch = "main" 
 muniment = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 document-session-api = { git = "https://github.com/merely-made/genet.git", branch = "main" }
 # house patches --from https://github.com/merely-made/mere.git
+# Written by `house patches` (eidetic, crates/house) from the upstream's [patch.crates-io]; `house patches --check` fails when they drift.
 oxjsonld = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
 oxrdf = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
 oxrdfio = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
 oxrdfxml = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
 oxttl = { git = "https://github.com/mark-ik/oxigraph", branch = "mark-ik/0.5" }
 # end house patches
+
+# Scenograph split overlap; removed once both donors retire their copies.
+[patch."https://github.com/merely-made/graphshell.git"]
+curation = { git = "https://github.com/merely-made/scenograph.git", branch = "main" }
+sceno = { git = "https://github.com/merely-made/scenograph.git", branch = "main" }
+sceno-backdrops = { git = "https://github.com/merely-made/scenograph.git", branch = "main" }
+scenotime = { git = "https://github.com/merely-made/scenograph.git", branch = "main" }
+
+[patch."https://github.com/merely-made/cambium.git"]
+scenograph = { git = "https://github.com/merely-made/scenograph.git", branch = "main" }
+scenomise = { git = "https://github.com/merely-made/scenograph.git", branch = "main" }
