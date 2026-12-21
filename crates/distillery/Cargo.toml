@@ -51,9 +51,9 @@ p2panda-core = { package = "p2mere-core", version = ">=0.13.0" }
 # `directory`: a listed device's carrier key, looked up in its persona's
 # documents (persona document D45).
 transport = { workspace = true, features = ["directory"] }
-burn-backend = { version = "=0.23.0-pre.3", optional = true }
-burn-ir = { version = "=0.23.0-pre.3", optional = true }
-burn-remote = { version = "=0.23.0-pre.3", default-features = false, features = ["client", "server", "iroh"], optional = true }
+burn-backend = { version = ">=0.23.0-pre.3", optional = true }
+burn-ir = { version = ">=0.23.0-pre.3", optional = true }
+burn-remote = { version = ">=0.23.0-pre.3", default-features = false, features = ["client", "server", "iroh"], optional = true }
 iroh = { version = "1.0.3", optional = true }
 # `custodian`: a listed device's keys and documents from the installed
 # custodian (persona document D52).
@@ -107,7 +107,7 @@ stickleback.workspace = true
 transport = { workspace = true, features = ["test-identity"] }
 # Test personas whose devices' author and carrier keys differ (D53).
 mesh = { workspace = true, features = ["fixtures"] }
-burn-flex = { version = "=0.23.0-pre.3", features = ["default"] }
+burn-flex = { version = ">=0.23.0-pre.3", features = ["default"] }
 gemot.workspace = true
 mien.workspace = true
 mooting.workspace = true
