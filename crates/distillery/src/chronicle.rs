@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
+use chirograph::shelfmark::{ShelfmarkAuthorityV1, ShelfmarkInputV1, ShelfmarkV1};
 use chirograph::{
     BoundsRelationship, CachePolicy, CardValueV1, CarrierNotice, ContentHash, EndpointDescriptor,
     IntentInvocation, IntentResult, PresentationBinding, PresentationCapability,
@@ -15,7 +16,6 @@ use graphshell_endpoint::{
     IntentSink, PresentationSource, ProjectionCatalog, ProjectionNoticeSource, ProjectionSource,
     ResumableProjectionSource,
 };
-use incipit::{ShelfmarkAuthorityV1, ShelfmarkInputV1, ShelfmarkV1};
 use mesh::{Job, JobBoard, JobState};
 use sceno::{
     Arrangement, AxisValue, Footprint, InstanceId, Placement, Representation, Scene, Score,
@@ -61,10 +61,7 @@ pub enum ChronicleEndpointError {
 pub enum ChronicleShelfmarkError {
     Invalid(String),
     MissingBoardInput,
-    GenerationMismatch {
-        expected: String,
-        found: String,
-    },
+    GenerationMismatch { expected: String, found: String },
 }
 
 impl std::fmt::Display for ChronicleShelfmarkError {
@@ -749,7 +746,10 @@ mod tests {
         .expect("W0 fixture parses");
         JobBoard::fold_from_snapshot(
             [0; 32],
-            &JobBoardSnapshot { jobs: fixture.jobs, devices: None },
+            &JobBoardSnapshot {
+                jobs: fixture.jobs,
+                devices: None,
+            },
             std::iter::empty(),
         )
     }

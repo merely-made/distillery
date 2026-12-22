@@ -20,7 +20,6 @@ getrandom = { version = "0.4", optional = true }
 zeroize = "1"
 insigne.workspace = true
 mesh = { workspace = true, features = ["admitted-ingress"] }
-incipit.workspace = true
 muniment.workspace = true
 personae.workspace = true
 cambium.workspace = true

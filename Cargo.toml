@@ -33,7 +33,6 @@ mesh = { package = "mere-mesh", version = "0.0.1", path = "crates/mesh" }
 cambium = { git = "https://github.com/merely-made/cambium.git", branch = "main" }
 chirograph = { git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 graphshell-endpoint = { git = "https://github.com/merely-made/graphshell.git", branch = "main" }
-incipit = { git = "https://github.com/merely-made/graphshell.git", branch = "main" }
 surface-api = { version = ">=0.3.0", git = "https://github.com/merely-made/cambium.git", branch = "main" }
 sceno = { git = "https://github.com/merely-made/scenograph.git", branch = "main" }
 scenograph = { git = "https://github.com/merely-made/scenograph.git", branch = "main" }
