@@ -229,7 +229,7 @@ impl InstalledAuthority {
 
     pub fn master_public_key(&self) -> [u8; 32] {
         match &self.keys {
-            Keys::Derived(identity) => identity.master_public_key().to_bytes(),
+            Keys::Derived(identity) => identity.persona_public_key().to_bytes(),
             Keys::Custody(custody) => custody.master_public_key(),
         }
     }

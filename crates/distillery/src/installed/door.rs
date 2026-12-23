@@ -17,6 +17,7 @@ impl InstalledAuthority {
         accepted.keep(self.master_public_key());
         let (gate, cell) = match &self.keys {
             Keys::Derived(identity) => {
+                accepted.keep(identity.master_public_key().to_bytes());
                 let proof = attestation_proof(&identity.attest_derived_key(MESH_AUTHOR_SALT)?);
                 (mesh_gate(accepted, move || proof.clone()), None)
             },

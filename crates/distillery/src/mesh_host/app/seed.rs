@@ -33,7 +33,7 @@ pub fn keys(settings: &HostSettings) -> Result<([u8; 32], [u8; 32]), AppError> {
     let key = provider
         .derive_keypair(MESH_AUTHOR_SALT)
         .map_err(|e| AppError::Identity(e.to_string()))?;
-    Ok((key.public_key().to_bytes(), provider.master_public_key().to_bytes()))
+    Ok((key.public_key().to_bytes(), provider.persona_public_key().to_bytes()))
 }
 
 pub fn open(settings: &HostSettings) -> Result<InstalledAuthority, AppError> {

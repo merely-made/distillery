@@ -307,3 +307,29 @@ async fn a_presentation_the_store_takes_directly_closes_a_dropped_session() {
     a_mesh.leave().await.unwrap();
     b_mesh.leave().await.unwrap();
 }
+
+#[test]
+fn a_persona_under_a_root_is_accepted_by_name_until_its_root_is_replaced() {
+    use crate::persona_fixtures::{CREATED, Seeds, persona_by_root, public};
+    let device = |tag, base| Seeds { tag, document: base, author: base + 1, carrier: base + 2 };
+    let (a, b) = (device("aaaaaaaaaaaaaaaa", 52), device("bbbbbbbbbbbbbbbb", 56));
+    let stolen = persona_by_root(50, 51, CREATED, &[b]);
+    let restored = persona_by_root(50, 60, "2026-12-09T00:00:00Z", &[a]);
+    let gate = mesh_gate(&Accepted::new([public(50)]), || Offered::Proof(Vec::new()));
+    let offered = |device: &crate::persona_fixtures::ListedDevice| {
+        Offered::Documents(murm_sync::Presented {
+            persona: device.persona_document.clone(),
+            device: device.device_document.clone(),
+        })
+    };
+    let peer = |device: &crate::persona_fixtures::ListedDevice| {
+        PeerID::from_bytes(&device.carrier).unwrap()
+    };
+    gate.judge(peer(&stolen[0]), &offered(&stolen[0])).unwrap();
+    assert!(gate.stands(peer(&stolen[0])));
+    gate.judge(peer(&restored[0]), &offered(&restored[0])).unwrap();
+    assert!(!gate.stands(peer(&stolen[0])));
+    assert!(gate.judge(peer(&stolen[0]), &offered(&stolen[0])).is_err());
+    let by_root = mesh_gate(&Accepted::new([public(60)]), || Offered::Proof(Vec::new()));
+    assert!(by_root.judge(peer(&restored[0]), &offered(&restored[0])).is_err());
+}

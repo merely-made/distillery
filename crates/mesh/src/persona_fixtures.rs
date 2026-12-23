@@ -4,6 +4,7 @@ use identity::Ed25519Keypair;
 use insigne::document::Role;
 use insigne::document::device::DeviceDocument;
 use insigne::document::persona::PersonaDocument;
+use insigne::document::root::{RootRecord, SignedRoot};
 
 use crate::author::MeshAuthor;
 use crate::wire::MeshEvent;
@@ -56,14 +57,29 @@ impl ListedDevice {
 }
 
 pub fn persona(master: u8, created: &str, devices: &[Seeds]) -> Vec<ListedDevice> {
-    let master_key = public(master);
-    let mut listing = PersonaDocument::new(master_key);
+    listed(PersonaDocument::new(public(master)), master, created, devices)
+}
+
+pub fn persona_by_root(master: u8, root: u8, created: &str, devices: &[Seeds]) -> Vec<ListedDevice> {
+    let record = RootRecord::new(public(master), public(root)).unwrap();
+    let record = text(record.sign(created, signer(&key(master))).unwrap());
+    let listing = PersonaDocument::under(&SignedRoot::parse(&record).unwrap());
+    listed(listing, root, created, devices)
+}
+
+fn listed(
+    mut listing: PersonaDocument,
+    root: u8,
+    created: &str,
+    devices: &[Seeds],
+) -> Vec<ListedDevice> {
+    let master_key = *listing.controller();
     for seeds in devices {
         listing = listing
             .with_device(seeds.tag, public(seeds.document))
             .unwrap();
     }
-    let persona_document = text(listing.sign(created, signer(&key(master))).unwrap());
+    let persona_document = text(listing.sign(created, signer(&key(root))).unwrap());
     devices
         .iter()
         .map(|seeds| {

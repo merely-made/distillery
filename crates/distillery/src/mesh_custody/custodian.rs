@@ -77,7 +77,7 @@ fn client_error(error: CustodyClientError) -> CustodyError {
 
 impl MeshCustody for CustodianMesh {
     fn master_public_key(&self) -> [u8; 32] {
-        self.identity.master_public_key().to_bytes()
+        self.identity.persona_public_key().to_bytes()
     }
 
     fn carrier_keypair(&self) -> Result<DeviceKeypair, CustodyError> {
