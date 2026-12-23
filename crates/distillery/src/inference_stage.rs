@@ -54,6 +54,9 @@ pub struct StageRequest {
     pub range: LayerRange,
 }
 
+// murm refuses a longer wait for a connection's first stream; the call itself may run on.
+const FIRST_STREAM_LIMIT: Duration = Duration::from_secs(60);
+
 #[derive(Clone, Debug)]
 pub struct StageSettings {
     pub max_hidden_bytes: usize,
@@ -267,7 +270,11 @@ impl StageService {
     ) -> Result<Arc<Self>, String> {
         settings.validate()?;
         transport
-            .register_bounded_alpn(Alpn::new(STAGE_ALPN), 4, settings.call_timeout)
+            .register_bounded_alpn(
+                Alpn::new(STAGE_ALPN),
+                4,
+                settings.call_timeout.min(FIRST_STREAM_LIMIT),
+            )
             .map_err(|e| e.to_string())?;
         let service = Arc::new(Self {
             descriptor: ResourceDescriptor {

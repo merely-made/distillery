@@ -60,3 +60,12 @@ async fn a_planner_dials_a_listed_peer_at_its_carrier_only_once_its_own_is_liste
     listed_network.close().await.unwrap();
     unlisted_network.close().await.unwrap();
 }
+
+#[test]
+fn a_missing_call_timeout_reads_as_the_default() {
+    let mut value = serde_json::to_value(settings()).unwrap();
+    value.as_object_mut().unwrap().remove("call_timeout_ms");
+    let read: AutomaticStageSettings = serde_json::from_value(value).unwrap();
+    assert_eq!(read.call_timeout_ms, crate::inference_protocol::DEFAULT_STAGE_CALL_TIMEOUT_MS);
+    read.validate().unwrap();
+}

@@ -675,6 +675,7 @@ summary = "Retinue's station route plan adopts P2, P3 and P5; this plan keeps P1
 title = "The MCP server reads the published choices (Mark, 2026-12-23)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
 summary = "The MCP server composes a form-bearing action's payload from the form the route publishes; actions without a form keep their typed translation."
+draws_on = ["station-agent D9", "station-agent D11"]
 amends = ["mere:engine-split D232"]
 
 [decisions."station-agent D17"]

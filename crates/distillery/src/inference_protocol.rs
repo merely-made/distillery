@@ -99,6 +99,12 @@ pub struct Continuation {
     pub compared_token_ids_hash: Option<String>,
 }
 
+pub const DEFAULT_STAGE_CALL_TIMEOUT_MS: u64 = 300_000;
+
+fn default_stage_call_timeout_ms() -> u64 {
+    DEFAULT_STAGE_CALL_TIMEOUT_MS
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutomaticStageSettings {
@@ -109,6 +115,7 @@ pub struct AutomaticStageSettings {
     pub discovery_timeout_ms: u64,
     pub discovery_every_ms: u64,
     pub lease_wait_ms: u64,
+    #[serde(default = "default_stage_call_timeout_ms")]
     pub call_timeout_ms: u64,
     pub poll_every_ms: u64,
     pub lease_duration_ms: u64,

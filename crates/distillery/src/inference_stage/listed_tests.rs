@@ -115,6 +115,14 @@ impl Ring {
     }
 
     async fn mount(&self, seed: u8) -> (Arc<StageService>, Arc<IrohTransport>) {
+        self.mount_for(seed, Duration::from_secs(1)).await
+    }
+
+    async fn mount_for(
+        &self,
+        seed: u8,
+        call_timeout: Duration,
+    ) -> (Arc<StageService>, Arc<IrohTransport>) {
         let network = Arc::new(IrohTransport::builder(&key(seed)).bind().await.unwrap());
         let service = StageService::mount(
             network.clone(),
@@ -124,7 +132,7 @@ impl Ring {
             EXACT,
             StageSettings {
                 max_hidden_bytes: 1024,
-                call_timeout: Duration::from_secs(1),
+                call_timeout,
                 poll_every: Duration::from_millis(5),
                 requires: mesh::ResourceRequirements::cpu(),
             },
@@ -199,4 +207,13 @@ async fn a_service_whose_transport_is_not_its_authors_carrier_admits_nothing() {
         service.shutdown().await.unwrap();
         network.close().await.unwrap();
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_service_mounts_with_a_call_timeout_past_the_first_stream_limit() {
+    let ring = Ring::new();
+    let day = Duration::from_millis(mesh::lease::MAX_LEASE_DURATION_MS);
+    let (service, network) = ring.mount_for(ring.server_carrier_seed, day).await;
+    service.shutdown().await.unwrap();
+    network.close().await.unwrap();
 }
