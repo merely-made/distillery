@@ -26,7 +26,8 @@ pub async fn deliver_inputs(
         .filter(|i| i.name.starts_with(PIECES_INPUT))
         .map(|i| i.blob.clone())
         .collect();
-    let (mut done, mut total) = (0u64, queue.iter().map(|b| b.byte_len).sum::<u64>());
+    let mut done = 0u64;
+    let mut total = queue.iter().fold(0u64, |sum, b| sum.saturating_add(b.byte_len));
     let mut index = 0;
     while index < queue.len() {
         let blob = queue[index].clone();
@@ -41,12 +42,20 @@ pub async fn deliver_inputs(
         if !ok && control.is_cancelled() {
             return;
         }
-        done += blob.byte_len;
+        done = done.saturating_add(blob.byte_len);
         control.report(done, total);
         if ok && manifests.contains(&blob) {
-            for piece in manifest_pieces(blobs, &blob).await {
-                total += piece.byte_len;
-                queue.push(piece);
+            match manifest_pieces(blobs, &blob).await {
+                Ok(pieces) => {
+                    for piece in pieces {
+                        total = total.saturating_add(piece.byte_len);
+                        queue.push(piece);
+                    }
+                },
+                Err(reason) => {
+                    let outcome = DeliveryOutcome::Failed { attempts: 0, reason: Some(reason) };
+                    record(log, job, &blob, outcome, started);
+                },
             }
         }
     }
@@ -114,10 +123,17 @@ async fn fetch_one(
     }
 }
 
-async fn manifest_pieces(blobs: &dyn BlobSpace, manifest: &BlobRef) -> Vec<BlobRef> {
-    match blobs.as_source().fetch(manifest).await {
-        Ok(Some(bytes)) => serde_json::from_slice(&bytes).unwrap_or_default(),
-        _ => Vec::new(),
-    }
+async fn manifest_pieces(
+    blobs: &dyn BlobSpace,
+    manifest: &BlobRef,
+) -> Result<Vec<BlobRef>, String> {
+    let bytes = blobs
+        .as_source()
+        .fetch(manifest)
+        .await
+        .map_err(|err| format!("the piece manifest cannot be read: {err}"))?
+        .ok_or("the piece manifest is missing")?;
+    serde_json::from_slice(&bytes)
+        .map_err(|err| format!("the piece manifest is not a list of blobs: {err}"))
 }
 
