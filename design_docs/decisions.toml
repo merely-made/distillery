@@ -590,6 +590,10 @@ source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 title = "The bind port and the piece record come back (Mark, 2026-12-04)"
 source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
 
+[decisions."inkling-body D73"]
+title = "The rest of P6 is on hold, and Parakeet goes first (Mark, 2026-12-23)"
+source = "design_docs/implementation_strategy/2026-11-20_inkling_body_plan.md"
+
 [decisions."station-agent D1"]
 title = "Both drivers (Mark, 2026-11-29)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
