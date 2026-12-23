@@ -143,6 +143,7 @@ declared.
 
 The weight files that are tracked are tiny random-weight models for tests.
 Those under `crates/esp/tests/fixtures/inkling_tiny/`,
+`crates/esp/tests/fixtures/parakeet/`,
 `crates/esp/tests/support/architectures/` and
 `crates/esp-test-support/fixtures/` were made here by the reference scripts in
 `crates/esp/tests/`. The two under `crates/esp/tests/fixtures/roformer/` are
