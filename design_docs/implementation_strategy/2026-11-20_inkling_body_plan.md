@@ -658,6 +658,8 @@ The model run through Distillery's mesh host across two devices.
 - Done when: a two-device run produces the same tokens as the single-device
   run, receipted.
 - Needs: P3, P5's rewind and drafting (F29), D52 to D62, D69 to D72.
+- State (2026-12-23, F36): a harness run matches on a short prompt; the host
+  binary, the coordinator and courier delivery are not done.
 
 ## Findings
 
@@ -1687,6 +1689,41 @@ The model run through Distillery's mesh host across two devices.
   - **Still not built:** a coordinator that makes a staged Inkling model
     and its tokenizer into a provider, the host binary mounting a stage
     service, and the two-machine run.
+- **F36 (2026-12-23).** The published model across two machines, by a
+  test harness and not by `distillery-host`. Built from `a9661a7` with its
+  recorded lock (Burn 0.23.0-pre.3), release profile, everything on CPUs.
+  - **What ran.** T-PC held the coordinator, the output head and layers
+    0..18; the M4 held layers 18..24. Leases, admission and stage traffic
+    went through the mesh and iroh between them. The checkpoint was copied
+    to both by scp with equal SHA-256, not by the courier (D57), and each
+    stage read it from its directory. The harness and logs are in
+    `Code/testing/distillery/inkling-2026-12-23`; it is not in the tree.
+  - **Tokens.** The small model's 24 greedy tokens equal the unsplit
+    body's. On the published model the five-token prompt's 8 greedy tokens
+    equal the reference's: first token at 60.1 s, 232.6 s in all, 553,976
+    payload bytes each way, peak RSS 9.0 GB on T-PC and 2.3 GB on the M4.
+  - **The 24-token prompt failed:** "stage call timed out", at the 60 s
+    call timeout the harness set. The harness could not set more:
+    `StageService::mount` passes `call_timeout` to murm as the wait for a
+    connection's first stream, and murm refuses more than 60 s
+    (`bounded_accept.rs`). The same setting also bounds the whole served
+    call and closes a stage that has been idle that long, so a slow lower
+    stage can cost the upper one its lease. Whether separating the three
+    is enough for this prompt has not been run.
+  - **The M4 alone.** The esp and distillery Inkling tests on the small
+    model pass there, the text decoder's on Metal too. The published model
+    on its CPU gives the reference's 8 tokens on both prompts, about 11 s
+    and 9 s a token after the first, peak RSS 4.8 GB with half-precision
+    ordinary weights and 2 GiB of experts. With f32 weights and 5 GiB the
+    machine swapped until SSH stopped answering, so a stage there needs a
+    memory setting. The split was slower than the M4 alone.
+  - **Not run:** the published model on the laptop's GPU (other builds
+    held the laptop), and on the M4's GPU (D58's best effort).
+  - **P6 still needs** what F35 lists, unchanged in the code: the host
+    binary mounting a stage service, and a coordinator that makes a staged
+    Inkling model and its tokenizer into a provider. Then the call-timeout
+    split above, the pieces delivered by the courier between two machines,
+    and D59's result file from that run.
 
 ## Progress
 
@@ -1724,3 +1761,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-04:** P5 done: the published head matches the transcription, drafting and rejection sampling run in every loop with equal tokens, and the laptop measurement shows no reliable gain (F33); D63, D64 recorded. P6 assessed (F30 to F32) and ruled (D52 to D62).
 - **2026-12-04:** P6 on one machine: stage protocol v2, Inkling stages, piece import, courier fixes and the host binary (F34); D65 to D70 recorded, then D71 cut P6 back to the two-device run.
 - **2026-12-04:** D72 restores the bind port and the piece record; stages load from library pieces, restarts are recorded, the host takes a fixed port (F35).
+- **2026-12-23:** a harness runs the published model across T-PC and the M4 with the reference's tokens on a short prompt; a longer one hits the 60 s stage call limit (F36). P6 stays open.
