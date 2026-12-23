@@ -572,6 +572,14 @@ back built (F25).
 
   Links: refines D71; summary the murm bind port and a library record of the piece list are restored as defect fixes; the custodian source and directory store stay withdrawn.
 
+- **D73. The rest of P6 is on hold, and Parakeet goes first (Mark,
+  2026-12-23):** "Yeah, sure. Sounds like a plan.", to fixing the
+  60-second stage call limit now and holding the rest, since the split is
+  so far slower than one machine. On hold: the host binary mounting a
+  stage service, the coordinator, and the pieces sent by the courier.
+
+  Links: refines D71; summary the stage call limit is fixed and the rest of P6 (host serving, coordinator, courier delivery) is on hold behind Parakeet.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -658,8 +666,9 @@ The model run through Distillery's mesh host across two devices.
 - Done when: a two-device run produces the same tokens as the single-device
   run, receipted.
 - Needs: P3, P5's rewind and drafting (F29), D52 to D62, D69 to D72.
-- State (2026-12-23, F36): a harness run matches on a short prompt; the host
-  binary, the coordinator and courier delivery are not done.
+- State (2026-12-23, F36, F37): a harness run matches on a short and a
+  longer prompt. On hold (D73): the host binary, the coordinator and
+  courier delivery are not done.
 
 ## Findings
 
@@ -1725,6 +1734,30 @@ The model run through Distillery's mesh host across two devices.
     split above, the pieces delivered by the courier between two machines,
     and D59's result file from that run.
 
+- **F37 (2026-12-23).** The stage call limit is a setting, and the prompt
+  that hit it now finishes.
+  - **The fix (`5f0ff24`).** `StageService::mount` caps the first-stream
+    wait it gives murm at 60 s and keeps `call_timeout` for the served
+    call, so `call_timeout_ms` can go up to the lease limit of 24 hours.
+    Left out of a settings file, it reads as 300,000 ms. A stage idle for
+    `call_timeout` still closes; D71 withdrew a separate setting for that.
+    Graphshell's resident sets 60,000 ms itself and was not changed.
+  - **The rerun.** F36's harness, machines and cut, built from `a801f0d`
+    with the fix, a 300 s call timeout and half-precision ordinary
+    weights. The 24-token prompt's 8 greedy tokens equal the reference's:
+    first token at 170.4 s, 445.4 s in all, 1,429,496 payload bytes each
+    way, peak RSS 5.1 GiB on T-PC (1 GiB of experts a stage) and 2.0 GiB on
+    the M4 (2 GiB). Both machines also had other builds running, so the
+    times are not a clean measurement. The split is still slower than the
+    M4 alone (F36).
+  - **A run before it** gave T-PC's stages 2 GiB of experts each and made
+    six tokens; then the kernel killed the coordinator for memory, beside
+    a Rust build. Nothing in Distillery checks a stage's memory settings
+    against what the machine has free.
+  - **On a Mac** the `inference_stages` tests need a higher open-file limit
+    than the default 256: four failed there, and all eight passed after
+    `ulimit -n 4096`.
+
 ## Progress
 
 - **2026-11-20:** plan written from the model's config, tensor index and
@@ -1762,3 +1795,4 @@ The model run through Distillery's mesh host across two devices.
 - **2026-12-04:** P6 on one machine: stage protocol v2, Inkling stages, piece import, courier fixes and the host binary (F34); D65 to D70 recorded, then D71 cut P6 back to the two-device run.
 - **2026-12-04:** D72 restores the bind port and the piece record; stages load from library pieces, restarts are recorded, the host takes a fixed port (F35).
 - **2026-12-23:** a harness runs the published model across T-PC and the M4 with the reference's tokens on a short prompt; a longer one hits the 60 s stage call limit (F36). P6 stays open.
+- **2026-12-23:** the stage call limit is a setting, five minutes by default, and the longer prompt matches the reference across both machines (F37). The rest of P6 is on hold (D73).
