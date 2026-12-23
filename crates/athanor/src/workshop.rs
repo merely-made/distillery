@@ -345,7 +345,7 @@ impl Binding {
         servitor::ResidentBinding {
             id: servitor::ResidentId(self.id),
             subject: servitor::Subject(self.subject),
-            revision: servitor::BodyRevision(self.revision),
+            revision: servitor::BodyRevision::from_blake3(self.revision),
             generation: self.generation,
             lifecycle: match self.lifecycle {
                 Lifecycle::Active => servitor::Lifecycle::Active,
