@@ -1,8 +1,9 @@
 # Station agent: sensors on the radio mesh, driven by local and outside agents
 
-**Status (2026-12-23):** in progress. Rulings D1–D16. P1 is done (F14 to
+**Status (2026-12-23):** in progress. Rulings D1–D17. P1 is done (F14 to
 F16). P2 is started in Retinue under its own plan (D15); nothing else is
-built. Turnstone's phase still needs Mark's word (see Open forks).
+built. The shared MCP server has its own plan in Graphshell; P4 here is only
+the outside-agent test.
 
 **For:** a household station whose LoRa boards carry weather and atmosphere
 sensors, with an agent that reads the station's data, runs scheduled
@@ -173,6 +174,17 @@ Retinue was read for it (F17–F20).
 
   Links: draws on station-agent D9, station-agent D11 · amends mere:engine-split D232 · summary The MCP server composes a form-bearing action's payload from the form the route publishes; actions without a form keep their typed translation.
 
+- **D17. Outside agents may use the station, on the Reticulum terms (Mark,
+  2026-12-23):** asked whether agents can use the station at all, given that
+  `mere:capability-door D27` closes Retinue's routes to them: "i think it's
+  fine as long as the source of things under the reticulum license is not
+  used for AI training or violence". This opens the station's route. The
+  question was about the station, so other Retinue routes stay closed. An
+  agent harness still links no Retinue crate. The licence's own terms are
+  wider than this wording (F21) and bind wherever they are.
+
+  Links: amends mere:capability-door D27 · summary An outside agent may use the station's route; Reticulum-licensed source is not used for AI training or violence, and Retinue's other routes stay closed to agents.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -224,9 +236,13 @@ The Heltec V4s and the T114 report the radio readings they already make (D7).
   intent, which waits for the same approval as P2; with `--read-only` no
   write tool is offered; and withdrawing the app's route at Djinn ends its
   reach.
-- Owner: Turnstone. The server refuses an intent it has no typed payload for
-  (F12); for form-bearing actions it is to compose the payload through
-  chirograph's `compose_payload_json` instead (D16).
+- The account the agent runs under has model training switched off (D17,
+  F21).
+- Needs: the station route served by a live Djinn (Retinue's plan, SR3), and
+  S2 (published choices, D16) and S4 (agent marks) of Graphshell's shared MCP
+  server plan
+  (`graphshell/design_docs/graphshell_docs/implementation_strategy/2026-12-23_shared_mcp_server_plan.md`),
+  which holds the server's own work.
 
 ### P5. Approval over LXMF
 A pending intent is summarized in one LXMF message to a handheld, and a
@@ -280,8 +296,9 @@ Each is Mark's to answer before the phase it gates.
 - **Which local model** the first query runs on. Decision-driver D3 named
   Qwen3; resident 4B Q8 qualified on one fixture.
 - **Which weather sensor** to buy, when one is wanted (P3, later).
-- **Work in Turnstone.** P4 lands there and needs a plan there or this
-  plan's phase adopted. Retinue's phases are answered (D15).
+- **Station readings and training** (F21): whether readings that arrived over
+  Reticulum-licensed code may enter a training dataset. Until answered they
+  stay out.
 - **Athanor's README** still describes the furnace that moved to Pandect
   (F13).
 - **The claim delay per cost class** (P6).
@@ -436,6 +453,26 @@ Each is Mark's to answer before the phase it gates.
   `public_configuration.rs`). F6's "signed board control" exists, but no
   board setting is a cadence.
 
+- **F21 (2026-12-23).** The Reticulum License, read at RNS and LXMF `master`,
+  has two conditions beyond keeping its notice. The software "shall not be
+  used in any kind of system which includes amongst its functions the ability
+  to purposefully do harm to human beings", and "shall not be used, directly
+  or indirectly, in the creation of an artificial intelligence, machine
+  learning or language model training dataset, including but not limited to
+  any use that contributes to the training or development of such a model or
+  algorithm". D17's wording is about source; both conditions are about use of
+  the software, and the first turns on what a system can do. So a dataset
+  built from data the software carried may be covered, which matters here
+  because Distillery trains adapters; that reading is not legal advice.
+  Neither condition mentions an agent operating the software or reading its
+  source. Retinue's adoption note (`retinue/design_docs/2026-10-05_reticulum_license_adoption.md`)
+  already limits reading upstream source to accounts with model training off.
+  In the stack the licence covers four crates: `retinue`, `outrider`, `tulle`
+  and `radio-hand`. Signalman desktop, `station-custody`, `postilion` and the
+  board firmware link them, as do Murm's and Graphshell's optional Reticulum
+  backends. `station-route` and `graphshell-mcp` do not depend on them, and
+  the route hands an agent readings, not source.
+
 ## Progress
 
 - **2026-11-29:** plan written from Mark's description, two rounds of
@@ -454,3 +491,6 @@ Each is Mark's to answer before the phase it gates.
   collection cadence, and handed to a Retinue plan. No code changed.
 - **2026-12-23:** D16 recorded; the fork on how P4 reaches form-bearing
   actions is closed. No code changed.
+- **2026-12-23:** D17 recorded with the licence check (F21). The MCP server's
+  work moved to Graphshell's shared MCP server plan; P4 keeps the test. No code
+  changed.

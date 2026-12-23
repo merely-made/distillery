@@ -676,3 +676,9 @@ title = "The MCP server reads the published choices (Mark, 2026-12-23)"
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
 summary = "The MCP server composes a form-bearing action's payload from the form the route publishes; actions without a form keep their typed translation."
 amends = ["mere:engine-split D232"]
+
+[decisions."station-agent D17"]
+title = "Outside agents may use the station, on the Reticulum terms (Mark, 2026-12-23)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "An outside agent may use the station's route; Reticulum-licensed source is not used for AI training or violence, and Retinue's other routes stay closed to agents."
+amends = ["mere:capability-door D27"]
