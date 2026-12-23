@@ -682,3 +682,9 @@ title = "Outside agents may use the station, on the Reticulum terms (Mark, 2026-
 source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
 summary = "An outside agent may use the station's route; Reticulum-licensed source is not used for AI training or violence, and Retinue's other routes stay closed to agents."
 amends = ["mere:capability-door D27"]
+
+[decisions."station-agent D18"]
+title = "Reticulum is not used to build datasets (Mark, 2026-12-23)"
+source = "design_docs/implementation_strategy/2026-11-29_station_agent_plan.md"
+summary = "Nothing carried over Reticulum goes into a dataset; sensor data meant for one is opt-in and uses another transport."
+draws_on = ["station-agent D17"]

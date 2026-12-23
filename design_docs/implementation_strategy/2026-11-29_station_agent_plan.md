@@ -1,6 +1,6 @@
 # Station agent: sensors on the radio mesh, driven by local and outside agents
 
-**Status (2026-12-23):** in progress. Rulings D1–D17. P1 is done (F14 to
+**Status (2026-12-23):** in progress. Rulings D1–D18. P1 is done (F14 to
 F16). P2 is started in Retinue under its own plan (D15); nothing else is
 built. The shared MCP server has its own plan in Graphshell; P4 here is only
 the outside-agent test.
@@ -185,6 +185,23 @@ Retinue was read for it (F17–F20).
 
   Links: amends mere:capability-door D27 · summary An outside agent may use the station's route; Reticulum-licensed source is not used for AI training or violence, and Retinue's other routes stay closed to agents.
 
+- **D18. Reticulum is not used to build datasets (Mark, 2026-12-23):** asked
+  whether station readings can ever be training data: "I think that we should
+  not use reticulum to build datasets." Sensor data meant for a dataset is
+  opt-in and travels over another transport: "other protocols (meshcore?) are
+  possible for that role of communicating sensor data anyway, making it opt in
+  entirely". MeshCore is his example, not a choice made. The yardstick: "Our
+  use of reticulum should be in line with meshchatx or columba", two
+  messengers built on it.
+
+  On distribution, his view, not a legal finding: "are we distributing an
+  implementation of the reference code to use for the prohibited conditions?
+  I would say no, we're not rebasing burn onto reticulum." He notes that much
+  depends on how Mark Qvist reads his own licence, and that he "could let us
+  license a subimplementation". That is a possibility, not a plan.
+
+  Links: draws on station-agent D17 · summary Nothing carried over Reticulum goes into a dataset; sensor data meant for one is opt-in and uses another transport.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -296,9 +313,6 @@ Each is Mark's to answer before the phase it gates.
 - **Which local model** the first query runs on. Decision-driver D3 named
   Qwen3; resident 4B Q8 qualified on one fixture.
 - **Which weather sensor** to buy, when one is wanted (P3, later).
-- **Station readings and training** (F21): whether readings that arrived over
-  Reticulum-licensed code may enter a training dataset. Until answered they
-  stay out.
 - **Athanor's README** still describes the furnace that moved to Pandect
   (F13).
 - **The claim delay per cost class** (P6).
@@ -462,8 +476,8 @@ Each is Mark's to answer before the phase it gates.
   any use that contributes to the training or development of such a model or
   algorithm". D17's wording is about source; both conditions are about use of
   the software, and the first turns on what a system can do. So a dataset
-  built from data the software carried may be covered, which matters here
-  because Distillery trains adapters; that reading is not legal advice.
+  built from data the software carried may be covered; that reading is not
+  legal advice, and D18 keeps clear of the question.
   Neither condition mentions an agent operating the software or reading its
   source. Retinue's adoption note (`retinue/design_docs/2026-10-05_reticulum_license_adoption.md`)
   already limits reading upstream source to accounts with model training off.
@@ -471,7 +485,9 @@ Each is Mark's to answer before the phase it gates.
   and `radio-hand`. Signalman desktop, `station-custody`, `postilion` and the
   board firmware link them, as do Murm's and Graphshell's optional Reticulum
   backends. `station-route` and `graphshell-mcp` do not depend on them, and
-  the route hands an agent readings, not source.
+  the route hands an agent readings, not source. A board running this
+  firmware links them whatever it transmits over, so a dataset's sensor path
+  needs checking on the board as well as on the air.
 
 ## Progress
 
@@ -494,3 +510,5 @@ Each is Mark's to answer before the phase it gates.
 - **2026-12-23:** D17 recorded with the licence check (F21). The MCP server's
   work moved to Graphshell's shared MCP server plan; P4 keeps the test. No code
   changed.
+- **2026-12-23:** D18 recorded; the fork on station readings and training is
+  closed. No code changed.
