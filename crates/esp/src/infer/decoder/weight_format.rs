@@ -1,5 +1,5 @@
 use crate::infer::InferError;
-use burn::tensor::quantization::{QuantScheme, QuantStore, QuantValue, ScaleDtype};
+use burn::tensor::quantization::{BlockScale, QuantScheme, QuantStore, QuantValue, ScaleDtype};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use safetensors::{
     SafeTensors,
@@ -65,7 +65,7 @@ impl WeightFormat {
             QuantScheme::default()
                 .with_value(value)
                 .with_store(QuantStore::PackedU32(0))
-                .per_block([32], ScaleDtype::F32),
+                .with_levels([BlockScale::per_block([32], ScaleDtype::F32)]),
         )
     }
 
@@ -73,7 +73,7 @@ impl WeightFormat {
         self.scheme().map(|scheme| {
             scheme
                 .with_store(QuantStore::PackedU32(1))
-                .per_block([32, 1], ScaleDtype::F32)
+                .with_levels([BlockScale::per_block([32, 1], ScaleDtype::F32)])
         })
     }
 

@@ -19,7 +19,7 @@ serde_json = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 blake3 = "1.5"
-burn = { version = ">=0.23.0-pre.3", default-features = false, features = ["std", "wgpu"] }
+burn = { version = ">=0.23.0-pre.4", default-features = false, features = ["std", "wgpu"] }
 eidetic = { default-features = false, features = ["product"], git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 esp = { features = ["bert-validation", "bert-wgpu", "decoder-wgpu"], path = "../../esp" }
 js-sys = "=0.3.106"

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::mesh_host::Clock;
 use burn_backend::tensor::Device;
-use burn_ir::BackendIr;
+use burn_ir::IrBackend;
 use burn_remote::BURN_REMOTE_ALPN;
 use burn_remote::server::{AuthorizationRequest, ClientId, IrohRemoteProtocol, PeerAuthorizer};
 use burn_remote::telemetry::TelemetryProbe;
@@ -132,7 +132,7 @@ impl PeerAuthorizer for RemoteAuthorizer {
     }
 }
 
-pub struct RemoteSessionService<B: BackendIr> {
+pub struct RemoteSessionService<B: IrBackend> {
     protocol: IrohRemoteProtocol<B>,
     state: Arc<RwLock<AdmissionState>>,
     server_peer: [u8; 32],
@@ -140,7 +140,7 @@ pub struct RemoteSessionService<B: BackendIr> {
     settings: RemoteSessionSettings,
 }
 
-impl<B: BackendIr> RemoteSessionService<B> {
+impl<B: IrBackend> RemoteSessionService<B> {
     #[allow(clippy::too_many_arguments)]
     pub async fn mount(
         transport: &IrohTransport,
@@ -254,7 +254,7 @@ impl<B: BackendIr> RemoteSessionService<B> {
     }
 }
 
-impl<B: BackendIr> RemoteSessionProjection for RemoteSessionService<B> {
+impl<B: IrBackend> RemoteSessionProjection for RemoteSessionService<B> {
     fn refresh(&self, board: JobBoard) {
         if let Ok(mut state) = self.state.write() {
             state.board = Some(board);
@@ -262,11 +262,11 @@ impl<B: BackendIr> RemoteSessionProjection for RemoteSessionService<B> {
     }
 }
 
-pub struct RemoteBurnResource<B: BackendIr> {
+pub struct RemoteBurnResource<B: IrBackend> {
     service: Arc<RemoteSessionService<B>>,
 }
 
-impl<B: BackendIr> MeshResource for RemoteBurnResource<B> {
+impl<B: IrBackend> MeshResource for RemoteBurnResource<B> {
     fn descriptor(&self) -> &ResourceDescriptor {
         &self.service.descriptor
     }

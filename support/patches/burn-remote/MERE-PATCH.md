@@ -1,8 +1,9 @@
 # Mere burn-remote patch
 
-Source: crates.io `burn-remote 0.23.0-pre.3`, upstream Burn commit
-`9c0d3e5dad6a5fe82a4848db0f3353bdf0cb874b` (rebased 2026-11-30; see the last
-section). Earlier cuts: `0.23.0-pre.2`, commit `cc3a1d4052fc72ee96dfb9664530c837cca7a88b`;
+Source: crates.io `burn-remote 0.23.0-pre.4`, upstream Burn commit
+`2db22fed16ca38249ae7763d6ac42626e2024e1c` (rebased 2026-12-22; see the last
+section). Earlier cuts: `0.23.0-pre.3`, commit
+`9c0d3e5dad6a5fe82a4848db0f3353bdf0cb874b`; `0.23.0-pre.2`, commit `cc3a1d4052fc72ee96dfb9664530c837cca7a88b`;
 `0.22.1`, commit `907ab111a02c2dea47bc41633754f095c6b2220e`.
 License: MIT OR Apache-2.0, unchanged from upstream.
 
@@ -139,3 +140,32 @@ Verified: the crate's own `cargo test` with default features, fetched online,
 pass, 5 ignored, 0 failed; Distillery's `cargo test --workspace
 --all-features` passes. Not run: the fusion feature, wasm, two-peer
 reclaim/recovery and headed gates.
+
+## 0.23.0-pre.4 rebase (2026-12-22)
+
+A file-by-file three-way merge: the pristine `0.23.0-pre.3` archive as base,
+this patch as one side and the pristine `0.23.0-pre.4` archive (commit
+`2db22fed`) as the other. Upstream pre.4 still has no session registry,
+targeted close or failure-reporting teardown, so the whole delta is carried.
+`burn-ir` renamed `BackendIr` to `IrBackend`, and the patch follows; that and
+its neighbouring lines were the conflicts in `server/session.rs` and
+`transport/iroh/protocol.rs`.
+
+Upstream split `server/worker.rs` into `worker/{mod,handler,responder}.rs`, so
+that part was ported by hand:
+
+- `worker/handler.rs`: `spawn_session_worker` also returns the teardown
+  completion, `stop_after_panic` returns its reason, and `close` returns the
+  first failed step.
+- `worker/teardown.rs` (new, ours alone): the failure collector that replaces
+  upstream's `warn_unless_synced`, the wait after the release, and the
+  `teardown_fault` test hook.
+
+The dev-dependency rows move to `=0.23.0-pre.4`. Upstream's `iroh` floor is now
+1.6.0, without default features.
+
+Verified: the crate's own `cargo test` with default features, 111 unit tests
+(pump, teardown and both lease tests included), 4 `tests/graph_capture.rs`, 31
+`tests/iroh.rs` and 55 `tests/websocket.rs` pass, 5 ignored, 0 failed;
+Distillery's `cargo test --workspace --all-features` passes. Not run: the
+fusion feature, wasm, two-peer reclaim/recovery and headed gates.

@@ -67,8 +67,8 @@ in use to return exactly to baseline, and repeats the numerical and cleanup
 proof under a fresh lease and session. Reserved allocator bytes are recorded
 but are not a live-allocation gate. The base fixture's receipt remains scoped
 to allocator telemetry.
-The fixture follows `esp` and `distillery` onto their Burn cohort (0.23.0-pre.2
-and CubeCL 0.12.0-pre.2 since 2026-11-20); pinning it apart from them puts two
+The fixture follows `esp` and `distillery` onto their Burn cohort (0.23.0-pre.4
+and CubeCL 0.12.0-pre.4 since 2026-12-22); pinning it apart from them puts two
 Burns in one graph. It resolves fresh, with no tracked lock and no `--locked`
 (`mere:engine-split D139`), and patches Burn Remote to this repository's
 `support/patches/burn-remote` because nested workspaces do not inherit the root

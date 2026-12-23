@@ -1,4 +1,4 @@
-use burn::tensor::quantization::{QuantScheme, QuantStore, QuantValue, ScaleDtype};
+use burn::tensor::quantization::{BlockScale, QuantScheme, QuantStore, QuantValue, ScaleDtype};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 
 use super::checkpoint::StoredMatrix;
@@ -21,15 +21,17 @@ fn nvfp4() -> QuantScheme {
     QuantScheme::default()
         .with_value(QuantValue::E2M1)
         .with_store(QuantStore::PackedU32(0))
-        .per_block([NVFP4_BLOCK as u8], ScaleDtype::UE4M3)
-        .per_tensor(ScaleDtype::F32)
+        .with_levels([
+            BlockScale::per_block([NVFP4_BLOCK as u8], ScaleDtype::UE4M3),
+            BlockScale::per_tensor(ScaleDtype::F32),
+        ])
 }
 
 fn mxfp8() -> QuantScheme {
     QuantScheme::default()
         .with_value(QuantValue::E4M3)
         .with_store(QuantStore::PackedU32(0))
-        .per_block([MXFP8_BLOCK as u8], ScaleDtype::UE8M0)
+        .with_levels([BlockScale::per_block([MXFP8_BLOCK as u8], ScaleDtype::UE8M0)])
 }
 
 fn append(out: &mut Vec<u8>, src: &[u8], row_bytes: usize, regrouped: bool) {

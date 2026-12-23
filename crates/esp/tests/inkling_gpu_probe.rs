@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use burn::tensor::activation::sigmoid;
-use burn::tensor::quantization::{QuantScheme, QuantStore, QuantValue, ScaleDtype};
+use burn::tensor::quantization::{BlockScale, QuantScheme, QuantStore, QuantValue, ScaleDtype};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use esp::infer::inkling::checkpoint::StoredMatrix;
 use esp::infer::inkling::quant::e4m3;
@@ -64,15 +64,17 @@ fn nvfp4() -> QuantScheme {
     QuantScheme::default()
         .with_value(QuantValue::E2M1)
         .with_store(QuantStore::PackedU32(0))
-        .per_block([16], ScaleDtype::UE4M3)
-        .per_tensor(ScaleDtype::F32)
+        .with_levels([
+            BlockScale::per_block([16], ScaleDtype::UE4M3),
+            BlockScale::per_tensor(ScaleDtype::F32),
+        ])
 }
 
 fn mxfp8() -> QuantScheme {
     QuantScheme::default()
         .with_value(QuantValue::E4M3)
         .with_store(QuantStore::PackedU32(0))
-        .per_block([32], ScaleDtype::UE8M0)
+        .with_levels([BlockScale::per_block([32], ScaleDtype::UE8M0)])
 }
 
 fn regroup(bytes: &[u8], rows: usize, row_bytes: usize) -> Vec<u8> {
@@ -118,7 +120,7 @@ fn data_of(s: &StoredMatrix, rows: usize, cols: usize, nv: bool, regrouped: bool
         let p2 = |b: u8| f32::from_bits(if b == 0 { 1 << 22 } else { u32::from(b) << 23 });
         (v, scales.iter().map(|&b| p2(b)).collect(), mxfp8(), None)
     };
-    let data = TensorData::quantized::<i8, _>(values, [rows, cols], scheme, &scales, global);
+    let data = TensorData::quantized::<i8, _>(values, [rows, cols], scheme, &scales, global.as_ref().map(std::slice::from_ref));
     let build = started.elapsed().as_secs_f64();
     (data, Steps { regroup: regroup_s, build, upload: 0.0 })
 }

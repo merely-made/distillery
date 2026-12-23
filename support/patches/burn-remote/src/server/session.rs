@@ -1,5 +1,5 @@
 use burn_backend::{DTypeUsageSet, tensor::Device};
-use burn_ir::BackendIr;
+use burn_ir::IrBackend;
 use burn_router::{CustomOpRegistry, TensorInterpreter};
 use std::{
     collections::HashMap,
@@ -14,7 +14,7 @@ use crate::server::local_comm::LocalCommService;
 use crate::server::service::{SessionChannels, SessionService};
 use crate::server::spawn::spawn_detached;
 use crate::server::transfer::TensorTransfer;
-use crate::server::worker::{SessionHandler, SessionServices};
+use crate::server::worker::{SessionServices, spawn_session_worker};
 use crate::shared::{HANDSHAKE_DTYPES, SessionId, Task};
 use crate::telemetry::{TelemetryEvent, TelemetryProbe};
 
@@ -27,7 +27,7 @@ const RESPONSE_CHANNEL_CAPACITY: usize = 64;
 
 /// Coordinates per-session state.
 ///
-/// Each [`Session`] owns a dedicated [`SessionHandler`] that holds the session's
+/// Each [`Session`] owns a dedicated worker that holds the session's
 /// [`TensorInterpreter`] with its own [`HandleContainer`](burn_ir::HandleContainer) — different
 /// sessions never share tensor handles, so concurrent sessions can't race on each other's backend
 /// state. Cross-session tensor transfers go through `external_comm` (cross-server) or `local_comm`
@@ -40,7 +40,7 @@ const RESPONSE_CHANNEL_CAPACITY: usize = 64;
 /// stream is parked on a blocking op (a same-host transfer rendezvous or an all-reduce barrier).
 pub struct SessionManager<B, T>
 where
-    B: BackendIr,
+    B: IrBackend,
     T: TensorTransfer<B>,
 {
     /// All devices this server hosts, indexed by the device index the client selects at
@@ -60,7 +60,7 @@ where
 }
 
 /// A device this server hosts, with the lock its sessions' graph captures share.
-struct HostedDevice<B: BackendIr> {
+struct HostedDevice<B: IrBackend> {
     device: Device<B>,
     capture_lock: DeviceCaptureLock,
 }
@@ -99,7 +99,7 @@ pub struct ServedSession {
 
 impl<B, T> SessionManager<B, T>
 where
-    B: BackendIr,
+    B: IrBackend,
     T: TensorTransfer<B>,
 {
     pub fn new(devices: Vec<Device<B>>, transfer: Arc<T>) -> Self {
@@ -222,7 +222,7 @@ async fn wait_for_completion(
 
 impl<B, T> SessionService for SessionManager<B, T>
 where
-    B: BackendIr,
+    B: IrBackend,
     T: TensorTransfer<B>,
 {
     async fn reserve_session(
@@ -278,7 +278,7 @@ where
         // async parts of a task.
         let runner =
             TensorInterpreter::with_custom_ops(self.device(device_index), self.custom_ops.clone());
-        let (task_sender, worker_done) = SessionHandler::spawn(
+        let (task_sender, worker_done) = spawn_session_worker(
             session_id,
             runner,
             response_sender,
@@ -401,7 +401,7 @@ mod teardown_tests {
 
     struct NoTransfer;
 
-    impl<B: BackendIr> TensorTransfer<B> for NoTransfer {
+    impl<B: IrBackend> TensorTransfer<B> for NoTransfer {
         fn expose_data(
             &self,
             _data: TensorData,

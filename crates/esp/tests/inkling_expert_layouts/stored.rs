@@ -19,7 +19,7 @@ fn from_stored(s: &StoredMatrix, rows: usize, cols: usize, nv: bool) -> (TensorD
         (v, s.scales.iter().map(|&b| p2(b)).collect(), mxfp8(QuantStore::PackedU32(0)), None)
     };
     let unpacked = started.elapsed().as_secs_f64();
-    let data = TensorData::quantized::<i8, _>(values, [rows, cols], scheme, &scales, global);
+    let data = TensorData::quantized::<i8, _>(values, [rows, cols], scheme, &scales, global.as_ref().map(std::slice::from_ref));
     (data, unpacked, started.elapsed().as_secs_f64())
 }
 

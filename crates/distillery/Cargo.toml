@@ -45,9 +45,9 @@ toml = "1"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 p2panda-core = { package = "p2mere-core", version = ">=0.13.0" }
 transport = { workspace = true, features = ["directory"] }
-burn-backend = { version = ">=0.23.0-pre.3", optional = true }
-burn-ir = { version = ">=0.23.0-pre.3", optional = true }
-burn-remote = { version = ">=0.23.0-pre.3", default-features = false, features = ["client", "server", "iroh"], optional = true }
+burn-backend = { version = ">=0.23.0-pre.4", optional = true }
+burn-ir = { version = ">=0.23.0-pre.4", optional = true }
+burn-remote = { version = ">=0.23.0-pre.4", default-features = false, features = ["client", "server", "iroh"], optional = true }
 iroh = { version = "1.0.3", optional = true }
 castellan-client = { workspace = true, features = ["client"], optional = true }
 ostiary = { workspace = true, optional = true }
@@ -78,7 +78,7 @@ notochord = { workspace = true, features = ["tokio"] }
 stickleback.workspace = true
 transport = { workspace = true, features = ["test-identity"] }
 mesh = { workspace = true, features = ["fixtures"] }
-burn-flex = { version = ">=0.23.0-pre.3", features = ["default"] }
+burn-flex = { version = ">=0.23.0-pre.4", features = ["default"] }
 gemot.workspace = true
 mien.workspace = true
 mooting.workspace = true

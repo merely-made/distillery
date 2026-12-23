@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use burn::tensor::activation::sigmoid;
-use burn::tensor::quantization::{QuantScheme, QuantStore, QuantValue, QuantizedBytes, ScaleDtype};
+use burn::tensor::quantization::{BlockScale, QuantScheme, QuantStore, QuantValue, QuantizedBytes, ScaleDtype};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use esp::infer::decoder::weight_format::{WeightFormat, convert_artifact, extract};
 use esp::infer::decoder::probe_gpu_adapter;
@@ -157,12 +157,14 @@ fn nvfp4(store: QuantStore) -> QuantScheme {
     QuantScheme::default()
         .with_value(QuantValue::E2M1)
         .with_store(store)
-        .per_block([16], ScaleDtype::UE4M3)
-        .per_tensor(ScaleDtype::F32)
+        .with_levels([
+            BlockScale::per_block([16], ScaleDtype::UE4M3),
+            BlockScale::per_tensor(ScaleDtype::F32),
+        ])
 }
 
 fn mxfp8(store: QuantStore) -> QuantScheme {
-    QuantScheme::default().with_value(QuantValue::E4M3).with_store(store).per_block([32], ScaleDtype::UE8M0)
+    QuantScheme::default().with_value(QuantValue::E4M3).with_store(store).with_levels([BlockScale::per_block([32], ScaleDtype::UE8M0)])
 }
 
 fn transposed(data: &[f32], rows: usize, cols: usize) -> Vec<f32> {

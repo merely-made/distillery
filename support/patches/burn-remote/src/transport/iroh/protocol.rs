@@ -2,7 +2,7 @@
 
 use std::{fmt, sync::Arc};
 
-use burn_ir::BackendIr;
+use burn_ir::IrBackend;
 use iroh::{
     EndpointId,
     endpoint::{Connection, RecvStream, SendStream},
@@ -27,7 +27,7 @@ use super::{
 ///
 /// Mere: public, cloneable and inspectable, so an application that owns the endpoint can list its
 /// sessions and close one before revoking its owner.
-pub struct IrohRemoteProtocol<B: BackendIr> {
+pub struct IrohRemoteProtocol<B: IrBackend> {
     node: RemoteNode,
     sessions: Arc<SessionManager<B, IrohTransfer<B>>>,
     transfer: Arc<IrohTransfer<B>>,
@@ -47,7 +47,7 @@ impl Drop for ProtocolLifetime {
     }
 }
 
-impl<B: BackendIr> Clone for IrohRemoteProtocol<B> {
+impl<B: IrBackend> Clone for IrohRemoteProtocol<B> {
     fn clone(&self) -> Self {
         Self {
             node: self.node.clone(),
@@ -60,7 +60,7 @@ impl<B: BackendIr> Clone for IrohRemoteProtocol<B> {
     }
 }
 
-impl<B: BackendIr> fmt::Debug for IrohRemoteProtocol<B> {
+impl<B: IrBackend> fmt::Debug for IrohRemoteProtocol<B> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("IrohRemoteProtocol")
             .field("endpoint_id", &self.node.id())
@@ -68,7 +68,7 @@ impl<B: BackendIr> fmt::Debug for IrohRemoteProtocol<B> {
     }
 }
 
-impl<B: BackendIr> IrohRemoteProtocol<B> {
+impl<B: IrBackend> IrohRemoteProtocol<B> {
     pub(crate) fn new(node: RemoteNode, setup: SessionSetup<B>) -> Self {
         let transfer = Arc::new(IrohTransfer::new(node.clone()));
         Self {
@@ -158,7 +158,7 @@ impl From<RemoteProtocol> for Box<dyn DynProtocolHandler> {
     }
 }
 
-impl<B: BackendIr> ProtocolHandler for IrohRemoteProtocol<B> {
+impl<B: IrBackend> ProtocolHandler for IrohRemoteProtocol<B> {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let client_id = connection.remote_id();
         loop {

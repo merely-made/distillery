@@ -1,5 +1,5 @@
 use burn::tensor::TensorData;
-use burn::tensor::quantization::{QuantScheme, QuantStore, QuantValue, ScaleDtype};
+use burn::tensor::quantization::{BlockScale, QuantScheme, QuantStore, QuantValue, ScaleDtype};
 use esp::infer::inkling::checkpoint::StoredMatrix;
 use esp::infer::inkling::quant::e4m3;
 use esp::infer::inkling::{ExpertFormat, direct_data};
@@ -26,15 +26,17 @@ fn nvfp4() -> QuantScheme {
     QuantScheme::default()
         .with_value(QuantValue::E2M1)
         .with_store(QuantStore::PackedU32(0))
-        .per_block([16], ScaleDtype::UE4M3)
-        .per_tensor(ScaleDtype::F32)
+        .with_levels([
+            BlockScale::per_block([16], ScaleDtype::UE4M3),
+            BlockScale::per_tensor(ScaleDtype::F32),
+        ])
 }
 
 fn mxfp8() -> QuantScheme {
     QuantScheme::default()
         .with_value(QuantValue::E4M3)
         .with_store(QuantStore::PackedU32(0))
-        .per_block([32], ScaleDtype::UE8M0)
+        .with_levels([BlockScale::per_block([32], ScaleDtype::UE8M0)])
 }
 
 fn regroup(bytes: &[u8], rows: usize) -> Vec<u8> {
@@ -54,7 +56,7 @@ fn through_burn(s: &StoredMatrix, rows: usize, cols: usize, nvfp: bool, regroupe
     if nvfp {
         let values: Vec<i8> = codes.iter().flat_map(|b| [(b & 0xF) as i8, (b >> 4) as i8]).collect();
         let scales: Vec<f32> = scales.iter().map(|&b| e4m3(b)).collect();
-        TensorData::quantized::<i8, _>(values, [rows, cols], nvfp4(), &scales, s.factor)
+        TensorData::quantized::<i8, _>(values, [rows, cols], nvfp4(), &scales, s.factor.as_ref().map(std::slice::from_ref))
     } else {
         let values: Vec<i8> = codes.iter().map(|&b| b as i8).collect();
         let power = |b: u8| f32::from_bits(if b == 0 { 1 << 22 } else { u32::from(b) << 23 });
