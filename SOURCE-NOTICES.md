@@ -156,6 +156,9 @@ SPDX-License-Identifier: MPL-2.0
 - `crates/esp/src/audio/separation/loader.rs`
 - `crates/esp/src/audio/separation/mod.rs`
 - `crates/esp/src/audio/separation/plain.rs`
+- `crates/esp/src/audio/transcription/config.rs`
+- `crates/esp/src/audio/transcription/gguf.rs`
+- `crates/esp/src/audio/transcription/loader.rs`
 - `crates/esp/src/audio/transcription/mod.rs`
 - `crates/esp/src/embed/affinity.rs`
 - `crates/esp/src/embed/bert/attention.rs`
@@ -311,6 +314,8 @@ SPDX-License-Identifier: MPL-2.0
 - `crates/esp/tests/reference_inkling_tiny.py`
 - `crates/esp/tests/reference_inkling_tiny_image.py`
 - `crates/esp/tests/reference_layer_streaming.py`
+- `crates/esp/tests/reference_parakeet.py`
+- `crates/esp/tests/reference_parakeet_tiny.py`
 - `crates/esp/tests/reference_smollm2.py`
 - `crates/esp/tests/separation_contract.rs`
 - `crates/esp/tests/smollm2_library.rs`
@@ -319,6 +324,7 @@ SPDX-License-Identifier: MPL-2.0
 - `crates/esp/tests/trainer_autodiff.rs`
 - `crates/esp/tests/trainer_forcing.rs`
 - `crates/esp/tests/trainer_forcing_autodiff.rs`
+- `crates/esp/tests/transcription/reference.rs`
 - `crates/esp/tests/transcription_parity.rs`
 - `crates/esp/tests/weight_formats_real.rs`
 - `crates/mesh/examples/inventory_ingress/campaign.rs`
@@ -474,3 +480,24 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 ```
 
 - `crates/distillery/probe/src/start.rs`
+
+## Notice 9
+
+```text
+Copyright 2025 Crutcher Dunnavant & Bunsen Contributors; changes copyright 2026 Mark Alan Boykin
+Ported from bunsen (https://github.com/zspacelabs/bunsen, d6ce5ea), MIT OR
+Apache-2.0, taken under MIT; NOTICE.md in this directory carries its notice.
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+SPDX-License-Identifier: MPL-2.0
+```
+
+- `crates/esp/src/audio/transcription/encoder.rs`
+- `crates/esp/src/audio/transcription/front_end.rs`
+- `crates/esp/src/audio/transcription/layers.rs`
+- `crates/esp/src/audio/transcription/model.rs`
+- `crates/esp/src/audio/transcription/transducer.rs`
+- `crates/esp/src/audio/transcription/vocabulary.rs`
+- `crates/esp/src/audio/transcription/windows.rs`
+- `crates/esp/src/audio/transcription/words.rs`
