@@ -1,6 +1,6 @@
 # Station agent: sensors on the radio mesh, driven by local and outside agents
 
-**Status (2026-11-30):** in progress. Rulings D1–D15. P1 is done (F14 to
+**Status (2026-12-23):** in progress. Rulings D1–D16. P1 is done (F14 to
 F16). P2 is started in Retinue under its own plan (D15); nothing else is
 built. Turnstone's phase still needs Mark's word (see Open forks).
 
@@ -164,6 +164,15 @@ Retinue was read for it (F17–F20).
 
   Links: summary Retinue's station route plan adopts P2, P3 and P5; this plan keeps P1, P6, P7, P8 and P9 and points there.
 
+- **D16. The MCP server reads the published choices (Mark, 2026-12-23):**
+  asked whether each station action is hand-coded in `graphshell-mcp` or the
+  server reads the choices the station already publishes: "read". For an
+  action that carries an input form, the server composes the payload from the
+  form. Actions without a form keep the typed table of
+  `mere:engine-split D232`, since a form holds only exact choices (F11).
+
+  Links: draws on station-agent D9, station-agent D11 · amends mere:engine-split D232 · summary The MCP server composes a form-bearing action's payload from the form the route publishes; actions without a form keep their typed translation.
+
 No `doctrine.md` exists in this repository yet, so these are recorded as
 cases without a statement to file them under (DOC_POLICY §11).
 
@@ -216,8 +225,8 @@ The Heltec V4s and the T114 report the radio readings they already make (D7).
   write tool is offered; and withdrawing the app's route at Djinn ends its
   reach.
 - Owner: Turnstone. The server refuses an intent it has no typed payload for
-  (F12), so the station's intents need either entries there or the server
-  composing form-bearing actions through chirograph's new functions.
+  (F12); for form-bearing actions it is to compose the payload through
+  chirograph's `compose_payload_json` instead (D16).
 
 ### P5. Approval over LXMF
 A pending intent is summarized in one LXMF message to a handheld, and a
@@ -275,8 +284,6 @@ Each is Mark's to answer before the phase it gates.
   plan's phase adopted. Retinue's phases are answered (D15).
 - **Athanor's README** still describes the furnace that moved to Pandect
   (F13).
-- **How P4 reaches form-bearing actions** (F12): typed entries in
-  `graphshell-mcp`, or composing through the form.
 - **The claim delay per cost class** (P6).
 - Retinue's forks (readings on air, the approval byte bound, how the owner
   approves, cadence choices, which key signs) moved to its station route
@@ -445,3 +452,5 @@ Each is Mark's to answer before the phase it gates.
 - **2026-11-30:** P2 started on Mark's word. Retinue read (F17–F20); D12–D15
   answered; P2 restated around a station-signed reading and the station's
   collection cadence, and handed to a Retinue plan. No code changed.
+- **2026-12-23:** D16 recorded; the fork on how P4 reaches form-bearing
+  actions is closed. No code changed.
