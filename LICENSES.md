@@ -57,14 +57,16 @@ and the demucs.cpp credit.
 |---|---|---|---|
 | `crates/esp/src/audio/weights.rs`; `crates/esp/src/audio/separation/{chunks,config,layers,model,separate,stft}.rs`; `crates/esp/tests/separation_parity.rs`, `crates/esp/tests/separation/reference.rs`, `crates/esp/tests/audio/compare.rs` | [Watershed](https://github.com/edarbieto/watershed), `1046832` | MIT OR Apache-2.0, taken under MIT | Each keeps the Watershed copyright line in its seven-line header. Texts in `crates/esp/src/audio/separation/NOTICE.md`: Watershed, BS-RoFormer (Phil Wang, MIT), Music-Source-Separation-Training (Roman Solovyev, MIT) |
 | Files whose header names demucs-rs or Demucs, under `crates/esp/src/audio/separation/htdemucs/`, `crates/esp/tests/htdemucs_parity.rs`, `crates/esp/tests/htdemucs/` and `crates/esp/tests/fixtures/htdemucs/` (they arrive with audio plan A3) | [demucs-rs](https://github.com/nikhilunni/demucs-rs), `9f156d0`; Meta's Demucs for a file written from the Python | Apache-2.0 (demucs-rs); MIT (Demucs) | `crates/esp/src/audio/separation/htdemucs/NOTICE.md`: the Apache-2.0 text, Meta's MIT Demucs notice and the demucs.cpp credit |
-| Files whose header names bunsen, under `crates/esp/src/audio/transcription/`, `crates/esp/tests/transcription_parity.rs`, `crates/esp/tests/transcription/` and `crates/esp/tests/fixtures/parakeet/` (they arrive with audio plan A2) | [bunsen](https://github.com/zspacelabs/bunsen), `d6ce5ea` | MIT OR Apache-2.0, taken under MIT | `crates/esp/src/audio/transcription/NOTICE.md` |
+| `crates/esp/src/audio/transcription/{encoder,front_end,layers,model,transducer,vocabulary,windows,words}.rs` | [bunsen](https://github.com/zspacelabs/bunsen), `d6ce5ea` | MIT OR Apache-2.0, taken under MIT | `crates/esp/src/audio/transcription/NOTICE.md` |
 
 **This section is deliberately not the skip list.** The tool reads only the
 `## Retained licenses` and `## Frozen evidence` tables above. Adding a path
 here documents a disposition; it does not exempt the path from the notice audit.
 
-The last two rows are written ahead of the ports. Each port confirms its row
-is true when it lands, and edits only its own row. A file a port takes from
+The demucs-rs row is written ahead of its port, which confirms it when it
+lands. The bunsen row was confirmed when audio plan A2 landed: the tests, the
+fixtures, `config.rs`, `gguf.rs`, `loader.rs` and `mod.rs` beside those files
+are this repository's own. A file a port takes from
 its upstream byte for byte (a test fixture, for one) is not a derivative: it
 gets its own row under **Retained licenses** when it lands.
 
@@ -141,6 +143,7 @@ declared.
 
 The weight files that are tracked are tiny random-weight models for tests.
 Those under `crates/esp/tests/fixtures/inkling_tiny/`,
+`crates/esp/tests/fixtures/parakeet/`,
 `crates/esp/tests/support/architectures/` and
 `crates/esp-test-support/fixtures/` were made here by the reference scripts in
 `crates/esp/tests/`. The two under `crates/esp/tests/fixtures/roformer/` are

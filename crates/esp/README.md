@@ -10,7 +10,9 @@ itself. It contains deliberately separate namespaces:
   Armillary actor, and the Burn llama-family decoder.
 - `esp::audio`: audio models behind contracts. `separation` loads a model
   through `separation::load` and returns it as `SeparationModel`; BS-RoFormer
-  (ported from Watershed) is the architecture built today. The files a model
+  (ported from Watershed) is the architecture built today. `transcription`
+  turns speech into timed words with Parakeet TDT 0.6B v3 (ported from
+  bunsen), from NVIDIA's safetensors or its smaller GGUF. The files a model
   needs are pinned in `esp::audio::AUDIO_MODELS_MANIFEST`; the caller fetches
   them.
 - `esp::embed`: embedding providers, exact vector retrieval, lexical and stub
@@ -38,7 +40,7 @@ tiny decoder fixtures and templates without repinning the ESP runtime package.
 | --- | --- | --- | --- |
 | `infer` | `decoder`, `decoder-flex` | `decoder-wgpu` | `actor`, `model-session`, `output-schema`, `chat-template`, `gguf`, `inkling` |
 | `embed` | `index-burn`, `bert` | `index-burn-wgpu`, `bert-wgpu` | `bert-validation` |
-| `audio` | `audio-separation` | `audio-separation-wgpu` | |
+| `audio` | `audio-separation`, `audio-transcription` | `audio-separation-wgpu`, `audio-transcription-wgpu` | |
 | `embed` goal model | `goal-model` | `recall-example` (with `bert-wgpu`) | |
 
 `goal-model` adds `embed::goal_model`: `EspGoalEmbedder`, the adapter that makes an

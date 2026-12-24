@@ -39,6 +39,82 @@
         "on": "2026-12-08",
         "how": "Both files were downloaded from the pinned URLs, sized and hashed with SHA-256, and the config's git blob id was computed; all equal the values here. They also equal Watershed's models.toml at 1046832 and the repository's published listing at the pinned revision: the checkpoint by its LFS SHA-256 and size, the config by its size and git blob id. The revision's SHA256SUMS lists the same two hashes. The stem order is the config's training.instruments and the card's."
       }
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v3",
+      "name": "Parakeet TDT 0.6B v3, f32",
+      "task": "transcription",
+      "architecture": "parakeet_tdt",
+      "model_id": "nvidia/parakeet-tdt-0.6b-v3",
+      "revision": "541d1f99c6b0c3cd0b11a95167540bb8edefd82b",
+      "card": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
+      "origin": "NVIDIA's own checkpoint for transformers, in f32.",
+      "license": "CC-BY-4.0",
+      "license_note": "Declared in the repository's metadata and in its card, which says the model is ready for commercial and non-commercial use. Redistributing the weights, or a changed copy, needs credit to NVIDIA, a link to the license and a note of the changes. The person fetches it; ESP does not bundle or redistribute it.",
+      "directory": "parakeet-tdt-0.6b-v3",
+      "sample_rate": 16000,
+      "channels": 1,
+      "languages": ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"],
+      "artifacts": [
+        {
+          "role": "weights",
+          "file": "model.safetensors",
+          "format": "safetensors",
+          "bytes": 2508311120,
+          "sha256": "3a2026366188c8c68598edbbff92f8d11590a08e0ae2e6775544e7b07d6a5e11",
+          "url": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/541d1f99c6b0c3cd0b11a95167540bb8edefd82b/model.safetensors"
+        },
+        {
+          "role": "config",
+          "file": "config.json",
+          "format": "json",
+          "bytes": 1153,
+          "sha256": "e747b85e1bdfd300c8b8ac63bac8dd5221f8fe9bc275b48d06c735fcd6971b6e",
+          "url": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/541d1f99c6b0c3cd0b11a95167540bb8edefd82b/config.json"
+        },
+        {
+          "role": "tokenizer",
+          "file": "tokenizer.json",
+          "format": "json",
+          "bytes": 1159960,
+          "sha256": "bd321b096832a3f270bd3b2a88823957920f1a5c5ada71114a26ea729d0cbe91",
+          "url": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/541d1f99c6b0c3cd0b11a95167540bb8edefd82b/tokenizer.json"
+        }
+      ],
+      "matched": {
+        "on": "2026-12-23",
+        "how": "The three files were downloaded from the pinned URLs, sized and hashed with SHA-256; all equal the values here. The hash and size of the weights also equal those recorded in the ESP audio plan (F4) from the repository's listing at this revision. The languages are the card's, in its order."
+      }
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v3-q8",
+      "name": "Parakeet TDT 0.6B v3, q8_0",
+      "task": "transcription",
+      "architecture": "parakeet_tdt",
+      "model_id": "nvidia/parakeet-tdt-0.6b-v3",
+      "revision": "541d1f99c6b0c3cd0b11a95167540bb8edefd82b",
+      "card": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
+      "origin": "NVIDIA's own quantized checkpoint, published beside the f32 one. It carries its config and vocabulary.",
+      "license": "CC-BY-4.0",
+      "license_note": "Declared in the repository's metadata and in its card, which says the model is ready for commercial and non-commercial use. Redistributing the weights, or a changed copy, needs credit to NVIDIA, a link to the license and a note of the changes. The person fetches it; ESP does not bundle or redistribute it.",
+      "directory": "parakeet-tdt-0.6b-v3",
+      "sample_rate": 16000,
+      "channels": 1,
+      "languages": ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"],
+      "artifacts": [
+        {
+          "role": "weights",
+          "file": "parakeet-tdt-0.6b-v3.q8_0.gguf",
+          "format": "gguf",
+          "bytes": 713975456,
+          "sha256": "e3880d0aaaaf2c308ea2c35016b2b895c423eb3fda924c1b463d1c19b7f4d32e",
+          "url": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/541d1f99c6b0c3cd0b11a95167540bb8edefd82b/parakeet-tdt-0.6b-v3.q8_0.gguf"
+        }
+      ],
+      "matched": {
+        "on": "2026-12-23",
+        "how": "The file was downloaded from the pinned URLs, sized and hashed with SHA-256; all equal the values here. The hash and size of the file also equal those recorded in the ESP audio plan (F4) from the repository's listing at this revision. The languages are the card's, in its order."
+      }
     }
   ]
 }
