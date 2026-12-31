@@ -82,3 +82,58 @@ mix's.
 The test signal is synthetic: a bass line, a chord pad, noise-burst drums and
 a lead tone. PyTorch's vocals, guitar and piano stems for it are 88 to 100 dB
 under the mix. Timing and memory were not measured (A1's open item 2).
+
+## 2026-12-23. A2: Parakeet TDT 0.6B v3 against transformers
+
+The runs behind F23 to F29. The CPU runs used a 4-core Linux x86-64
+container with 15 GB of memory, Burn 0.23.0-pre.4, `Device::flex()`, the
+release profile and the feature `audio-transcription`.
+
+### Inputs
+
+From `nvidia/parakeet-tdt-0.6b-v3` at
+`541d1f99c6b0c3cd0b11a95167540bb8edefd82b`. Sizes and SHA-256 are in
+`crates/esp/src/audio/models.json`, and the tests check them before loading.
+The audio is bunsen's test data at `d6ce5ea`: `jfk_moon.mp3` (60.0 s),
+`udhr_de.mp3` (22.2 s) and `udhr_fr.mp3` (20.0 s).
+
+### Commands
+
+```sh
+python crates/esp/tests/reference_parakeet.py DIR jfk_moon.mp3 udhr_de.mp3 udhr_fr.mp3
+ESP_PARAKEET_DIR=DIR cargo test -p esp --release --features audio-transcription \
+  --test transcription_parity -- --ignored --nocapture
+```
+
+The reference used torch 2.16.0, transformers 5.27.1 and librosa 1.1.0.
+
+### Results on the CPU
+
+| Clip | Checkpoint | Features | Worst layer | Emissions that differ | Time |
+|---|---|---:|---:|---:|---:|
+| English | f32 | 1.66e-8 | 2.44e-6 | 0 of 200 | 20.4 s |
+| German | f32 | 1.23e-8 | 2.44e-6 | 0 of 125 | 6.6 s |
+| French | f32 | 1.39e-8 | 2.11e-6 | 0 of 106 | 6.4 s |
+| English | q8_0 | 1.66e-8 | 3.37e-6 | 0 of 200 | 25.5 s |
+| German | q8_0 | 1.23e-8 | 2.58e-6 | 0 of 126 | 6.6 s |
+| French | q8_0 | 1.39e-8 | 3.11e-6 | 0 of 106 | 6.9 s |
+
+Before the spectrogram moved to f64, the French features were 7.15e-4 from
+transformers' f32 extractor, and 101 of the 159 q8_0 emissions differed.
+
+### wgpu
+
+- llvmpipe (Mesa software Vulkan) in the container, q8_0, French: worst layer
+  1.83e-6, 0 of 106 emissions differ, 23.4 s. The six random-weight tests
+  passed too.
+- T-PC, AMD Renoir through RADV, q8_0, German: failed with "Device is lost"
+  after a graphics-ring timeout at 10:59:22 local time. The ring reset
+  succeeded.
+- O-PC, NVIDIA RTX 4060, cross-compiled for `x86_64-pc-windows-gnu`: panicked
+  in cubecl-ir 0.12.0-pre.4 while compiling a shader (F28).
+- The M4 did not answer SSH.
+
+### Windows
+
+The English clip, f32, against its own 60 s result of 117 words: 118 words at
+30 s, 117 at 20 s, 109 at 10 s.

@@ -1,11 +1,12 @@
 # ESP audio plan
 
 **Date:** 2026-11-23
-**Status (2026-12-08):** in progress. A1 landed 2026-11-23 on CPU fixtures; its
+**Status (2026-12-23):** in progress. A1 landed 2026-11-23 on CPU fixtures; its
 real-model parity on a GPU was measured in f32 and in f16 on 2026-12-08 (A1's
 open item 1, closed; F22). Step 0, the shared groundwork, landed 2026-12-08
-and carries A1's open item 3. A1's open items 2 and 4 remain open. A2 and A3
-are open, under decisions D1 to D4.
+and carries A1's open item 3. A1's open items 2 and 4 remain open. A2, the
+Parakeet port, landed 2026-12-23 and matches PyTorch on both checkpoints
+on the CPU (F23); its run on a real GPU is open (F29). A3 is open, under decisions D1, D3 and D4.
 **Source:** `mere/design_docs/2026-11-22_burn_ecosystem_survey_brief.md`, §8.
 Mark ruled there that ESP gets an `audio` namespace beside `infer` and `embed`
 (later `image` and `label` too), that third-party weights are fetched by the
@@ -214,7 +215,15 @@ reader.
 - Done when: esp builds, and Clippy and the tests pass, with
   `audio-transcription` alone (F6).
 - Needs: step 0.
-- State (2026-12-08): in progress.
+- State (2026-12-23): landed. What the tests compare, and the measured
+  tolerances, are in F23. Every limit is on the relative RMS error.
+  - `transcription_parity`, random weights, on every run: the features and
+    every layer against transformers in f64 (limits 1e-4 and 1e-5), and the
+    decoded tokens, frames and durations exactly.
+  - `real_model_matches_transformers` and
+    `quantized_model_matches_transformers`, run by hand on the fetched files:
+    the features, every encoder layer and the projected output (limit 1e-4),
+    then the tokens, frames, durations and text exactly.
 
 ## A3. HTDemucs from demucs-rs
 
@@ -463,6 +472,52 @@ Measured with step 0 on 2026-12-08.
   established by this dump. The runs are in the receipts file,
   `design_docs/archive_docs/receipts/2026-11-23_esp_audio_plan_receipts.md`.
 
+Measured with A2 on 2026-12-23.
+
+- **F23 (2026-12-23). Both Parakeet checkpoints match transformers.** Three
+  clips of real speech, 60.0 s of English, 22.2 s of German and 20.0 s of
+  French, were compared with transformers 5.27.1 in f32. For the q8_0 file the
+  reference ran the same GGUF, unpacked by the `gguf` Python package. On the
+  CPU backend no token, frame or duration differs in either checkpoint, the
+  features are at most 1.7e-8 off and the worst layer 3.4e-6. Through
+  wgpu on software Vulkan (llvmpipe), the q8_0 file matches exactly on the
+  French clip. No run on a real GPU has passed (F29). The runs are in the
+  receipts file.
+- **F24 (2026-12-23). The q8_0 file is close to ties, so the log-mel
+  spectrogram is computed in f64.** In the French clip two tokens are 0.02
+  apart at one frame. transformers computes its spectrogram in f32, which
+  leaves up to 0.013 of error in the top, nearly empty mel band; that is
+  enough to turn the rest of the sentence into garbled capitals. With the
+  spectrogram in f64, transformers and this port agree. The reference script
+  runs transformers' own extractor in f64 for this reason. The f32 checkpoint
+  gave the same French text either way.
+- **F25 (2026-12-23). The q8_0 file is not a free saving.** Against the f32
+  checkpoint it adds one full stop in the German clip and changes nothing in
+  the other two. It is widened to f32 when it loads, so it saves download
+  size, not memory. Three clips do not establish a word error rate.
+- **F26 (2026-12-23). The two files disagree about the vocabulary.** The
+  published `tokenizer.json` counts `<blank>` as piece 8192; the GGUF stops at
+  8192 pieces. `Parakeet::load` takes either.
+- **F27 (2026-12-23). Long audio is cut in quiet places.** A buffer longer
+  than `Options::window_seconds` (60 s unless the caller sets it) is
+  transcribed window by window, each window starting afresh. On the 60 s
+  English clip, windows of 30 s and 20 s changed punctuation, case and one
+  spelling, and 30 s added a stray "Yeah."; windows of 10 s lost a repeated
+  sentence and misheard a word. One clip was measured.
+- **F28 (2026-12-23). A Windows build of the wgpu path with the GNU toolchain
+  crashes in cubecl.** A test program cross-compiled for
+  `x86_64-pc-windows-gnu` panicked with "Expected type vector.vector to
+  implement dyn MaybeVectorizedType"; the same source built for Linux passes.
+  The likely cause is the `linkme` tables pliron registers types through,
+  which was not confirmed. The MSVC toolchain was not tried.
+- **F29 (2026-12-23). Open: the q8_0 run hung T-PC's integrated GPU.** On an
+  AMD Renoir through RADV, with the CPU busy with other builds, the 22.2 s
+  German clip hit the kernel's graphics-ring timeout. The driver reset the
+  ring and the test failed with a lost device. The kernel names the test as
+  the process. The cause is not known, and it was not run there again. Until
+  a run on a real GPU passes, the wgpu path is checked on software Vulkan
+  only.
+
 ## Progress
 
 The entries dated before 2026-12-08 were written on 2026-12-08 from the commit
@@ -482,3 +537,6 @@ history.
   implemented for `BsRoformer`; the feature rows and stub modules for A2 and
   A3; the manifest with the BS-RoFormer SW row (A1's open item 3); the
   real-model test in f32 and f16; `LICENSES.md`.
+- **2026-12-23:** A2 landed: `esp::audio::transcription`, ported from bunsen,
+  reads NVIDIA's safetensors and q8_0 GGUF and returns timed words. Both rows
+  are in the manifest (F23 to F29).
