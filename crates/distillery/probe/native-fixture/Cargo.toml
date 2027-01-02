@@ -1,5 +1,5 @@
 [package]
-rust-version = "1.97.1"
+rust-version = "1.101"
 name = "distillery-native-fixture"
 version = "0.0.1"
 edition = "2024"
@@ -19,7 +19,7 @@ name = "distillery-decoder-native-fixture"
 path = "src/bin/decoder.rs"
 
 [workspace.package]
-rust-version = "1.97.1"
+rust-version = "1.101"
 
 [patch.crates-io]
 esp = { path = "../../../esp" }

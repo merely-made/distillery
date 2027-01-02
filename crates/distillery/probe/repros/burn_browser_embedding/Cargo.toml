@@ -1,5 +1,5 @@
 [package]
-rust-version = "1.97.1"
+rust-version = "1.101"
 name = "burn-browser-embedding-repro"
 version = "0.0.1"
 edition = "2024"
@@ -31,7 +31,7 @@ burn-backend = { version = "=0.22.1", default-features = false, features = ["std
 burn-cubecl = { version = "=0.22.1", default-features = false, features = ["std", "wgpu"] }
 
 [workspace.package]
-rust-version = "1.97.1"
+rust-version = "1.101"
 
 [patch.crates-io]
 cubek-reduce = { path = "../../../../../support/patches/cubek-reduce" }

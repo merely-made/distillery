@@ -1,5 +1,5 @@
 [package]
-rust-version = "1.97.1"
+rust-version = "1.101"
 name = "distillery-remote-minilm-fixture"
 version = "0.0.1"
 edition = "2024"
@@ -32,7 +32,7 @@ autotune = ["burn-wgpu/autotune"]
 fusion-autotune = ["fusion", "autotune"]
 
 [workspace.package]
-rust-version = "1.97.1"
+rust-version = "1.101"
 
 [patch.crates-io]
 mere-proofs = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }

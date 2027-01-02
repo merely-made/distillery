@@ -52,6 +52,8 @@ impl ChronicleRevision {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChronicleEndpointError {
     WrongSession,
+    /// The requested snapshot or resume version exceeds Chronicle’s supported range.
+    UnsupportedProtocol,
     UnsupportedScore,
     NoSuchResource,
     InvalidRevision,
@@ -83,6 +85,7 @@ impl std::fmt::Display for ChronicleEndpointError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::WrongSession => write!(formatter, "request names another session"),
+            Self::UnsupportedProtocol => write!(formatter, "unsupported Chronicle protocol version"),
             Self::UnsupportedScore => write!(formatter, "request names another projection score"),
             Self::NoSuchResource => write!(formatter, "no such Chronicle presentation resource"),
             Self::InvalidRevision => {
@@ -269,10 +272,20 @@ impl ChronicleEndpoint {
             .observe_at_tick(board, observation_tick, version)
     }
 
-    fn snapshot_for_current_score(&self) -> ProjectionSnapshot {
-        let state = self.observer.state();
+    fn check_version(version: ProtocolVersion) -> Result<(), ChronicleEndpointError> {
+        if version.common(ProtocolVersion::V1) != Some(version) {
+            return Err(ChronicleEndpointError::UnsupportedProtocol);
+        }
+        Ok(())
+    }
+
+    fn snapshot_for_current_score(
+        &self,
+        state: &ChronicleObservation,
+        version: ProtocolVersion,
+    ) -> ProjectionSnapshot {
         ProjectionSnapshot {
-            version: ProtocolVersion::V1,
+            version,
             session: self.session.clone(),
             scene: SceneSnapshot::from_dense(
                 state.version.epoch,
@@ -305,10 +318,12 @@ impl ProjectionSource for ChronicleEndpoint {
         if request.session != self.session {
             return Err(ChronicleEndpointError::WrongSession);
         }
-        if request.score != self.observer.state().score {
+        Self::check_version(request.version)?;
+        let state = self.observer.state();
+        if request.score != state.score {
             return Err(ChronicleEndpointError::UnsupportedScore);
         }
-        Ok(self.snapshot_for_current_score())
+        Ok(self.snapshot_for_current_score(&state, request.version))
     }
 }
 
@@ -338,9 +353,18 @@ impl ResumableProjectionSource for ChronicleEndpoint {
     type Error = ChronicleEndpointError;
 
     fn resume(&mut self, request: ResumeRequest) -> Result<ResumeReply, Self::Error> {
+        self.resume_at(request, ProtocolVersion::V1)
+    }
+
+    fn resume_at(
+        &mut self,
+        request: ResumeRequest,
+        version: ProtocolVersion,
+    ) -> Result<ResumeReply, Self::Error> {
         if request.session != self.session {
             return Err(ChronicleEndpointError::WrongSession);
         }
+        Self::check_version(version)?;
         let state = self.observer.state();
         if request.epoch == state.version.epoch && request.revision == state.version.revision {
             return Ok(ResumeReply::Current(ProjectionAck {
@@ -352,7 +376,7 @@ impl ResumableProjectionSource for ChronicleEndpoint {
         if let Some(diff) = &state.history {
             if request.epoch == diff.scene.epoch && request.revision == diff.scene.base {
                 return Ok(ResumeReply::Diffs(vec![ProjectionDiff {
-                    version: ProtocolVersion::V1,
+                    version,
                     session: self.session.clone(),
                     scene: diff.scene.clone(),
                     presentation: diff.presentation.clone(),
@@ -360,9 +384,8 @@ impl ResumableProjectionSource for ChronicleEndpoint {
                 }]));
             }
         }
-        drop(state);
         Ok(ResumeReply::Snapshot(Box::new(
-            self.snapshot_for_current_score(),
+            self.snapshot_for_current_score(&state, version),
         )))
     }
 }
@@ -726,6 +749,8 @@ fn presentation_changes(
 
 #[cfg(test)]
 mod tests {
+    mod agreement;
+
     use super::*;
     use graphshell_endpoint::{
         IntentSink, PresentationSource, ProjectionCatalog, ProjectionNoticeSource,
